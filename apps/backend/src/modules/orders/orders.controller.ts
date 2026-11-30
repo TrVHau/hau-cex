@@ -23,6 +23,7 @@ import {
 } from '../../common';
 import { ActiveOrderQueryDto } from './dto/active-order-query.dto';
 import { OrderListQueryDto } from './dto/order-list-query.dto';
+import { UserTradesQueryDto } from './dto/user-trades-query.dto';
 import { OrderQueryService } from './order-query.service';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -57,12 +58,31 @@ export class OrdersController {
     return this.orderQueryService.getActiveOrders(user.userId, query.symbol);
   }
 
+  @Get('trades/me')
+  getUserTrades(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: UserTradesQueryDto,
+  ) {
+    return this.orderQueryService.getUserTrades(user.userId, query);
+  }
+
   @Get()
   getOrderHistory(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: OrderListQueryDto,
   ) {
     return this.orderQueryService.getOrderHistory(user.userId, query);
+  }
+
+  @Delete()
+  @HttpCode(HttpStatus.OK)
+  @RequireApiPermission(ApiKeyPermission.TRADE)
+  @RateLimit({ limit: 30, windowSeconds: 10, keyBy: 'user' })
+  cancelAllOrders(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ActiveOrderQueryDto,
+  ) {
+    return this.ordersService.cancelAllOrders(user.userId, query.symbol);
   }
 
   @Get(':orderId')

@@ -12,7 +12,7 @@ import {
   Clock,
   ShieldCheck,
 } from 'lucide-react';
-import { useLedger } from '../hooks/useApi';
+import { useInfiniteLedger } from '../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
 import { formatDecimal, formatDateTime, downloadCsv } from '../lib/utils';
 import type { LedgerEntry } from '../types';
@@ -33,7 +33,14 @@ export function LedgerPage() {
   const [dateRange, setDateRange] = useState<DateRangeFilter>('ALL');
   const [search, setSearch] = useState('');
 
-  const { data: ledger = [], isLoading } = useLedger();
+  const {
+    data: ledgerPages,
+    isLoading,
+    hasNextPage: hasNextLedger,
+    isFetchingNextPage: fetchingNextLedger,
+    fetchNextPage: fetchNextLedger,
+  } = useInfiniteLedger();
+  const ledger = ledgerPages?.pages.flatMap((p) => p.items) ?? [];
 
   const cycleDateRange = () => {
     const order: DateRangeFilter[] = ['ALL', '24H', '7D', '30D'];
@@ -365,6 +372,18 @@ export function LedgerPage() {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+        {hasNextLedger && (
+          <div className="p-3 border-t border-[#1c212a] flex justify-center">
+            <Button
+              variant="secondary"
+              size="sm"
+              isLoading={fetchingNextLedger}
+              onClick={() => { void fetchNextLedger(); }}
+            >
+              Load More Entries
+            </Button>
           </div>
         )}
       </div>

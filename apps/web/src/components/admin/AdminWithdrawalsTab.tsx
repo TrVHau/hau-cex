@@ -71,7 +71,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
           </p>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
-          {(['', 'PENDING', 'COMPLETED', 'FAILED', 'CANCELLED'] as const).map((st) => (
+          {(['', 'PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'CANCELLED'] as const).map((st) => (
             <button
               key={st || 'ALL'}
               type="button"
@@ -131,9 +131,11 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                               ? 'green'
                               : w.status === 'PENDING'
                                 ? 'yellow'
-                                : w.status === 'FAILED'
-                                  ? 'red'
-                                  : 'gray'
+                                : w.status === 'PROCESSING'
+                                  ? 'blue'
+                                  : w.status === 'FAILED'
+                                    ? 'red'
+                                    : 'gray'
                           }
                         >
                           {w.status}
@@ -146,7 +148,9 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                               variant="primary"
                               size="xs"
                               onClick={() => {
-                                const txHash = window.prompt('Nhập Tx Hash (nếu có, không bắt buộc):');
+                                const txHash = window.prompt(
+                                  'Để trống để tự động bắn TX on-chain (nếu đã cấu hình Relayer) hoặc nhập Tx Hash thủ công:',
+                                );
                                 if (txHash !== null) {
                                   completeWithdrawal.mutate({
                                     id: w.id,

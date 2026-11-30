@@ -5,9 +5,12 @@ export function hashOrderPayload(
   symbol: string,
   side: string,
   type: string,
-  price: Prisma.Decimal,
+  price: Prisma.Decimal | null,
   quantity: Prisma.Decimal,
+  quoteAmount?: Prisma.Decimal | null,
 ): string {
-  const raw = `${symbol}|${side}|${type}|${price.toFixed(18)}|${quantity.toFixed(18)}`;
+  const priceStr = price ? price.toFixed(18) : 'MARKET';
+  const budgetStr = quoteAmount ? quoteAmount.toFixed(18) : '';
+  const raw = `${symbol}|${side}|${type}|${priceStr}|${quantity.toFixed(18)}|${budgetStr}`;
   return createHash('sha256').update(raw).digest('hex');
 }

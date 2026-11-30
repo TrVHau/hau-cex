@@ -3,7 +3,9 @@ package pair
 import (
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/matching"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/message"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/orderbook"
@@ -28,6 +30,7 @@ type PairEngine struct {
 	Market              string
 	State               EngineState
 	Book                *orderbook.OrderBook
+	StepSize            fixed.Decimal
 	LastProcessedCmdSeq uint64
 	LastTradeSequence   uint64
 	LastBookSequence    uint64
@@ -53,6 +56,7 @@ func (e *PairEngine) HandleOpenMarket(cmd message.OpenMarketCommand, cmdSeq uint
 		e.Book = orderbook.NewOrderBook()
 	}
 	e.Market = cmd.Market
+	e.StepSize = cmd.StepSize
 	e.State = StateReady
 	e.LastProcessedCmdSeq = cmdSeq
 
@@ -73,18 +77,38 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 		return []message.EventEnvelope{buildOrderRejected(e, cmd, cmdSeq, "MARKET_NOT_READY")}
 	}
 
+	orderType := orderbook.OrderType(strings.ToUpper(strings.TrimSpace(cmd.Type)))
+	if orderType != orderbook.TypeMarket {
+		orderType = orderbook.TypeLimit
+	}
+
 	incoming := &orderbook.Order{
 		OrderID:           cmd.OrderID,
 		UserID:            cmd.UserID,
+		TradingPairID:     cmd.TradingPairID,
 		Side:              cmd.Side,
+		Type:              orderType,
 		Price:             cmd.Price,
 		OriginalQuantity:  cmd.Quantity,
 		RemainingQuantity: cmd.Quantity,
+		MaxQuoteBudget:    cmd.MaxQuoteBudget,
+		QuoteBudgetMode:   cmd.QuoteBudgetMode,
+		StepSize:          e.StepSize,
 		OrderSeq:          cmd.OrderSequence,
 	}
 
 	result := matching.Match(e.Book, incoming)
 	var events []message.EventEnvelope
+
+	for _, cancelled := range result.CancelledOrders {
+		events = append(events, buildOrderCancelledByID(
+			e,
+			cancelled.OrderID,
+			cmdSeq,
+			cancelled.CancelledQuantity,
+			cancelled.ReasonCode,
+		))
+	}
 
 	for _, trade := range result.Trades {
 		e.LastTradeSequence++
@@ -92,9 +116,17 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 		events = append(events, buildTradeCreated(e, cmd, trade, engineMatchID, cmdSeq))
 	}
 
-	// Only emit OrderOpened if incoming was NOT fully filled
-	if !result.IncomingFull {
+	// Only emit OrderOpened when LIMIT order rests remaining quantity on book
+	if result.IncomingRested {
 		events = append(events, buildOrderOpened(e, cmd, cmdSeq, incoming.RemainingQuantity))
+	} else if !result.IncomingFull && result.IncomingCancelCode != "" {
+		events = append(events, buildOrderCancelledByID(
+			e,
+			cmd.OrderID,
+			cmdSeq,
+			incoming.RemainingQuantity,
+			result.IncomingCancelCode,
+		))
 	}
 
 	e.LastBookSequence++

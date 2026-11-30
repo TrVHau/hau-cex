@@ -10,9 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@hau-cex/shared-types": "workspace:*",
     "@tanstack/react-query": "^5.107.1",
     "axios": "^1.21.1",
     "decimal.js": "^10.6.0",
+    "ethers": "^6.17.0",
     "lucide-react": "^1.73.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",

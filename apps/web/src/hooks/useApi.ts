@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { marketsApi } from '../api/markets';
 import { ordersApi } from '../api/orders';
 import { walletsApi } from '../api/wallets';
@@ -12,7 +12,6 @@ import type {
   CreateWithdrawalRequest,
   LedgerBalanceType,
   LedgerEntryType,
-  Order,
   PlaceOrderRequest,
 } from '../types';
 
@@ -88,17 +87,35 @@ export function useOrders() {
   });
 }
 
-export function useMyTrades(orders: Order[]) {
-  const filledSignature = orders
-    .filter((o) => o.status === 'FILLED' || o.status === 'PARTIALLY_FILLED')
-    .slice(0, 20)
-    .map((o) => `${o.id}:${o.status}:${o.filledQty}`)
-    .join('|');
+export function useInfiniteOrders(symbol?: string) {
+  return useInfiniteQuery({
+    queryKey: ['orders', 'paginated', symbol ?? 'ALL'],
+    queryFn: ({ pageParam }) =>
+      ordersApi.getOrdersPaginated({ symbol, limit: 20, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
+    enabled: authStore.isLoggedIn(),
+  });
+}
 
+export function useMyTrades(symbol?: string) {
   return useQuery({
-    queryKey: ['orders', 'my-trades', filledSignature],
-    queryFn: () => ordersApi.getMyExecutedTrades(orders),
-    enabled: authStore.isLoggedIn() && filledSignature.length > 0,
+    queryKey: ['orders', 'my-trades', symbol ?? 'ALL'],
+    queryFn: () => ordersApi.getMyExecutedTrades(symbol),
+    enabled: authStore.isLoggedIn(),
+  });
+}
+
+export function useInfiniteUserTrades(symbol?: string) {
+  return useInfiniteQuery({
+    queryKey: ['orders', 'my-trades', 'paginated', symbol ?? 'ALL'],
+    queryFn: ({ pageParam }) =>
+      ordersApi.getUserTradesPaginated({ symbol, limit: 25, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
+    enabled: authStore.isLoggedIn(),
   });
 }
 
@@ -125,6 +142,17 @@ export function useCancelOrder() {
   });
 }
 
+export function useCancelAllOrders() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (symbol?: string) => ordersApi.cancelAllOrders(symbol),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+    },
+  });
+}
+
 // ─── Wallets ───────────────────────────────────────────────────────────────
 export function useWallets() {
   return useQuery({
@@ -143,6 +171,22 @@ export function useLedger(params?: {
   return useQuery({
     queryKey: ['ledger', params?.asset, params?.entryType, params?.balanceType],
     queryFn: () => walletsApi.getLedger(params),
+    enabled: authStore.isLoggedIn(),
+  });
+}
+
+export function useInfiniteLedger(params?: {
+  asset?: string;
+  entryType?: LedgerEntryType;
+  balanceType?: LedgerBalanceType;
+}) {
+  return useInfiniteQuery({
+    queryKey: ['ledger', 'paginated', params?.asset, params?.entryType, params?.balanceType],
+    queryFn: ({ pageParam }) =>
+      walletsApi.getLedgerPaginated({ ...params, limit: 25, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
     enabled: authStore.isLoggedIn(),
   });
 }

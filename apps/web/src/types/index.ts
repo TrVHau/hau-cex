@@ -1,3 +1,13 @@
+import type {
+  OrderSide as SharedOrderSide,
+  OrderType as SharedOrderType,
+  OrderStatus as SharedOrderStatus,
+  DepositStatus as SharedDepositStatus,
+  WithdrawalStatus as SharedWithdrawalStatus,
+  NotificationType as SharedNotificationType,
+  ApiKeyPermission as SharedApiKeyPermission,
+} from '@hau-cex/shared-types';
+
 // ─── Auth ──────────────────────────────────────────────────────────────────
 export interface AuthTokens {
   accessToken: string;
@@ -127,16 +137,9 @@ export interface OrderTrade {
 }
 
 // ─── Order ─────────────────────────────────────────────────────────────────
-export type OrderSide = 'BUY' | 'SELL';
-export type OrderType = 'LIMIT' | 'MARKET';
-export type OrderStatus =
-  | 'PENDING'
-  | 'OPEN'
-  | 'PARTIALLY_FILLED'
-  | 'FILLED'
-  | 'CANCEL_PENDING'
-  | 'CANCELLED'
-  | 'REJECTED';
+export type OrderSide = SharedOrderSide;
+export type OrderType = SharedOrderType;
+export type OrderStatus = SharedOrderStatus;
 
 export interface Order {
   id: string;
@@ -144,7 +147,8 @@ export interface Order {
   side: OrderSide;
   type: OrderType;
   status: OrderStatus;
-  price: string;
+  price: string | null;
+  quoteBudget?: string | null;
   quantity: string;
   filledQty: string;
   remainingQty: string;
@@ -156,8 +160,9 @@ export interface PlaceOrderRequest {
   symbol: string;
   side: OrderSide;
   type: OrderType;
-  price: string;
-  quantity: string;
+  price?: string;
+  quantity?: string;
+  quoteAmount?: string;
 }
 
 // ─── Wallet & Ledger ───────────────────────────────────────────────────────
@@ -196,13 +201,7 @@ export interface LedgerEntry {
 }
 
 // ─── Deposit ───────────────────────────────────────────────────────────────
-export type DepositStatus =
-  | 'PENDING'
-  | 'DETECTED'
-  | 'CONFIRMING'
-  | 'CREDITED'
-  | 'FAILED'
-  | 'EXPIRED';
+export type DepositStatus = SharedDepositStatus;
 
 export interface DepositIntent {
   depositId: string;
@@ -210,6 +209,8 @@ export interface DepositIntent {
   chainId: string;
   tokenAddress: string;
   vaultAddress: string;
+  faucetAddress?: string;
+  decimals?: number;
   accountReference: string;
   status: DepositStatus;
   amount: string | null;
@@ -226,6 +227,8 @@ export interface DepositConfig {
   chainId: string;
   tokenAddress: string;
   vaultAddress: string;
+  faucetAddress?: string;
+  decimals?: number;
   requiredConfirmations: number;
 }
 
@@ -235,7 +238,7 @@ export interface CreateDepositIntentRequest {
 }
 
 // ─── Withdrawals, Transfers, Security & Preferences ────────────────────────
-export type WithdrawalStatus = 'PENDING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+export type WithdrawalStatus = SharedWithdrawalStatus;
 
 export interface WithdrawalItem {
   id: string;
@@ -243,6 +246,7 @@ export interface WithdrawalItem {
   toAddress: string;
   amount: string;
   fee: string;
+  netAmount?: string;
   status: WithdrawalStatus;
   txHash?: string | null;
   failureReason?: string | null;
@@ -276,7 +280,7 @@ export interface CreateTransferRequest {
   totpCode?: string;
 }
 
-export type NotificationType = 'SECURITY' | 'WALLET' | 'ORDER' | 'SYSTEM';
+export type NotificationType = SharedNotificationType;
 
 export interface UserNotification {
   id: string;
@@ -303,7 +307,7 @@ export interface UserPreferences {
   updatedAt?: string;
 }
 
-export type ApiKeyPermission = 'READ' | 'TRADE';
+export type ApiKeyPermission = SharedApiKeyPermission;
 
 export interface ApiKeyItem {
   id: string;

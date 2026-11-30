@@ -24,6 +24,7 @@ export interface OrderCancelledPayload {
   tradingPairId: string;
   market: string;
   cancelledQuantity: string;
+  reasonCode?: string;
   cancelledAt: string;
 }
 

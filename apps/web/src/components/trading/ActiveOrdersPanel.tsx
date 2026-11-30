@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import {
   useActiveOrders,
-  useOrders,
-  useMyTrades,
+  useInfiniteOrders,
+  useInfiniteUserTrades,
   useWallets,
   useCancelOrder,
+  useCancelAllOrders,
 } from '../../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../ui';
 import {
@@ -14,6 +15,7 @@ import {
   formatDateTime,
   parseApiError,
 } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { Order, OrderStatus, OrderTrade, WalletBalance } from '../../types';
 import Decimal from 'decimal.js';
 
@@ -42,20 +44,49 @@ function getOrderStatusVariant(status: OrderStatus): 'green' | 'blue' | 'yellow'
 }
 
 export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Props) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'OPEN' | 'HISTORY' | 'TRADES' | 'FUNDS'>('OPEN');
   const [hideOtherPairs, setHideOtherPairs] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
+  const pairFilter = hideOtherPairs ? currentSymbol : undefined;
   const { data: openOrders = [], isLoading: loadingOpen } = useActiveOrders();
-  const { data: allOrders = [], isLoading: loadingHistory } = useOrders();
-  const { data: myTrades = [], isLoading: loadingTrades } = useMyTrades(allOrders);
+  const {
+    data: historyPages,
+    isLoading: loadingHistory,
+    hasNextPage: hasNextHistory,
+    isFetchingNextPage: fetchingNextHistory,
+    fetchNextPage: fetchNextHistory,
+  } = useInfiniteOrders(pairFilter);
+  const {
+    data: tradesPages,
+    isLoading: loadingTrades,
+    hasNextPage: hasNextTrades,
+    isFetchingNextPage: fetchingNextTrades,
+    fetchNextPage: fetchNextTrades,
+  } = useInfiniteUserTrades(pairFilter);
   const { data: balances = [], isLoading: loadingFunds } = useWallets();
   const cancelOrder = useCancelOrder();
+  const cancelAllOrders = useCancelAllOrders();
+
+  const allOrders = historyPages?.pages.flatMap((p) => p.items) ?? [];
+  const myTrades = tradesPages?.pages.flatMap((p) => p.items) ?? [];
 
   const handleCancel = async (orderId: string) => {
     setCancelError(null);
     try {
       await cancelOrder.mutateAsync(orderId);
+    } catch (err) {
+      setCancelError(parseApiError(err));
+    }
+  };
+
+  const handleCancelAll = async () => {
+    const scope = hideOtherPairs && currentSymbol ? currentSymbol : 'all pairs';
+    if (!window.confirm(`Cancel all open orders (${scope})?`)) return;
+    setCancelError(null);
+    try {
+      await cancelAllOrders.mutateAsync(hideOtherPairs ? currentSymbol : undefined);
     } catch (err) {
       setCancelError(parseApiError(err));
     }
@@ -103,14 +134,20 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           const isBuy = o.side === 'BUY';
           const orderKey = o.id || (o as unknown as { orderId?: string }).orderId || `order-${idx}`;
           const canCancel = o.status === 'PENDING' || o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED';
-          let total = '0.00';
+          let total = '—';
           let filledPct = '0%';
           try {
-            total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(2);
-            filledPct = new Decimal(o.filledQty)
-              .div(new Decimal(o.quantity))
-              .mul(100)
-              .toFixed(0) + '%';
+            if (o.price) {
+              total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(2);
+            } else if (o.quoteBudget) {
+              total = formatDecimal(o.quoteBudget, 2);
+            }
+            if (new Decimal(o.quantity).gt(0)) {
+              filledPct = new Decimal(o.filledQty)
+                .div(new Decimal(o.quantity))
+                .mul(100)
+                .toFixed(0) + '%';
+            }
           } catch {
             // ignore
           }
@@ -133,7 +170,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 </span>
               </td>
               <td className="py-2.5 px-3 text-right text-white">
-                {formatPrice(o.price, tickSize)}
+                {o.price ? formatPrice(o.price, tickSize) : <span className="text-[#848e9c]">MARKET</span>}
               </td>
               <td className="py-2.5 px-3 text-right text-white">
                 {formatQty(o.quantity, basePrecision)}
@@ -226,6 +263,17 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
         </div>
 
         <div className="flex items-center gap-4 text-xs">
+          {activeTab === 'OPEN' && filteredOpenOrders.length > 0 && (
+            <Button
+              variant="ghost"
+              size="xs"
+              isLoading={cancelAllOrders.isPending}
+              onClick={() => { void handleCancelAll(); }}
+              className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-2"
+            >
+              {t('common.cancelAll')}
+            </Button>
+          )}
           <label className="flex items-center gap-1.5 text-[#848e9c] hover:text-[#eaecef] cursor-pointer select-none">
             <input
               type="checkbox"
@@ -262,7 +310,21 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           ) : filteredHistoryOrders.length === 0 ? (
             <div className="p-8 text-center text-[#5e6673] text-xs">No order history found.</div>
           ) : (
-            renderOrderRows(filteredHistoryOrders, true)
+            <>
+              {renderOrderRows(filteredHistoryOrders, true)}
+              {hasNextHistory && (
+                <div className="p-3 border-t border-[#1c212a] flex justify-center">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    isLoading={fetchingNextHistory}
+                    onClick={() => { void fetchNextHistory(); }}
+                  >
+                    {t('common.loadMore')}
+                  </Button>
+                </div>
+              )}
+            </>
           )
         )}
 
@@ -272,51 +334,65 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           ) : filteredTrades.length === 0 ? (
             <div className="p-8 text-center text-[#5e6673] text-xs">No executed trades yet.</div>
           ) : (
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
-                  <th className="py-2.5 px-4 font-medium">TIME</th>
-                  <th className="py-2.5 px-4 font-medium">PAIR</th>
-                  <th className="py-2.5 px-4 font-medium">SIDE</th>
-                  <th className="py-2.5 px-4 font-medium">ROLE</th>
-                  <th className="py-2.5 px-4 font-medium text-right">PRICE</th>
-                  <th className="py-2.5 px-4 font-medium text-right">AMOUNT</th>
-                  <th className="py-2.5 px-4 font-medium text-right">FEE</th>
-                  <th className="py-2.5 px-4 font-medium text-right">TOTAL</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1c212a] font-numeric">
-                {filteredTrades.map((t: OrderTrade) => {
-                  const side = t.side ?? t.takerSide;
-                  const isBuy = side === 'BUY';
-                  return (
-                    <tr key={`${t.id}-${t.orderId ?? ''}`} className="hover:bg-[#1a1e26] transition-colors">
-                      <td className="py-2.5 px-4 text-[#848e9c]">{formatDateTime(t.matchedAt)}</td>
-                      <td className="py-2.5 px-4 font-bold text-white font-sans">
-                        {t.symbol ? (
-                          <div className="flex items-center gap-2">
-                            <CoinIcon symbol={t.symbol.split('_')[0] ?? t.symbol} size="xs" />
-                            <span>{t.symbol}</span>
-                          </div>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 font-bold font-sans">
-                        <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>{side}</span>
-                      </td>
-                      <td className="py-2.5 px-4 font-sans">
-                        <Badge variant={t.role === 'MAKER' ? 'blue' : 'yellow'} size="sm">{t.role}</Badge>
-                      </td>
-                      <td className="py-2.5 px-4 text-right text-white">{formatPrice(t.price, tickSize)}</td>
-                      <td className="py-2.5 px-4 text-right text-white">{formatQty(t.quantity, basePrecision)}</td>
-                      <td className="py-2.5 px-4 text-right text-[#848e9c]">{formatDecimal(t.fee, 6)}</td>
-                      <td className="py-2.5 px-4 text-right font-medium text-white">{formatDecimal(t.quoteAmount, 2)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
+                    <th className="py-2.5 px-4 font-medium">TIME</th>
+                    <th className="py-2.5 px-4 font-medium">PAIR</th>
+                    <th className="py-2.5 px-4 font-medium">SIDE</th>
+                    <th className="py-2.5 px-4 font-medium">ROLE</th>
+                    <th className="py-2.5 px-4 font-medium text-right">PRICE</th>
+                    <th className="py-2.5 px-4 font-medium text-right">AMOUNT</th>
+                    <th className="py-2.5 px-4 font-medium text-right">FEE</th>
+                    <th className="py-2.5 px-4 font-medium text-right">TOTAL</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1c212a] font-numeric">
+                  {filteredTrades.map((tr: OrderTrade) => {
+                    const side = tr.side ?? tr.takerSide;
+                    const isBuy = side === 'BUY';
+                    return (
+                      <tr key={`${tr.id}-${tr.orderId ?? ''}`} className="hover:bg-[#1a1e26] transition-colors">
+                        <td className="py-2.5 px-4 text-[#848e9c]">{formatDateTime(tr.matchedAt)}</td>
+                        <td className="py-2.5 px-4 font-bold text-white font-sans">
+                          {tr.symbol ? (
+                            <div className="flex items-center gap-2">
+                              <CoinIcon symbol={tr.symbol.split('_')[0] ?? tr.symbol} size="xs" />
+                              <span>{tr.symbol}</span>
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 font-bold font-sans">
+                          <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>{side}</span>
+                        </td>
+                        <td className="py-2.5 px-4 font-sans">
+                          <Badge variant={tr.role === 'MAKER' ? 'blue' : 'yellow'} size="sm">{tr.role}</Badge>
+                        </td>
+                        <td className="py-2.5 px-4 text-right text-white">{formatPrice(tr.price, tickSize)}</td>
+                        <td className="py-2.5 px-4 text-right text-white">{formatQty(tr.quantity, basePrecision)}</td>
+                        <td className="py-2.5 px-4 text-right text-[#848e9c]">{formatDecimal(tr.fee, 6)}</td>
+                        <td className="py-2.5 px-4 text-right font-medium text-white">{formatDecimal(tr.quoteAmount, 2)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {hasNextTrades && (
+                <div className="p-3 border-t border-[#1c212a] flex justify-center">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    isLoading={fetchingNextTrades}
+                    onClick={() => { void fetchNextTrades(); }}
+                  >
+                    {t('common.loadMore')}
+                  </Button>
+                </div>
+              )}
+            </>
           )
         )}
 

@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { X, Copy, CheckCircle2, ArrowDownRight, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button, Input, Alert, Spinner, CoinIcon } from '../ui';
+import { Web3DepositPanel } from './Web3DepositPanel';
 import { useDepositConfig, useCreateDepositIntent } from '../../hooks/useApi';
 import { parseApiError, formatDateTime, formatDecimal, getDepositStatusMeta } from '../../lib/utils';
 import type { DepositIntent } from '../../types';
@@ -180,6 +181,14 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                 {renderCopyRow(`${config.asset} Token Contract`, 'cfg-token', config.tokenAddress)}
               </div>
 
+              <Web3DepositPanel
+                config={config}
+                onWalletConnected={(addr) => {
+                  setDepositorAddress(addr);
+                  if (validationError) setValidationError(null);
+                }}
+              />
+
               <form onSubmit={handleSubmit} className="space-y-3">
                 <Input
                   label="Địa chỉ ví gửi (Depositor Wallet Address)"
@@ -256,6 +265,12 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                   </div>
                 );
               })()}
+
+              <Web3DepositPanel
+                config={config}
+                intent={liveIntent}
+                onWalletConnected={(addr) => setDepositorAddress(addr)}
+              />
 
               <div className="text-xs text-[#848e9c] bg-[#0e1116] border border-[#232933] rounded-lg px-3 py-2 flex items-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 text-[#f5b642] shrink-0" />

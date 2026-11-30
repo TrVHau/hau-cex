@@ -169,9 +169,11 @@ export function WalletHistorySection({
                               ? 'green'
                               : w.status === 'PENDING'
                                 ? 'yellow'
-                                : w.status === 'FAILED'
-                                  ? 'red'
-                                  : 'gray'
+                                : w.status === 'PROCESSING'
+                                  ? 'blue'
+                                  : w.status === 'FAILED'
+                                    ? 'red'
+                                    : 'gray'
                           }
                           size="sm"
                         >

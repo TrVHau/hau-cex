@@ -9,6 +9,11 @@ export interface PlaceOrderResult {
   status: OrderStatus;
 }
 
+export interface CancelAllOrdersResult {
+  cancelledCount: number;
+  orderIds: string[];
+}
+
 export interface CancelOrderRow {
   id: string;
   user_id: string;
@@ -19,6 +24,9 @@ export interface CancelOrderRow {
 
 export interface OrderTradeItem {
   id: string;
+  orderId?: string;
+  symbol?: string;
+  side?: 'BUY' | 'SELL';
   price: string;
   quantity: string;
   quoteAmount: string;
@@ -37,6 +45,8 @@ export interface PlaceOrderOutboxPayload {
   type: string;
   price: string;
   quantity: string;
+  maxQuoteBudget?: string;
+  quoteBudgetMode?: boolean;
   orderSequence: string;
   createdAt: string;
 }

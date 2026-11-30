@@ -10,6 +10,7 @@ RUN corepack enable && corepack prepare pnpm@11.11.0 --activate
 
 # Copy workspace manifests for dependency resolution
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/shared-types/package.json ./packages/shared-types/
 COPY apps/web/package.json ./apps/web/
 
 # Install frontend dependencies from the workspace lockfile
@@ -22,6 +23,10 @@ WORKDIR /app
 
 # Copy root tsconfig (extended by apps/web/tsconfig.app.json)
 COPY tsconfig.base.json ./
+
+# Build shared-types
+COPY packages/shared-types ./packages/shared-types
+RUN pnpm --filter @hau-cex/shared-types build
 
 # Copy web source and assets
 COPY apps/web ./apps/web

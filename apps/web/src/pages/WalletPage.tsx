@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { useWallets, useMarkets, useDeposits } from '../hooks/useApi';
-import { useCurrentUser } from '../hooks/useAuth';
+import { useCurrentUser, usePreferences } from '../hooks/useAuth';
 import { useUserSocket } from '../hooks/useWebSocket';
 import { DepositModal } from '../components/wallet/DepositModal';
 import { WithdrawModal } from '../components/wallet/WithdrawModal';
@@ -20,11 +20,14 @@ import { TransferModal } from '../components/wallet/TransferModal';
 import { WalletAssetsTable } from '../components/wallet/WalletAssetsTable';
 import { WalletHistorySection } from '../components/wallet/WalletHistorySection';
 import { Button, Badge } from '../components/ui';
+import { formatDisplayCurrency } from '../lib/utils';
 
 export function WalletPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { data: user } = useCurrentUser();
+  const { data: preferences } = usePreferences();
+  const baseCurrency = preferences?.baseCurrency ?? 'USDT';
   useUserSocket(user?.userId);
   const { data: balances = [], isLoading } = useWallets();
   const { data: markets = [] } = useMarkets();
@@ -160,7 +163,7 @@ export function WalletPage() {
           </div>
           <div className="my-3">
             <div className="text-2xl sm:text-3xl font-black text-white font-numeric tracking-tight">
-              ${totalEquityUsd.toFixed(2)}
+              {formatDisplayCurrency(totalEquityUsd, baseCurrency)}
             </div>
             <div className="text-xs text-[#848e9c] font-numeric mt-1">≈ {totalBtc} BTC</div>
           </div>
@@ -179,7 +182,7 @@ export function WalletPage() {
           </div>
           <div className="my-3">
             <div className="text-2xl sm:text-3xl font-black text-white font-numeric tracking-tight">
-              ${availableEquityUsd.toFixed(2)}
+              {formatDisplayCurrency(availableEquityUsd, baseCurrency)}
             </div>
             <div className="text-xs text-[#848e9c] font-numeric mt-1">≈ {availBtc} BTC</div>
           </div>
@@ -193,7 +196,7 @@ export function WalletPage() {
           </div>
           <div className="my-3">
             <div className="text-2xl sm:text-3xl font-black text-white font-numeric tracking-tight">
-              ${lockedEquityUsd.toFixed(2)}
+              {formatDisplayCurrency(lockedEquityUsd, baseCurrency)}
             </div>
             <div className="text-xs text-[#848e9c] font-numeric mt-1">≈ {lockedBtc} BTC</div>
           </div>

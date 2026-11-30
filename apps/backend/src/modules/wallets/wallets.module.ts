@@ -8,6 +8,7 @@ import { WalletsService } from './wallets.service';
 import { WalletBalanceService } from './wallet-balance.service';
 import { WalletWithdrawalsService } from './wallet-withdrawals.service';
 import { WalletTransfersService } from './wallet-transfers.service';
+import { WithdrawalRelayerService } from './withdrawal-relayer.service';
 
 @Module({
   imports: [AuthModule],
@@ -22,7 +23,8 @@ import { WalletTransfersService } from './wallet-transfers.service';
     WalletBalanceService,
     WalletWithdrawalsService,
     WalletTransfersService,
+    WithdrawalRelayerService,
   ],
-  exports: [WalletsService, WalletBalanceService],
+  exports: [WalletsService, WalletBalanceService, WithdrawalRelayerService],
 })
 export class WalletsModule {}

@@ -126,5 +126,16 @@ describe("TokenFaucet", () => {
       await (await faucet.connect(admin).setClaimCooldown(usdtAddr, 3600n)).wait();
       expect(await faucet.claimCooldowns(usdtAddr)).to.equal(3600n);
     });
+
+    it("ZeroAddress guards trên constructor & setTokenConfig", async () => {
+      const { faucet, admin } = await deploy();
+      const zero = "0x0000000000000000000000000000000000000000";
+      const Faucet = await getFactory("TokenFaucet");
+      await assertReverts(Faucet.deploy(zero), "ZeroAddress");
+      await assertReverts(
+        faucet.connect(admin).setTokenConfig(zero, true, 100n, 100n),
+        "ZeroAddress",
+      );
+    });
   });
 });

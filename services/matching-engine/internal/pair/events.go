@@ -52,6 +52,7 @@ type OrderCancelledPayload struct {
 	Market            string    `json:"market"`
 	OrderID           string    `json:"orderId"`
 	CancelledQuantity string    `json:"cancelledQuantity"`
+	ReasonCode        string    `json:"reasonCode,omitempty"`
 	CancelledAt       time.Time `json:"cancelledAt"`
 }
 
@@ -204,11 +205,22 @@ func buildCancelOrderRejected(e *PairEngine, cmd message.CancelOrderCommand, cmd
 }
 
 func buildOrderCancelled(e *PairEngine, cmd message.CancelOrderCommand, cmdSeq uint64, remainingQuantity fixed.Decimal) message.EventEnvelope {
+	return buildOrderCancelledByID(e, cmd.OrderID, cmdSeq, remainingQuantity, "USER_CANCEL")
+}
+
+func buildOrderCancelledByID(
+	e *PairEngine,
+	orderID string,
+	cmdSeq uint64,
+	cancelledQuantity fixed.Decimal,
+	reasonCode string,
+) message.EventEnvelope {
 	return envelope(e, "OrderCancelled", cmdSeq, OrderCancelledPayload{
 		TradingPairID:     e.PairID,
 		Market:            e.Market,
-		OrderID:           cmd.OrderID,
-		CancelledQuantity: remainingQuantity.String(),
+		OrderID:           orderID,
+		CancelledQuantity: cancelledQuantity.String(),
+		ReasonCode:        reasonCode,
 		CancelledAt:       time.Now().UTC(),
 	})
 }

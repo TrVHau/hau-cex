@@ -1,6 +1,7 @@
 import { useMemo, useState, useRef, useCallback } from 'react';
 import { useKlines, useRecentTrades } from '../../hooks/useApi';
 import { formatPrice } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 
 interface CandlestickChartProps {
   symbol: string;
@@ -26,10 +27,10 @@ export function CandlestickChart({
 }: CandlestickChartProps) {
   const { data: rawKlines = [] } = useKlines(symbol, timeframe.toLowerCase());
   const { data: recentTrades = [] } = useRecentTrades(symbol);
+  const { t } = useI18n();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
-  const [fallbackAnchorTs] = useState<number>(() => Date.now());
 
   // Timeframe interval in milliseconds
   const intervalMs = useMemo(() => {
@@ -45,32 +46,9 @@ export function CandlestickChart({
     return map[timeframe] || 15 * 60 * 1000;
   }, [timeframe]);
 
-  // Merge raw klines with recent live trades into reactive candlestick series
+  // Chỉ sử dụng dữ liệu klines & trades thật từ sàn — tuyệt đối không vẽ nến giả
   const candles = useMemo<FormattedCandle[]>(() => {
-    if (!rawKlines || rawKlines.length === 0) {
-      // Fallback baseline around current price
-      const base = parseFloat(currentPrice) || 60000;
-      const arr: FormattedCandle[] = [];
-      let prev = base;
-      for (let i = 24; i >= 0; i--) {
-        const t = Math.floor((fallbackAnchorTs - i * intervalMs) / intervalMs) * intervalMs;
-        const drift = Math.sin(i * 0.4) * 20;
-        const open = prev;
-        const close = open + drift;
-        arr.push({
-          time: t,
-          open,
-          high: Math.max(open, close) + 15,
-          low: Math.min(open, close) - 15,
-          close,
-          volume: 0.25,
-        });
-        prev = close;
-      }
-      return arr;
-    }
-
-    const list: FormattedCandle[] = rawKlines.map((k) => ({
+    const list: FormattedCandle[] = (rawKlines ?? []).map((k) => ({
       time: k.time,
       open: parseFloat(k.open),
       high: parseFloat(k.high),
@@ -78,6 +56,36 @@ export function CandlestickChart({
       close: parseFloat(k.close),
       volume: parseFloat(k.volume),
     }));
+
+    if (list.length === 0 && recentTrades.length > 0) {
+      const bucketMap = new Map<number, FormattedCandle>();
+      const ascending = [...recentTrades].reverse();
+      for (const tr of ascending) {
+        const price = parseFloat(tr.price);
+        const qty = parseFloat(tr.quantity);
+        const rawTs = tr.matchedAt ?? tr.createdAt ?? tr.time;
+        const ts = rawTs ? new Date(rawTs).getTime() : NaN;
+        if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(ts)) continue;
+        const bucket = Math.floor(ts / intervalMs) * intervalMs;
+        const existing = bucketMap.get(bucket);
+        if (!existing) {
+          bucketMap.set(bucket, {
+            time: bucket,
+            open: price,
+            high: price,
+            low: price,
+            close: price,
+            volume: Number.isFinite(qty) ? qty : 0,
+          });
+        } else {
+          existing.high = Math.max(existing.high, price);
+          existing.low = Math.min(existing.low, price);
+          existing.close = price;
+          existing.volume += Number.isFinite(qty) ? qty : 0;
+        }
+      }
+      return Array.from(bucketMap.values()).sort((a, b) => a.time - b.time);
+    }
 
     // If we have live recent trades, update the latest candle in real-time
     if (recentTrades.length > 0 && list.length > 0) {
@@ -96,15 +104,8 @@ export function CandlestickChart({
       }
     }
 
-    // Ensure continuous open-close alignment across candles
-    for (let i = 1; i < list.length; i++) {
-      list[i].open = list[i - 1].close;
-      list[i].high = Math.max(list[i].high, list[i].open, list[i].close);
-      list[i].low = Math.min(list[i].low, list[i].open, list[i].close);
-    }
-
     return list;
-  }, [rawKlines, recentTrades, currentPrice, intervalMs, fallbackAnchorTs]);
+  }, [rawKlines, recentTrades, intervalMs]);
 
   // Compute Moving Averages
   const { ma7, ma25 } = useMemo(() => {
@@ -243,8 +244,18 @@ export function CandlestickChart({
         )}
       </div>
 
-      {/* SVG Canvas */}
-      <div className="relative w-full h-52">
+      {/* SVG Canvas / Honest Empty State */}
+      {candles.length === 0 ? (
+        <div className="w-full h-52 flex flex-col items-center justify-center text-xs text-[#848e9c] border border-dashed border-[#232933] rounded">
+          <div>{t('chart.noTrades')}</div>
+          {currentPrice && parseFloat(currentPrice) > 0 && (
+            <div className="mt-1 font-numeric text-[#eaecef]">
+              Reference Price: {formatPrice(currentPrice, tickSize)}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="relative w-full h-52">
         <svg
           className="w-full h-full overflow-visible"
           viewBox={`0 0 ${width} ${height}`}
@@ -414,6 +425,7 @@ export function CandlestickChart({
           ))}
         </svg>
       </div>
+      )}
     </div>
   );
 }

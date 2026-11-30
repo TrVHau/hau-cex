@@ -19,7 +19,16 @@ export class OrderCancellationService {
     payload: OrderCancelledPayload,
     tx: PrismaTx,
   ): Promise<void> {
-    await this.unlockAndCloseOrder(payload.orderId, OrderStatus.CANCELLED, tx);
+    const terminalStatus =
+      payload.reasonCode === 'MARKET_BUDGET_SPENT'
+        ? OrderStatus.FILLED
+        : OrderStatus.CANCELLED;
+    await this.unlockAndCloseOrder(
+      payload.orderId,
+      terminalStatus,
+      tx,
+      payload.reasonCode,
+    );
   }
 
   async handleOrderRejected(

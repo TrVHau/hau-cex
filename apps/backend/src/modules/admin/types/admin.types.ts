@@ -19,6 +19,10 @@ export interface AdminAssetItem {
   status: string;
   depositEnabled: boolean;
   tradingEnabled: boolean;
+  withdrawalEnabled: boolean;
+  withdrawalFee: string;
+  minWithdrawal: string;
+  dailyWithdrawalLimit: string | null;
   createdAt: string;
 }
 
@@ -93,9 +97,11 @@ export interface AdminWithdrawalItem {
   toAddress: string;
   amount: string;
   fee: string;
+  netAmount: string;
   status: string;
   txHash: string | null;
   failureReason: string | null;
+  approvedAt: string | null;
   processedAt: string | null;
   createdAt: string;
 }

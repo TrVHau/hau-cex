@@ -1,17 +1,15 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "module": "nodenext",
-    "moduleResolution": "nodenext",
+    "module": "commonjs",
+    "moduleResolution": "node",
 
     "rootDir": "./src",
-    "outDir": "./dist",
+    "outDir": "./dist/cjs",
 
     "declaration": true,
     "declarationMap": true,
 
-    "composite": true,
-    "incremental": true,
     "noEmitOnError": true
   },
 

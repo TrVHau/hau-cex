@@ -1,4 +1,11 @@
-import { IsString, IsNotEmpty, IsEnum, Matches } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsEnum,
+  IsOptional,
+  Matches,
+  ValidateIf,
+} from 'class-validator';
 import { OrderSide } from '../../../generated/prisma';
 import { OrderType } from '../../../common';
 
@@ -13,15 +20,37 @@ export class CreateOrderDto {
   @IsEnum(OrderType)
   type!: OrderType;
 
+  @ValidateIf((o: CreateOrderDto) => o.type === OrderType.LIMIT)
   @IsString()
   @Matches(/^\d+(\.\d+)?$/, {
     message: 'Price must be a valid positive decimal string',
   })
-  price!: string;
+  price?: string;
 
+  @ValidateIf(
+    (o: CreateOrderDto) =>
+      o.type === OrderType.LIMIT ||
+      o.side !== OrderSide.BUY ||
+      o.quoteAmount === undefined ||
+      o.quoteAmount === '',
+  )
   @IsString()
   @Matches(/^\d+(\.\d+)?$/, {
     message: 'Quantity must be a valid positive decimal string',
   })
-  quantity!: string;
+  quantity?: string;
+
+  @ValidateIf(
+    (o: CreateOrderDto) =>
+      o.type === OrderType.MARKET &&
+      o.side === OrderSide.BUY &&
+      o.quoteAmount !== undefined &&
+      o.quoteAmount !== '',
+  )
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d+(\.\d+)?$/, {
+    message: 'Quote amount must be a valid positive decimal string',
+  })
+  quoteAmount?: string;
 }

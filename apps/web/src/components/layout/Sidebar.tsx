@@ -14,21 +14,23 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useCurrentUser, useLogout } from '../../hooks/useAuth';
+import { useI18n } from '../../lib/i18nContext';
 
 export function Sidebar() {
   const { data: user } = useCurrentUser();
   const logout = useLogout();
   const navigate = useNavigate();
+  const { t } = useI18n();
 
   const navItems = [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-    { to: '/markets', label: 'Markets', icon: BarChart2 },
-    { to: '/trade/BTC_USDT', label: 'Trade', icon: ArrowLeftRight },
-    { to: '/wallet', label: 'Wallet', icon: Wallet },
-    { to: '/orders', label: 'Orders', icon: ListOrdered },
-    { to: '/trades', label: 'Trades', icon: History },
-    { to: '/ledger', label: 'Ledger', icon: FileText },
-    { to: '/profile', label: 'Profile', icon: User },
+    { to: '/', label: t('nav.dashboard'), icon: LayoutDashboard, exact: true },
+    { to: '/markets', label: t('nav.markets'), icon: BarChart2 },
+    { to: '/trade/BTC_USDT', label: t('nav.trade'), icon: ArrowLeftRight },
+    { to: '/wallet', label: t('nav.wallet'), icon: Wallet },
+    { to: '/orders', label: t('nav.orders'), icon: ListOrdered },
+    { to: '/trades', label: t('nav.trades'), icon: History },
+    { to: '/ledger', label: t('nav.ledger'), icon: FileText },
+    { to: '/profile', label: t('nav.profile'), icon: User },
   ];
 
   return (
@@ -77,7 +79,7 @@ export function Sidebar() {
               }
             >
               <Shield className="w-4 h-4 shrink-0 text-[#f5b642]" />
-              <span>Admin Panel</span>
+              <span>{t('nav.admin')}</span>
             </NavLink>
           )}
         </nav>
@@ -91,7 +93,7 @@ export function Sidebar() {
             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-[#848e9c] hover:text-[#eaecef] hover:bg-[#14171d] border border-[#232933] transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
+            <span>{t('nav.signOut')}</span>
           </button>
         ) : (
           <div className="flex gap-2">
@@ -100,14 +102,14 @@ export function Sidebar() {
               className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium text-[#eaecef] bg-[#14171d] hover:bg-[#1e232d] border border-[#232933] cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>Login</span>
+              <span>{t('nav.signIn')}</span>
             </button>
             <button
               onClick={() => navigate('/register')}
               className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-semibold text-black bg-[#f5b642] hover:bg-[#e5a835] cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>Register</span>
+              <span>{t('nav.register')}</span>
             </button>
           </div>
         )}

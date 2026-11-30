@@ -12,7 +12,12 @@ import {
   Filter,
   Activity,
 } from 'lucide-react';
-import { useOrders, useActiveOrders, useCancelOrder } from '../hooks/useApi';
+import {
+  useInfiniteOrders,
+  useActiveOrders,
+  useCancelOrder,
+  useCancelAllOrders,
+} from '../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
 import { formatPrice, formatQty, formatDateTime, parseApiError, downloadCsv } from '../lib/utils';
 import type { Order, OrderStatus } from '../types';
@@ -44,13 +49,31 @@ export function OrdersPage() {
   const [cancelError, setCancelError] = useState<string | null>(null);
 
   const { data: activeOrders = [], isLoading: loadingActive } = useActiveOrders();
-  const { data: allOrders = [], isLoading: loadingAll } = useOrders();
+  const {
+    data: orderPages,
+    isLoading: loadingAll,
+    hasNextPage: hasNextOrders,
+    isFetchingNextPage: fetchingNextOrders,
+    fetchNextPage: fetchNextOrders,
+  } = useInfiniteOrders();
+  const allOrders = orderPages?.pages.flatMap((p) => p.items) ?? [];
   const cancelOrder = useCancelOrder();
+  const cancelAllOrders = useCancelAllOrders();
 
   const handleCancel = async (orderId: string) => {
     setCancelError(null);
     try {
       await cancelOrder.mutateAsync(orderId);
+    } catch (err) {
+      setCancelError(parseApiError(err));
+    }
+  };
+
+  const handleCancelAll = async () => {
+    if (!window.confirm('Cancel all open orders across all pairs?')) return;
+    setCancelError(null);
+    try {
+      await cancelAllOrders.mutateAsync(undefined);
     } catch (err) {
       setCancelError(parseApiError(err));
     }
@@ -81,7 +104,11 @@ export function OrdersPage() {
   safeActive.forEach((o) => {
     try {
       const rem = new Decimal(o.remainingQty || o.quantity);
-      pendingVolume = pendingVolume.add(new Decimal(o.price).mul(rem));
+      if (o.price) {
+        pendingVolume = pendingVolume.add(new Decimal(o.price).mul(rem));
+      } else if (o.quoteBudget) {
+        pendingVolume = pendingVolume.add(new Decimal(o.quoteBudget));
+      }
     } catch {
       // ignore
     }
@@ -89,7 +116,9 @@ export function OrdersPage() {
 
   safeAll.forEach((o) => {
     try {
-      const notional = new Decimal(o.price).mul(new Decimal(o.quantity));
+      const notional = o.price
+        ? new Decimal(o.price).mul(new Decimal(o.quantity))
+        : new Decimal(o.quoteBudget ?? '0');
       if (!pairStats[o.symbol]) {
         pairStats[o.symbol] = { count: 0, notional: new Decimal(0) };
       }
@@ -139,6 +168,17 @@ export function OrdersPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {safeActive.length > 0 && (
+            <Button
+              variant="danger"
+              size="sm"
+              isLoading={cancelAllOrders.isPending}
+              onClick={() => { void handleCancelAll(); }}
+              className="text-xs"
+            >
+              Cancel All ({safeActive.length})
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="sm"
@@ -308,14 +348,20 @@ export function OrdersPage() {
                     const isBuy = o.side === 'BUY';
                     const canCancel =
                       o.status === 'PENDING' || o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED';
-                    let total = '0.00';
+                    let total = '—';
                     let filledPct = '0%';
                     try {
-                      total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(2);
-                      filledPct = new Decimal(o.filledQty)
-                        .div(new Decimal(o.quantity))
-                        .mul(100)
-                        .toFixed(0) + '%';
+                      if (o.price) {
+                        total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(2);
+                      } else if (o.quoteBudget) {
+                        total = new Decimal(o.quoteBudget).toFixed(2);
+                      }
+                      if (new Decimal(o.quantity).gt(0)) {
+                        filledPct = new Decimal(o.filledQty)
+                          .div(new Decimal(o.quantity))
+                          .mul(100)
+                          .toFixed(0) + '%';
+                      }
                     } catch {
                       // ignore
                     }
@@ -338,7 +384,7 @@ export function OrdersPage() {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right text-white font-medium">
-                          {formatPrice(o.price)}
+                          {o.price ? formatPrice(o.price) : <span className="text-[#848e9c]">MARKET</span>}
                         </td>
                         <td className="py-3 px-4 text-right text-white">
                           {formatQty(o.quantity)}
@@ -385,6 +431,18 @@ export function OrdersPage() {
             </table>
           </div>
         )}
+        {activeTab !== 'ACTIVE' && hasNextOrders && (
+          <div className="p-3 border-t border-[#1c212a] flex justify-center">
+            <Button
+              variant="secondary"
+              size="sm"
+              isLoading={fetchingNextOrders}
+              onClick={() => { void fetchNextOrders(); }}
+            >
+              Load More Orders
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* ─── Bottom Panels: Execution Rules & Frequently Traded Pairs ─── */}
@@ -398,10 +456,10 @@ export function OrdersPage() {
             <div className="space-y-3">
               <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-semibold text-white">Order Type</div>
-                  <div className="text-[10px] text-[#848e9c]">Price-time priority matching for Limit orders.</div>
+                  <div className="text-xs font-semibold text-white">Order Types</div>
+                  <div className="text-[10px] text-[#848e9c]">Price-time FIFO matching with Self-Trade Prevention.</div>
                 </div>
-                <Badge variant="green" size="sm">LIMIT</Badge>
+                <Badge variant="green" size="sm">LIMIT / MARKET</Badge>
               </div>
               <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between">
                 <div>

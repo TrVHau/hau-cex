@@ -2,6 +2,7 @@ import apiClient from './client';
 import type {
   CreateTransferRequest,
   CreateWithdrawalRequest,
+  CursorPaginatedResponse,
   InternalTransferItem,
   LedgerBalanceType,
   LedgerEntry,
@@ -52,6 +53,39 @@ export const walletsApi = {
     }));
   },
 
+  async getLedgerPaginated(params?: {
+    asset?: string;
+    entryType?: LedgerEntryType;
+    balanceType?: LedgerBalanceType;
+    limit?: number;
+    cursor?: string;
+  }): Promise<CursorPaginatedResponse<LedgerEntry>> {
+    const res = await apiClient.get<
+      | RawLedgerResponse[]
+      | { items?: RawLedgerResponse[]; data?: RawLedgerResponse[]; nextCursor?: string | null; hasMore?: boolean }
+    >('/ledger', { params });
+    const raw = res.data;
+    const items = Array.isArray(raw) ? raw : raw?.items || raw?.data || [];
+    const paginated = Array.isArray(raw) ? null : raw;
+    return {
+      items: items.map((l) => ({
+        id: l.id,
+        asset: l.asset || l.assetSymbol || '',
+        amount: l.amount || '0',
+        entryType: l.entryType,
+        balanceType: l.balanceType ?? 'AVAILABLE',
+        beforeBalance: l.beforeBalance ?? '0',
+        balanceAfter: l.balanceAfter || l.afterBalance || '0',
+        referenceType: l.referenceType,
+        referenceId: l.referenceId,
+        createdAt: l.createdAt,
+        operationId: l.operationId || '',
+      })),
+      nextCursor: paginated?.nextCursor ?? null,
+      hasMore: Boolean(paginated?.hasMore),
+    };
+  },
+
   async getLedger(params?: {
     asset?: string;
     entryType?: LedgerEntryType;
@@ -59,24 +93,8 @@ export const walletsApi = {
     limit?: number;
     cursor?: string;
   }): Promise<LedgerEntry[]> {
-    const res = await apiClient.get<
-      RawLedgerResponse[] | { items?: RawLedgerResponse[]; data?: RawLedgerResponse[] }
-    >('/ledger', { params });
-    const raw = res.data;
-    const items = Array.isArray(raw) ? raw : raw?.items || raw?.data || [];
-    return items.map((l) => ({
-      id: l.id,
-      asset: l.asset || l.assetSymbol || '',
-      amount: l.amount || '0',
-      entryType: l.entryType,
-      balanceType: l.balanceType ?? 'AVAILABLE',
-      beforeBalance: l.beforeBalance ?? '0',
-      balanceAfter: l.balanceAfter || l.afterBalance || '0',
-      referenceType: l.referenceType,
-      referenceId: l.referenceId,
-      createdAt: l.createdAt,
-      operationId: l.operationId || '',
-    }));
+    const res = await walletsApi.getLedgerPaginated(params);
+    return res.items;
   },
 
   async getWithdrawals(): Promise<WithdrawalItem[]> {

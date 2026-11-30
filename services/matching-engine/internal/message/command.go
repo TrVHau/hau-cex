@@ -37,16 +37,18 @@ func (c *OpenMarketCommand) CommandType() CommandType {
 }
 
 type PlaceOrderCommand struct {
-	TradingPairID string         `json:"tradingPairId"`
-	Market        string         `json:"market"`
-	OrderID       string         `json:"orderId"`
-	UserID        string         `json:"userId"`
-	Side          orderbook.Side `json:"side"`
-	Type          string         `json:"type"`
-	Price         fixed.Decimal  `json:"price"`
-	Quantity      fixed.Decimal  `json:"quantity"`
-	OrderSequence uint64         `json:"orderSequence,string"`
-	CreatedAt     string         `json:"createdAt"`
+	TradingPairID   string         `json:"tradingPairId"`
+	Market          string         `json:"market"`
+	OrderID         string         `json:"orderId"`
+	UserID          string         `json:"userId"`
+	Side            orderbook.Side `json:"side"`
+	Type            string         `json:"type"`
+	Price           fixed.Decimal  `json:"price"`
+	Quantity        fixed.Decimal  `json:"quantity"`
+	MaxQuoteBudget  fixed.Decimal  `json:"maxQuoteBudget"`
+	QuoteBudgetMode bool           `json:"quoteBudgetMode"`
+	OrderSequence   uint64         `json:"orderSequence,string"`
+	CreatedAt       string         `json:"createdAt"`
 }
 
 func (c *PlaceOrderCommand) CommandType() CommandType {

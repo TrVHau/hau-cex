@@ -14,8 +14,12 @@ import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 contract ExchangeVault is AccessControl, Pausable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
+    // ─── Roles ───────────────────────────────────────────────────────────────
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+    bytes32 public constant RELAYER_ROLE = keccak256("RELAYER_ROLE");
+
     // ─── State ───────────────────────────────────────────────────────────────
-    /// @notice Token được phép Deposit
+    /// @notice Token được phép Deposit / Withdraw
     mapping(address token => bool supported) public supportedTokens;
 
     /// @notice depositKey = keccak256(abi.encode(accountReference, msg.sender))
@@ -24,12 +28,18 @@ contract ExchangeVault is AccessControl, Pausable, ReentrancyGuard {
     ///      nhưng Backend sẽ từ chối vì depositor không khớp Deposit Intent.
     mapping(bytes32 depositKey => bool used) public usedDepositKeys;
 
+    /// @notice withdrawalId do Backend cấp — chống replay khi Relayer thực thi rút tiền
+    mapping(bytes32 withdrawalId => bool processed) public processedWithdrawals;
+
     // ─── Errors ───────────────────────────────────────────────────────────────
     error UnsupportedToken(address token);
     error InvalidAmount();
     error InvalidAccountReference();
+    error InvalidWithdrawalId();
     /// @notice Khi cùng msg.sender đã dùng accountReference này rồi
     error DepositReferenceAlreadyUsed(bytes32 accountReference);
+    error WithdrawalAlreadyProcessed(bytes32 withdrawalId);
+    error InsufficientVaultBalance(address token, uint256 available, uint256 required);
     error CannotRecoverSupportedToken(address token);
     error ZeroAddress();
 
@@ -46,6 +56,14 @@ contract ExchangeVault is AccessControl, Pausable, ReentrancyGuard {
         uint256 amount
     );
 
+    /// @notice Phát khi Relayer thực thi rút tiền on-chain thành công
+    event Withdrawn(
+        bytes32 indexed withdrawalId,
+        address indexed to,
+        address indexed token,
+        uint256 amount
+    );
+
     event TokenSupportUpdated(address indexed token, bool supported);
 
     /// @notice Phát khi Admin thu hồi token bị gửi nhầm vào Vault
@@ -53,7 +71,10 @@ contract ExchangeVault is AccessControl, Pausable, ReentrancyGuard {
 
     // ─── Constructor ─────────────────────────────────────────────────────────
     constructor(address admin) {
+        if (admin == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        _grantRole(PAUSER_ROLE, admin);
+        _grantRole(RELAYER_ROLE, admin);
     }
 
     // ─── User Functions ───────────────────────────────────────────────────────
@@ -86,17 +107,48 @@ contract ExchangeVault is AccessControl, Pausable, ReentrancyGuard {
     }
 
     // ─── Admin Functions ──────────────────────────────────────────────────────
-    /// @notice Cấu hình token được phép Deposit
+    /// @notice Cấu hình token được phép Deposit / Withdraw
     function setSupportedToken(
         address token,
         bool supported
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (token == address(0)) revert ZeroAddress();
         supportedTokens[token] = supported;
         emit TokenSupportUpdated(token, supported);
     }
 
-    function pause()   external onlyRole(DEFAULT_ADMIN_ROLE) { _pause(); }
-    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) { _unpause(); }
+    function pause()   external onlyRole(PAUSER_ROLE) { _pause(); }
+    function unpause() external onlyRole(PAUSER_ROLE) { _unpause(); }
+
+    /// @notice Relayer thực thi rút token on-chain sau khi Backend/Admin duyệt.
+    /// @param token        Địa chỉ ERC-20 (phải là supported token)
+    /// @param to           Địa chỉ ví nhận
+    /// @param amount       Số lượng raw token (> 0)
+    /// @param withdrawalId Mã bytes32 gắn 1-1 với Withdrawal ID trong DB
+    function withdraw(
+        address token,
+        address to,
+        uint256 amount,
+        bytes32 withdrawalId
+    ) external onlyRole(RELAYER_ROLE) whenNotPaused nonReentrant {
+        if (token == address(0) || to == address(0)) revert ZeroAddress();
+        if (!supportedTokens[token]) revert UnsupportedToken(token);
+        if (amount == 0) revert InvalidAmount();
+        if (withdrawalId == bytes32(0)) revert InvalidWithdrawalId();
+        if (processedWithdrawals[withdrawalId]) {
+            revert WithdrawalAlreadyProcessed(withdrawalId);
+        }
+
+        uint256 balance = IERC20(token).balanceOf(address(this));
+        if (balance < amount) {
+            revert InsufficientVaultBalance(token, balance, amount);
+        }
+
+        processedWithdrawals[withdrawalId] = true;
+        IERC20(token).safeTransfer(to, amount);
+
+        emit Withdrawn(withdrawalId, to, token, amount);
+    }
 
     /// @notice Thu hồi token bị gửi nhầm vào Vault (không phải supported token).
     /// @dev KHÔNG được dùng để rút token của user.
@@ -108,7 +160,7 @@ contract ExchangeVault is AccessControl, Pausable, ReentrancyGuard {
         address token,
         address to,
         uint256 amount
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         if (supportedTokens[token]) revert CannotRecoverSupportedToken(token);
         if (to == address(0))       revert ZeroAddress();
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env tsx
 /**
- * Update asset contract addresses from deployment output.
+ * Update asset contract addresses from deployment output or CLI flags.
  *
- * Usage (from repo root):
- *   cd apps/backend && npx tsx ../../scripts/update-asset-contracts.ts --usdt 0x... --usdc 0x...
- *
- * Or pass any symbol: --btc 0x...
+ * Usage (from apps/backend):
+ *   npx tsx ../../scripts/update-asset-contracts.ts --from-deployment localhost
+ *   npx tsx ../../scripts/update-asset-contracts.ts --usdt 0x... --usdc 0x...
  */
 import { config } from 'dotenv';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 config({ path: resolve(__dirname, '../.env') });
@@ -22,18 +22,37 @@ const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-
-  const getArg = (flag: string): string | null => {
-    const i = args.indexOf(flag);
-    return i >= 0 && args[i + 1] ? (args[i + 1] ?? null) : null;
-  };
-
   const updates: Array<{ symbol: string; address: string }> = [];
 
-  // Support --usdt, --usdc, --btc, --eth, or any --<symbol>
+  const fromIdx = args.indexOf('--from-deployment');
+  if (fromIdx >= 0 || args.length === 0) {
+    const network = (fromIdx >= 0 ? args[fromIdx + 1] : null) ?? 'localhost';
+    const deploymentPath = resolve(
+      __dirname,
+      `../contracts/deployments/${network}.json`,
+    );
+    if (existsSync(deploymentPath)) {
+      const parsed = JSON.parse(readFileSync(deploymentPath, 'utf8')) as {
+        contracts?: { tokens?: Record<string, string> };
+      };
+      const tokens = parsed.contracts?.tokens ?? {};
+      for (const [symbol, address] of Object.entries(tokens)) {
+        updates.push({
+          symbol: symbol.toUpperCase(),
+          address: address.toLowerCase(),
+        });
+      }
+      console.log(`Loaded deployment record from ${deploymentPath}`);
+    } else if (fromIdx >= 0) {
+      console.error(`Deployment file not found: ${deploymentPath}`);
+      process.exit(1);
+    }
+  }
+
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     const addr = args[i + 1];
+    if (flag === '--from-deployment') continue;
     if (flag?.startsWith('--') && addr) {
       const symbol = flag.slice(2).toUpperCase();
       updates.push({ symbol, address: addr.toLowerCase() });
@@ -42,7 +61,7 @@ async function main(): Promise<void> {
 
   if (updates.length === 0) {
     console.error(
-      'No arguments provided. Usage: --usdt 0x... --usdc 0x... [--btc 0x...]',
+      'No updates found. Pass --from-deployment localhost or --usdt 0x...',
     );
     process.exit(1);
   }

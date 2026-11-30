@@ -12,17 +12,22 @@ RUN corepack enable && corepack prepare pnpm@11.11.0 --activate
 
 # Copy workspace manifests for dependency resolution
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/shared-types/package.json ./packages/shared-types/
 COPY apps/backend/package.json ./apps/backend/
 
-# Install backend dependencies (devDeps needed for build)
+# Install backend + shared-types dependencies (devDeps needed for build)
 RUN pnpm install --frozen-lockfile --filter @hau-cex/backend...
 
 # ─── Stage 2: Build ──────────────────────────────────────────────────────────
 FROM deps AS builder
 WORKDIR /app
 
-# Copy root tsconfig (extended by apps/backend)
+# Copy root tsconfig (extended by apps/backend & shared-types)
 COPY tsconfig.base.json ./
+
+# Build shared-types first
+COPY packages/shared-types ./packages/shared-types
+RUN pnpm --filter @hau-cex/shared-types build
 
 # Copy backend source
 COPY apps/backend ./apps/backend
@@ -46,9 +51,11 @@ WORKDIR /app
 
 # Copy workspace manifests and production node_modules (keep workspace .pnpm symlinks intact)
 COPY --from=prod-deps /app/package.json ./
+COPY --from=prod-deps /app/packages/shared-types/package.json ./packages/shared-types/
 COPY --from=prod-deps /app/apps/backend/package.json ./apps/backend/
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=prod-deps /app/apps/backend/node_modules ./apps/backend/node_modules
+COPY --from=builder /app/packages/shared-types/dist ./packages/shared-types/dist
 
 # Copy compiled output, prisma config/schema/migrations from builder
 COPY --from=builder /app/apps/backend/dist ./apps/backend/dist

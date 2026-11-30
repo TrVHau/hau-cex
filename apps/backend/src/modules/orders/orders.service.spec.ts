@@ -1,0 +1,332 @@
+import { Redis } from 'ioredis';
+import {
+  AssetStatus,
+  OrderSide,
+  OrderStatus,
+  Prisma,
+  TradingPairStatus,
+} from '../../generated/prisma';
+import { OrderType, PrismaTx, ValidationException } from '../../common';
+import { PrismaService } from '../../core/prisma/prisma.service';
+import { WalletBalanceService } from '../wallets/wallet-balance.service';
+import { OrdersService } from './orders.service';
+import { OrderCancellationService } from '../engine-events/order-cancellation.service';
+
+jest.mock('uuid', () => ({
+  v7: () => '01900000-0000-7000-8000-000000000001',
+}));
+
+const BASE_PAIR = {
+  id: 'pair-btc-usdt',
+  symbol: 'BTC_USDT',
+  baseAssetId: 'asset-btc',
+  quoteAssetId: 'asset-usdt',
+  tickSize: new Prisma.Decimal('0.01'),
+  stepSize: new Prisma.Decimal('0.0001'),
+  minQuantity: new Prisma.Decimal('0.0001'),
+  minNotional: new Prisma.Decimal('10'),
+  status: TradingPairStatus.READY,
+  baseAsset: {
+    id: 'asset-btc',
+    symbol: 'BTC',
+    status: AssetStatus.ACTIVE,
+    tradingEnabled: true,
+  },
+  quoteAsset: {
+    id: 'asset-usdt',
+    symbol: 'USDT',
+    status: AssetStatus.ACTIVE,
+    tradingEnabled: true,
+  },
+};
+
+describe('OrdersService P2 (MARKET orders, Asset guards, Cancel All)', () => {
+  it('rejects order placement if base or quote asset is INACTIVE or tradingEnabled=false', async () => {
+    const prisma = {
+      tradingPair: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...BASE_PAIR,
+          baseAsset: { ...BASE_PAIR.baseAsset, tradingEnabled: false },
+        }),
+      },
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {} as WalletBalanceService);
+    await expect(
+      service.placeOrder('user-1', 'idem-1', {
+        symbol: 'BTC_USDT',
+        side: OrderSide.BUY,
+        type: OrderType.LIMIT,
+        price: '60000',
+        quantity: '0.01',
+      }),
+    ).rejects.toThrow(ValidationException);
+  });
+
+  it('places MARKET BUY by quoteAmount locking exact budget and setting quoteBudgetMode=true', async () => {
+    const moveAvailableToLocked = jest.fn().mockResolvedValue({});
+    const outboxCreateCalls: Array<{
+      data: {
+        messageType: string;
+        payload: {
+          type: string;
+          maxQuoteBudget: string;
+          quoteBudgetMode: boolean;
+        };
+      };
+    }> = [];
+    const outboxCreate = jest.fn(
+      (args: {
+        data: {
+          messageType: string;
+          payload: {
+            type: string;
+            maxQuoteBudget: string;
+            quoteBudgetMode: boolean;
+          };
+        };
+      }) => {
+        outboxCreateCalls.push(args);
+        return Promise.resolve({});
+      },
+    );
+    const orderCreate = jest.fn().mockResolvedValue({
+      id: '01900000-0000-7000-8000-000000000001',
+      status: OrderStatus.PENDING,
+    });
+
+    const tx = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: orderCreate,
+      },
+      wallet: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+      },
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ nextval: 1n }])
+        .mockResolvedValueOnce([{ nextval: 5n }]),
+      outboxEvent: { create: outboxCreate },
+    };
+
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+
+    const redis = {
+      get: jest
+        .fn()
+        .mockResolvedValue(
+          JSON.stringify({ asks: [['60000', '1.0']], bids: [] }),
+        ),
+    } as unknown as Redis;
+
+    const service = new OrdersService(
+      prisma,
+      { moveAvailableToLocked } as unknown as WalletBalanceService,
+      redis,
+    );
+
+    const res = await service.placeOrder('user-1', 'idem-mkt-1', {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: OrderType.MARKET,
+      quoteAmount: '120',
+    });
+
+    expect(res.status).toBe(OrderStatus.PENDING);
+    expect(moveAvailableToLocked).toHaveBeenCalledTimes(1);
+    expect(outboxCreateCalls[0]?.data.messageType).toBe('PlaceOrder');
+    expect(outboxCreateCalls[0]?.data.payload).toMatchObject({
+      type: 'MARKET',
+      maxQuoteBudget: '120.000000000000000000',
+      quoteBudgetMode: true,
+    });
+  });
+
+  it('OrderCancellationService transitions MARKET_BUDGET_SPENT to FILLED and unlocks residual dust', async () => {
+    const moveLockedToAvailable = jest.fn().mockResolvedValue({});
+    const orderUpdate = jest.fn().mockResolvedValue({});
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'ord-1' }]),
+      order: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          id: 'ord-1',
+          userId: 'user-1',
+          status: OrderStatus.PARTIALLY_FILLED,
+          filledQuantity: new Prisma.Decimal('0.002'),
+          remainingLockedAmount: new Prisma.Decimal('0.45'),
+          lockedAssetId: 'asset-usdt',
+        }),
+        update: orderUpdate,
+      },
+      wallet: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+      },
+    } as unknown as PrismaTx;
+
+    const svc = new OrderCancellationService({
+      moveLockedToAvailable,
+    } as unknown as WalletBalanceService);
+
+    await svc.handleOrderCancelled(
+      {
+        orderId: 'ord-1',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        cancelledQuantity: '0.001',
+        reasonCode: 'MARKET_BUDGET_SPENT',
+        cancelledAt: new Date().toISOString(),
+      },
+      tx,
+    );
+
+    expect(orderUpdate).toHaveBeenCalledWith({
+      where: { id: 'ord-1' },
+      data: {
+        status: OrderStatus.FILLED,
+        remainingLockedAmount: new Prisma.Decimal(0),
+      },
+    });
+    expect(moveLockedToAvailable).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ amount: new Prisma.Decimal('0.45') }),
+    );
+  });
+
+  it('places MARKET BUY by base quantity with 5% slippage buffer lock', async () => {
+    const moveAvailableToLockedCalls: Array<{ amount: Prisma.Decimal }> = [];
+    const moveAvailableToLocked = jest.fn(
+      (_tx: unknown, params: { amount: Prisma.Decimal }) => {
+        moveAvailableToLockedCalls.push(params);
+        return Promise.resolve({});
+      },
+    );
+    const outboxCreateCalls: Array<{
+      data: {
+        payload: {
+          type: string;
+          quoteBudgetMode: boolean;
+          maxQuoteBudget: string;
+        };
+      };
+    }> = [];
+    const outboxCreate = jest.fn(
+      (args: {
+        data: {
+          payload: {
+            type: string;
+            quoteBudgetMode: boolean;
+            maxQuoteBudget: string;
+          };
+        };
+      }) => {
+        outboxCreateCalls.push(args);
+        return Promise.resolve({});
+      },
+    );
+    const orderCreate = jest.fn().mockResolvedValue({
+      id: '01900000-0000-7000-8000-000000000001',
+      status: OrderStatus.PENDING,
+    });
+
+    const tx = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: orderCreate,
+      },
+      wallet: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'wallet-usdt',
+          availableBalance: new Prisma.Decimal('10000'),
+        }),
+      },
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ nextval: 2n }])
+        .mockResolvedValueOnce([{ nextval: 6n }]),
+      outboxEvent: { create: outboxCreate },
+    };
+
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+
+    const redis = {
+      get: jest
+        .fn()
+        .mockResolvedValue(
+          JSON.stringify({ asks: [['60000', '1.0']], bids: [] }),
+        ),
+    } as unknown as Redis;
+
+    const service = new OrdersService(
+      prisma,
+      { moveAvailableToLocked } as unknown as WalletBalanceService,
+      redis,
+    );
+
+    await service.placeOrder('user-1', 'idem-mkt-qty', {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: OrderType.MARKET,
+      quantity: '0.1',
+    });
+
+    // 0.1 * 60000 = 6000; +5% buffer = 6300
+    expect(moveAvailableToLockedCalls[0]?.amount).toEqual(
+      new Prisma.Decimal('6300'),
+    );
+    expect(outboxCreateCalls[0]?.data.payload).toMatchObject({
+      type: 'MARKET',
+      quoteBudgetMode: false,
+      maxQuoteBudget: '6300.000000000000000000',
+    });
+  });
+
+  it('cancelAllOrders sets CANCEL_PENDING and emits CancelOrder outbox events', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 2 });
+    const outboxCreate = jest.fn().mockResolvedValue({});
+    const tx = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            id: 'ord-1',
+            user_id: 'user-1',
+            trading_pair_id: 'pair-1',
+            status: 'OPEN',
+            market: 'BTC_USDT',
+          },
+          {
+            id: 'ord-2',
+            user_id: 'user-1',
+            trading_pair_id: 'pair-1',
+            status: 'PARTIALLY_FILLED',
+            market: 'BTC_USDT',
+          },
+        ])
+        .mockResolvedValueOnce([{ nextval: 10n }])
+        .mockResolvedValueOnce([{ nextval: 11n }]),
+      order: { updateMany },
+      outboxEvent: { create: outboxCreate },
+    };
+
+    const prisma = {
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {} as WalletBalanceService);
+    const res = await service.cancelAllOrders('user-1', 'BTC_USDT');
+
+    expect(res).toEqual({ cancelledCount: 2, orderIds: ['ord-1', 'ord-2'] });
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['ord-1', 'ord-2'] } },
+      data: { status: OrderStatus.CANCEL_PENDING },
+    });
+    expect(outboxCreate).toHaveBeenCalledTimes(2);
+  });
+});

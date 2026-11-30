@@ -19,6 +19,10 @@ export class DepositsService {
     return (process.env['EXCHANGE_VAULT_ADDRESS'] ?? '').toLowerCase();
   }
 
+  private get faucetAddress(): string {
+    return (process.env['TOKEN_FAUCET_ADDRESS'] ?? '').toLowerCase();
+  }
+
   private get requiredConfirmations(): number {
     return Number(process.env['BLOCKCHAIN_CONFIRMATIONS'] ?? '1');
   }
@@ -42,6 +46,8 @@ export class DepositsService {
       chainId: String(this.chainId),
       tokenAddress: asset.contractAddress.toLowerCase(),
       vaultAddress: this.vaultAddress,
+      faucetAddress: this.faucetAddress,
+      decimals: asset.decimals,
       requiredConfirmations: this.requiredConfirmations,
     };
   }
@@ -84,6 +90,8 @@ export class DepositsService {
       chainId: String(this.chainId),
       tokenAddress: asset.contractAddress.toLowerCase(),
       vaultAddress: this.vaultAddress,
+      faucetAddress: this.faucetAddress,
+      decimals: asset.decimals,
       accountReference,
       status: 'PENDING',
       amount: null,

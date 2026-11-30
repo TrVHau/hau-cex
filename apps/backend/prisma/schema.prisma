@@ -48,6 +48,13 @@ enum OrderSide {
   @@map("order_side")
 }
 
+enum OrderType {
+  LIMIT
+  MARKET
+
+  @@map("order_type")
+}
+
 enum OrderStatus {
   PENDING
   OPEN
@@ -102,6 +109,7 @@ enum DepositStatus {
 
 enum WithdrawalStatus {
   PENDING
+  PROCESSING
   COMPLETED
   FAILED
   CANCELLED
@@ -179,9 +187,13 @@ model Asset {
   name            String      @db.VarChar(100)
   decimals        Int
   contractAddress String?     @map("contract_address")
-  status          AssetStatus
-  depositEnabled  Boolean     @map("deposit_enabled")
-  tradingEnabled  Boolean     @map("trading_enabled")
+  status               AssetStatus
+  depositEnabled       Boolean     @map("deposit_enabled")
+  tradingEnabled       Boolean     @map("trading_enabled")
+  withdrawalEnabled    Boolean     @default(true) @map("withdrawal_enabled")
+  withdrawalFee        Decimal     @default(0) @map("withdrawal_fee") @db.Decimal(38, 18)
+  minWithdrawal        Decimal     @default(0) @map("min_withdrawal") @db.Decimal(38, 18)
+  dailyWithdrawalLimit Decimal?    @map("daily_withdrawal_limit") @db.Decimal(38, 18)
   createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -294,8 +306,10 @@ model Order {
   userId                 String      @map("user_id") @db.Uuid
   tradingPairId          String      @map("trading_pair_id") @db.Uuid
   side                   OrderSide
+  type                   OrderType   @default(LIMIT)
   status                 OrderStatus @default(PENDING)
-  price                  Decimal     @db.Decimal(38, 18)
+  price                  Decimal?    @db.Decimal(38, 18)
+  quoteBudget            Decimal?    @map("quote_budget") @db.Decimal(38, 18)
   quantity               Decimal     @db.Decimal(38, 18)
   filledQuantity         Decimal     @default(0) @map("filled_quantity") @db.Decimal(38, 18)
   remainingQuantity      Decimal     @map("remaining_quantity") @db.Decimal(38, 18)
@@ -447,6 +461,7 @@ model Withdrawal {
   status        WithdrawalStatus @default(PENDING)
   txHash        String?          @map("tx_hash") @db.VarChar(66)
   failureReason String?          @map("failure_reason")
+  approvedAt    DateTime?        @map("approved_at") @db.Timestamptz(6)
   processedAt   DateTime?        @map("processed_at") @db.Timestamptz(6)
   createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)

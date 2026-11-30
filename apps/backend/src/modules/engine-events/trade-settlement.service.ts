@@ -158,8 +158,10 @@ export class TradeSettlementService implements OnModuleInit {
 
     const buyPriceImprovementSurplus = (() => {
       const reservedAtLimit = buyOrder.price
-        .mul(executedQuantity)
-        .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
+        ? buyOrder.price
+            .mul(executedQuantity)
+            .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN)
+        : quoteAmount;
       // Release all remainingLockedAmount on final fill so no rounding dust stays locked
       const targetLockDecrease = buyNewRemaining.isZero()
         ? buyOrder.remainingLockedAmount

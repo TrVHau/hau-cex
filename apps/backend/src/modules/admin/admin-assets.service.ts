@@ -8,6 +8,7 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import {
   buildCursorWhere,
   buildPaginatedResult,
+  formatDecimal,
   PaginatedResponseDto,
 } from '../../common';
 import { AdminAssetItem } from './types';
@@ -39,6 +40,10 @@ export class AdminAssetsService {
       status: a.status,
       depositEnabled: a.depositEnabled,
       tradingEnabled: a.tradingEnabled,
+      withdrawalEnabled: a.withdrawalEnabled,
+      withdrawalFee: formatDecimal(a.withdrawalFee),
+      minWithdrawal: formatDecimal(a.minWithdrawal),
+      dailyWithdrawalLimit: formatDecimal(a.dailyWithdrawalLimit),
       createdAt: a.createdAt.toISOString(),
     }));
   }

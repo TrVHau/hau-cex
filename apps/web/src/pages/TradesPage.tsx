@@ -10,7 +10,7 @@ import {
   Filter,
   FileText,
 } from 'lucide-react';
-import { useOrders, useMyTrades } from '../hooks/useApi';
+import { useInfiniteUserTrades } from '../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
 import { formatPrice, formatQty, formatDecimal, formatDateTime, downloadCsv } from '../lib/utils';
 import type { OrderTrade } from '../types';
@@ -31,13 +31,15 @@ export function TradesPage() {
   const [dateRange, setDateRange] = useState<DateRangeFilter>('ALL');
   const [search, setSearch] = useState('');
 
-  const { data: allOrders = [], isLoading: loadingOrders, refetch: refetchOrders } = useOrders();
-  const safeOrders = Array.isArray(allOrders) ? allOrders : [];
   const {
-    data: executedTrades = [],
+    data: tradePages,
     isLoading: loadingTrades,
+    hasNextPage: hasNextTrades,
+    isFetchingNextPage: fetchingNextTrades,
+    fetchNextPage: fetchNextTrades,
     refetch: refetchTrades,
-  } = useMyTrades(safeOrders);
+  } = useInfiniteUserTrades();
+  const executedTrades = tradePages?.pages.flatMap((p) => p.items) ?? [];
 
   const cycleDateRange = () => {
     const order: DateRangeFilter[] = ['ALL', '24H', '7D', '30D'];
@@ -103,7 +105,6 @@ export function TradesPage() {
     .slice(0, 2);
 
   const handleRefresh = async () => {
-    await refetchOrders();
     await refetchTrades();
   };
 
@@ -126,7 +127,7 @@ export function TradesPage() {
     );
   };
 
-  const isLoading = loadingOrders || (safeOrders.some((o) => o.status === 'FILLED' || o.status === 'PARTIALLY_FILLED') && loadingTrades);
+  const isLoading = loadingTrades;
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -350,6 +351,18 @@ export function TradesPage() {
             </table>
           </div>
         )}
+        {hasNextTrades && (
+          <div className="p-3 border-t border-[#1c212a] flex justify-center">
+            <Button
+              variant="secondary"
+              size="sm"
+              isLoading={fetchingNextTrades}
+              onClick={() => { void fetchNextTrades(); }}
+            >
+              Load More Trades
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* ─── Bottom Panels: Pair Insights & Tools ─── */}
@@ -388,7 +401,7 @@ export function TradesPage() {
           </div>
 
           <div className="text-[11px] text-[#5e6673] mt-4 pt-3 border-t border-[#1c212a]">
-            Dữ liệu được đối soát trực tiếp từ endpoint <code className="text-[#eaecef]">/orders/:orderId/trades</code> (tối đa 20 lệnh khớp gần nhất).
+            Dữ liệu được tải phân trang trực tiếp từ endpoint <code className="text-[#eaecef]">GET /orders/trades/me</code>.
           </div>
         </div>
 

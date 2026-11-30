@@ -7,7 +7,8 @@ export type OrderResponseDto = {
   side: OrderSide;
   type: OrderType;
   status: string;
-  price: string;
+  price: string | null;
+  quoteBudget: string | null;
   quantity: string;
   filledQuantity: string;
   remainingQuantity: string;
