@@ -4,6 +4,7 @@ import { marketsApi } from '../api/markets';
 import { ordersApi } from '../api/orders';
 import { walletsApi } from '../api/wallets';
 import { depositsApi } from '../api/deposits';
+import { authStore } from '../store/authStore';
 import { generateIdempotencyKey } from '../lib/utils';
 import type {
   CreateDepositIntentRequest,
@@ -74,6 +75,7 @@ export function useActiveOrders() {
   return useQuery({
     queryKey: ['orders', 'active'],
     queryFn: () => ordersApi.getActiveOrders(),
+    enabled: authStore.isLoggedIn(),
     refetchInterval: 5_000,
   });
 }
@@ -82,6 +84,7 @@ export function useOrders() {
   return useQuery({
     queryKey: ['orders'],
     queryFn: () => ordersApi.getOrders(),
+    enabled: authStore.isLoggedIn(),
   });
 }
 
@@ -95,7 +98,7 @@ export function useMyTrades(orders: Order[]) {
   return useQuery({
     queryKey: ['orders', 'my-trades', filledSignature],
     queryFn: () => ordersApi.getMyExecutedTrades(orders),
-    enabled: filledSignature.length > 0,
+    enabled: authStore.isLoggedIn() && filledSignature.length > 0,
   });
 }
 
@@ -127,6 +130,7 @@ export function useWallets() {
   return useQuery({
     queryKey: ['wallets'],
     queryFn: () => walletsApi.getBalances(),
+    enabled: authStore.isLoggedIn(),
     refetchInterval: 10_000,
   });
 }
@@ -139,6 +143,7 @@ export function useLedger(params?: {
   return useQuery({
     queryKey: ['ledger', params?.asset, params?.entryType, params?.balanceType],
     queryFn: () => walletsApi.getLedger(params),
+    enabled: authStore.isLoggedIn(),
   });
 }
 
@@ -147,6 +152,7 @@ export function useDeposits(asset?: string) {
   return useQuery({
     queryKey: ['deposits', asset],
     queryFn: () => depositsApi.getDeposits(asset),
+    enabled: authStore.isLoggedIn(),
     refetchInterval: 15_000,
   });
 }
@@ -155,7 +161,7 @@ export function useDepositConfig(asset?: string) {
   return useQuery({
     queryKey: ['deposits', 'config', asset],
     queryFn: () => depositsApi.getConfig(asset!),
-    enabled: Boolean(asset),
+    enabled: authStore.isLoggedIn() && Boolean(asset),
     retry: false,
   });
 }
@@ -175,6 +181,7 @@ export function useWithdrawals() {
   return useQuery({
     queryKey: ['wallets', 'withdrawals'],
     queryFn: () => walletsApi.getWithdrawals(),
+    enabled: authStore.isLoggedIn(),
     refetchInterval: 15_000,
   });
 }
@@ -207,6 +214,7 @@ export function useTransfers() {
   return useQuery({
     queryKey: ['wallets', 'transfers'],
     queryFn: () => walletsApi.getTransfers(),
+    enabled: authStore.isLoggedIn(),
     refetchInterval: 15_000,
   });
 }

@@ -37,7 +37,9 @@ export class TradeSettlementService implements OnModuleInit {
   ): Promise<void> {
     const executedQuantity = new Prisma.Decimal(payload.executedQuantity);
     const executionPrice = new Prisma.Decimal(payload.executionPrice);
-    const quoteAmount = executedQuantity.mul(executionPrice);
+    const quoteAmount = executedQuantity
+      .mul(executionPrice)
+      .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
 
     //  Fetch trading pair for fee rates and asset IDs
     const tradingPair = await tx.tradingPair.findUniqueOrThrow({
@@ -59,9 +61,13 @@ export class TradeSettlementService implements OnModuleInit {
       ? tradingPair.makerFeeRate
       : tradingPair.takerFeeRate;
 
-    // buyerFee is in BASE asset, sellerFee is in QUOTE asset
-    const buyerFeeAmount = executedQuantity.mul(buyerFeeRate);
-    const sellerFeeAmount = quoteAmount.mul(sellerFeeRate);
+    // buyerFee is in BASE asset, sellerFee is in QUOTE asset (quantized to 18 decimals ROUND_DOWN)
+    const buyerFeeAmount = executedQuantity
+      .mul(buyerFeeRate)
+      .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
+    const sellerFeeAmount = quoteAmount
+      .mul(sellerFeeRate)
+      .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
 
     // Pre-lock orders in ascending ID order to prevent lost updates & deadlocks
     const sortedOrderIds = Array.from(
@@ -75,7 +81,7 @@ export class TradeSettlementService implements OnModuleInit {
       FOR UPDATE
     `;
 
-    // Fetch orders to get userIds, current quantities, and status
+    // Fetch orders to get userIds, limit price, lock balance, current quantities, and status
     const [buyOrder, sellOrder] = await Promise.all([
       tx.order.findUniqueOrThrow({
         where: { id: payload.buyOrderId },
@@ -83,8 +89,10 @@ export class TradeSettlementService implements OnModuleInit {
           id: true,
           userId: true,
           status: true,
+          price: true,
           filledQuantity: true,
           remainingQuantity: true,
+          remainingLockedAmount: true,
         },
       }),
       tx.order.findUniqueOrThrow({
@@ -148,13 +156,28 @@ export class TradeSettlementService implements OnModuleInit {
         ? OrderStatus.CANCEL_PENDING
         : OrderStatus.PARTIALLY_FILLED;
 
+    const buyPriceImprovementSurplus = (() => {
+      const reservedAtLimit = buyOrder.price
+        .mul(executedQuantity)
+        .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
+      // Release all remainingLockedAmount on final fill so no rounding dust stays locked
+      const targetLockDecrease = buyNewRemaining.isZero()
+        ? buyOrder.remainingLockedAmount
+        : Prisma.Decimal.min(reservedAtLimit, buyOrder.remainingLockedAmount);
+      const surplus = targetLockDecrease.minus(quoteAmount);
+      return surplus.greaterThan(0) ? surplus : new Prisma.Decimal(0);
+    })();
+    const buyTotalLockDecrease = quoteAmount.plus(buyPriceImprovementSurplus);
+
     const orderUpdates = [
       {
         id: buyOrder.id,
         data: {
           filledQuantity: buyOrder.filledQuantity.plus(executedQuantity),
           remainingQuantity: buyNewRemaining,
-          remainingLockedAmount: { decrement: quoteAmount },
+          remainingLockedAmount: buyNewRemaining.isZero()
+            ? new Prisma.Decimal(0)
+            : { decrement: buyTotalLockDecrease },
           status: buyStatus,
         },
       },
@@ -225,13 +248,23 @@ export class TradeSettlementService implements OnModuleInit {
       referenceId: trade.id,
     } as const;
 
-    // Buyer: debit locked QUOTE (price * qty already locked at order time)
+    // Buyer: debit locked QUOTE (execution price * qty) and refund price-improvement surplus
     await this.walletBalance.debitLocked(tx, {
       walletId: buyerQuoteWallet.id,
       amount: quoteAmount,
       operationId,
       ...tradeRef,
     });
+
+    if (buyPriceImprovementSurplus.greaterThan(0)) {
+      await this.walletBalance.moveLockedToAvailable(tx, {
+        walletId: buyerQuoteWallet.id,
+        amount: buyPriceImprovementSurplus,
+        operationId: uuidv7(),
+        referenceType: ReferenceType.ORDER,
+        referenceId: buyOrder.id,
+      });
+    }
 
     // Buyer: credit available BASE (executedQuantity - buyerFee)
     await this.walletBalance.creditAvailable(tx, {

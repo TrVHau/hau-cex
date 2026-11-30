@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef } from 'react';
+import { useMemo, useState, useRef, useCallback } from 'react';
 import { useKlines, useRecentTrades } from '../../hooks/useApi';
 import { formatPrice } from '../../lib/utils';
 
@@ -29,6 +29,7 @@ export function CandlestickChart({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [fallbackAnchorTs] = useState<number>(() => Date.now());
 
   // Timeframe interval in milliseconds
   const intervalMs = useMemo(() => {
@@ -50,10 +51,9 @@ export function CandlestickChart({
       // Fallback baseline around current price
       const base = parseFloat(currentPrice) || 60000;
       const arr: FormattedCandle[] = [];
-      const now = Date.now();
       let prev = base;
       for (let i = 24; i >= 0; i--) {
-        const t = Math.floor((now - i * intervalMs) / intervalMs) * intervalMs;
+        const t = Math.floor((fallbackAnchorTs - i * intervalMs) / intervalMs) * intervalMs;
         const drift = Math.sin(i * 0.4) * 20;
         const open = prev;
         const close = open + drift;
@@ -83,10 +83,11 @@ export function CandlestickChart({
     if (recentTrades.length > 0 && list.length > 0) {
       const latestTrade = recentTrades[0];
       const tradePrice = parseFloat(latestTrade.price);
-      const tradeTime = new Date(latestTrade.createdAt).getTime();
+      const rawTradeTime = latestTrade.matchedAt ?? latestTrade.createdAt ?? latestTrade.time;
+      const tradeTime = rawTradeTime ? new Date(rawTradeTime).getTime() : NaN;
 
       const lastCandle = list[list.length - 1];
-      const isWithinLastCandle = tradeTime >= lastCandle.time;
+      const isWithinLastCandle = !Number.isNaN(tradeTime) && tradeTime >= lastCandle.time;
 
       if (isWithinLastCandle && !isNaN(tradePrice) && tradePrice > 0) {
         lastCandle.close = tradePrice;
@@ -103,7 +104,7 @@ export function CandlestickChart({
     }
 
     return list;
-  }, [rawKlines, recentTrades, currentPrice, intervalMs]);
+  }, [rawKlines, recentTrades, currentPrice, intervalMs, fallbackAnchorTs]);
 
   // Compute Moving Averages
   const { ma7, ma25 } = useMemo(() => {
@@ -149,11 +150,14 @@ export function CandlestickChart({
     return { minPrice: paddedMin, maxPrice: paddedMax, priceStep: step };
   }, [candles]);
 
-  const priceToY = (price: number) => {
-    if (maxPrice === minPrice) return paddingTop + innerHeight / 2;
-    const ratio = (price - minPrice) / (maxPrice - minPrice);
-    return paddingTop + innerHeight * (1 - ratio);
-  };
+  const priceToY = useCallback(
+    (price: number) => {
+      if (maxPrice === minPrice) return paddingTop + innerHeight / 2;
+      const ratio = (price - minPrice) / (maxPrice - minPrice);
+      return paddingTop + innerHeight * (1 - ratio);
+    },
+    [maxPrice, minPrice, paddingTop, innerHeight],
+  );
 
   const candleCount = candles.length;
   const candleSlotWidth = innerWidth / Math.max(1, candleCount);
@@ -170,7 +174,7 @@ export function CandlestickChart({
       const y = priceToY(price);
       return { price, y };
     });
-  }, [minPrice, priceStep, maxPrice]);
+  }, [minPrice, priceStep, priceToY]);
 
   // Generate X-axis time ticks
   const xTicks = useMemo(() => {
@@ -246,12 +250,14 @@ export function CandlestickChart({
           viewBox={`0 0 ${width} ${height}`}
           preserveAspectRatio="none"
           onMouseMove={(e) => {
-            const rect = containerRef.current?.getBoundingClientRect();
-            if (!rect) return;
-            const mouseX = e.clientX - rect.left - paddingLeft;
-            const idx = Math.floor(mouseX / candleSlotWidth);
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (!rect.width) return;
+            const svgX = ((e.clientX - rect.left) / rect.width) * width;
+            const idx = Math.floor((svgX - paddingLeft) / candleSlotWidth);
             if (idx >= 0 && idx < candles.length) {
               setHoverIndex(idx);
+            } else {
+              setHoverIndex(null);
             }
           }}
           onMouseLeave={() => setHoverIndex(null)}

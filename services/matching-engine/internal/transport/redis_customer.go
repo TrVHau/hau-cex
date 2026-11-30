@@ -128,10 +128,25 @@ func (c *Customer) drainPending(ctx context.Context) error {
 	}
 }
 
-// recoverHistory replays all historical messages from stream:engine:commands using XRANGE
-// to reconstruct the in-memory order books and sequence counters without re-publishing events.
+// recoverHistory replays previously delivered (and already ACKed) commands from
+// stream:engine:commands up to the consumer group's lastDeliveredID to reconstruct
+// in-memory order books and sequence counters without re-publishing events or
+// swallowing un-ACKed PEL messages.
 func (c *Customer) recoverHistory(ctx context.Context) error {
-	msgs, err := c.redis.XRange(ctx, EngineCommandsStream, "-", "+").Result()
+	lastDeliveredID, err := c.groupLastDeliveredID(ctx)
+	if err != nil {
+		return err
+	}
+	if lastDeliveredID == "" || lastDeliveredID == "0-0" {
+		return nil
+	}
+
+	pendingIDs, err := c.pendingMessageIDs(ctx)
+	if err != nil {
+		return err
+	}
+
+	msgs, err := c.redis.XRange(ctx, EngineCommandsStream, "-", lastDeliveredID).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return nil
@@ -139,34 +154,95 @@ func (c *Customer) recoverHistory(ctx context.Context) error {
 		return fmt.Errorf("recover history: %w", err)
 	}
 
-	if len(msgs) == 0 {
+	replayMsgs := filterReplayMessages(msgs, pendingIDs)
+	if len(replayMsgs) == 0 {
 		return nil
 	}
 
-	log.Printf("Replaying %d historical engine commands to recover in-memory state...", len(msgs))
-	for _, msg := range msgs {
+	log.Printf(
+		"Replaying %d committed engine commands (up to %s, skipping %d PEL entries)...",
+		len(replayMsgs),
+		lastDeliveredID,
+		len(msgs)-len(replayMsgs),
+	)
+	for _, msg := range replayMsgs {
 		if _, err := c.executeCommand(msg); err != nil {
 			log.Printf("warning: error during history replay for msg %s: %v", msg.ID, err)
 		}
 	}
 
-	// Ensure all engines are in StateReady and sync orderbook snapshot
+	// Preserve recovered pair.State (e.g. StateSuspended / StateFailed) and sync snapshot when book exists
 	for _, engine := range c.engines {
-		engine.State = pair.StateReady
+		if engine.Book == nil {
+			continue
+		}
 		event := pair.BuildOrderBookChanged(engine, engine.LastProcessedCmdSeq)
 		if err := c.publisher.PublishBatch(ctx, []message.EventEnvelope{event}); err != nil {
 			log.Printf("warning: publish recovered orderbook snapshot failed: %v", err)
 		}
 	}
 
-	// Advance consumer group to last replayed message ID so XReadGroup > only reads new commands
-	lastMsgID := msgs[len(msgs)-1].ID
-	if err := c.redis.XGroupSetID(ctx, EngineCommandsStream, CommandGroup, lastMsgID).Err(); err != nil {
-		log.Printf("warning: XGroupSetID failed: %v", err)
+	log.Printf("Engine recovery complete. Active pairs: %d. Group cursor preserved at %s", len(c.engines), lastDeliveredID)
+	return nil
+}
+
+func (c *Customer) groupLastDeliveredID(ctx context.Context) (string, error) {
+	groups, err := c.redis.XInfoGroups(ctx, EngineCommandsStream).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return "", nil
+		}
+		return "", fmt.Errorf("xinfo groups: %w", err)
+	}
+	for _, g := range groups {
+		if g.Name == CommandGroup {
+			return g.LastDeliveredID, nil
+		}
+	}
+	return "", nil
+}
+
+func (c *Customer) pendingMessageIDs(ctx context.Context) (map[string]struct{}, error) {
+	summary, err := c.redis.XPending(ctx, EngineCommandsStream, CommandGroup).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("xpending summary: %w", err)
+	}
+	if summary.Count == 0 {
+		return nil, nil
 	}
 
-	log.Printf("Engine recovery complete. Active pairs: %d. Consumer group set to %s", len(c.engines), lastMsgID)
-	return nil
+	ext, err := c.redis.XPendingExt(ctx, &redis.XPendingExtArgs{
+		Stream: EngineCommandsStream,
+		Group:  CommandGroup,
+		Start:  "-",
+		End:    "+",
+		Count:  summary.Count,
+	}).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return nil, fmt.Errorf("xpending ext: %w", err)
+	}
+
+	pending := make(map[string]struct{}, len(ext))
+	for _, p := range ext {
+		pending[p.ID] = struct{}{}
+	}
+	return pending, nil
+}
+
+func filterReplayMessages(msgs []redis.XMessage, pendingIDs map[string]struct{}) []redis.XMessage {
+	if len(pendingIDs) == 0 {
+		return msgs
+	}
+	out := make([]redis.XMessage, 0, len(msgs))
+	for _, msg := range msgs {
+		if _, isPending := pendingIDs[msg.ID]; !isPending {
+			out = append(out, msg)
+		}
+	}
+	return out
 }
 
 func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, error) {
@@ -258,18 +334,22 @@ func (c *Customer) dispatch(
 		return err
 	}
 
+	// Complete publish + ACK with a bounded detached context so SIGTERM does not split state & stream ACK
+	ioCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
 	// Nil return from handler means duplicate commandSeq — ACK and move on
 	if len(events) == 0 {
-		return c.ack(ctx, msg.ID)
+		return c.ack(ioCtx, msg.ID)
 	}
 
 	// Publish events — ACK only after successful publish
-	if err := c.publisher.PublishBatch(ctx, events); err != nil {
+	if err := c.publisher.PublishBatch(ioCtx, events); err != nil {
 		return fmt.Errorf("publish events: %w", err)
 	}
 
 	// ACK after successful publish
-	return c.ack(ctx, msg.ID)
+	return c.ack(ioCtx, msg.ID)
 }
 
 func (c *Customer) ack(ctx context.Context, msgID string) error {

@@ -42,9 +42,9 @@ export function RecentTradesPanel({ symbol, tickSize, basePrecision }: Props) {
           </div>
         ) : (
           trades.slice(0, 25).map((t: Trade, idx: number) => {
-            const isBuy = t.side === 'BUY' || (t as any).takerSide === 'BUY';
-            const rawTime = t.createdAt || (t as any).matchedAt || (t as any).time;
-            const tradeId = t.id || (t as any).tradeId || `trade-${idx}-${t.price}`;
+            const isBuy = (t.takerSide ?? t.side) === 'BUY';
+            const rawTime = t.matchedAt ?? t.createdAt ?? t.time;
+            const tradeId = t.tradeId ?? t.id ?? `trade-${idx}-${t.price}`;
             return (
               <div
                 key={tradeId}

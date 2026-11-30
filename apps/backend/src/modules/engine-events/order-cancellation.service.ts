@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OrderStatus, Prisma } from '../../generated/prisma';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
-import { OrderCancelledPayload, CancelOrderRejectedPayload } from './types';
+import {
+  OrderCancelledPayload,
+  OrderRejectedPayload,
+  CancelOrderRejectedPayload,
+} from './types';
 import { PrismaTx, ReferenceType } from '../../common';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -15,34 +19,64 @@ export class OrderCancellationService {
     payload: OrderCancelledPayload,
     tx: PrismaTx,
   ): Promise<void> {
+    await this.unlockAndCloseOrder(payload.orderId, OrderStatus.CANCELLED, tx);
+  }
+
+  async handleOrderRejected(
+    payload: OrderRejectedPayload,
+    tx: PrismaTx,
+  ): Promise<void> {
+    await this.unlockAndCloseOrder(
+      payload.orderId,
+      OrderStatus.REJECTED,
+      tx,
+      payload.reasonCode,
+    );
+  }
+
+  private async unlockAndCloseOrder(
+    orderId: string,
+    terminalStatus: OrderStatus,
+    tx: PrismaTx,
+    reasonCode?: string,
+  ): Promise<void> {
     // 1. Lock the order row to prevent race conditions with concurrent trade settlements
     await tx.$queryRaw`
       SELECT id FROM orders
-      WHERE id = ${payload.orderId}::uuid
+      WHERE id = ${orderId}::uuid
       FOR UPDATE
     `;
 
     // Fetch order state after acquiring lock
     const order = await tx.order.findUniqueOrThrow({
-      where: { id: payload.orderId },
+      where: { id: orderId },
       select: {
         id: true,
         userId: true,
-        side: true,
         status: true,
+        filledQuantity: true,
         remainingLockedAmount: true,
         lockedAssetId: true,
       },
     });
 
-    // Terminal state guard: once an order is FILLED, CANCELLED, or REJECTED, it cannot be cancelled
     if (
       order.status === OrderStatus.FILLED ||
       order.status === OrderStatus.CANCELLED ||
       order.status === OrderStatus.REJECTED
     ) {
       this.logger.warn(
-        `Order ${order.id} is already in terminal state ${order.status}, ignoring OrderCancelled event`,
+        `Order ${order.id} is already in terminal state ${order.status}, ignoring ${terminalStatus} event`,
+      );
+      return;
+    }
+
+    if (
+      terminalStatus === OrderStatus.REJECTED &&
+      order.filledQuantity.greaterThan(0)
+    ) {
+      this.logger.warn(
+        `Order ${order.id} has filledQuantity=${order.filledQuantity.toString()}, skipping REJECTED transition`,
       );
       return;
     }
@@ -51,7 +85,7 @@ export class OrderCancellationService {
     await tx.order.update({
       where: { id: order.id },
       data: {
-        status: OrderStatus.CANCELLED,
+        status: terminalStatus,
         remainingLockedAmount: new Prisma.Decimal(0),
       },
     });
@@ -77,8 +111,9 @@ export class OrderCancellationService {
       });
     }
 
+    const suffix = reasonCode ? ` (reason: ${reasonCode})` : '';
     this.logger.log(
-      `Order ${order.id} cancelled, unlocked ${order.remainingLockedAmount.toString()}`,
+      `Order ${order.id} transitioned to ${terminalStatus}${suffix}, unlocked ${order.remainingLockedAmount.toString()}`,
     );
   }
 
