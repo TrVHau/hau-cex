@@ -28,6 +28,46 @@ type OrderOpenedPayload struct {
 	OpenedAt          time.Time `json:"openedAt"`
 }
 
+type OrderTriggerPendingPayload struct {
+	TradingPairID    string    `json:"tradingPairId"`
+	Market           string    `json:"market"`
+	OrderID          string    `json:"orderId"`
+	StopPrice        string    `json:"stopPrice"`
+	TriggerDirection string    `json:"triggerDirection"`
+	CreatedAt        time.Time `json:"createdAt"`
+}
+
+type OrderTriggeredPayload struct {
+	TradingPairID string    `json:"tradingPairId"`
+	Market        string    `json:"market"`
+	OrderID       string    `json:"orderId"`
+	TriggerPrice  string    `json:"triggerPrice"`
+	TriggeredAt   time.Time `json:"triggeredAt"`
+}
+
+type OrderAmendedPayload struct {
+	TradingPairID        string    `json:"tradingPairId"`
+	Market               string    `json:"market"`
+	OrderID              string    `json:"orderId"`
+	NewPrice             string    `json:"newPrice"`
+	NewQuantity          string    `json:"newQuantity"`
+	NewRemainingQuantity string    `json:"newRemainingQuantity"`
+	OldPrice             string    `json:"oldPrice"`
+	OldQuantity          string    `json:"oldQuantity"`
+	PreLockedDelta       string    `json:"preLockedDelta,omitempty"`
+	AmendedAt            time.Time `json:"amendedAt"`
+}
+
+type AmendOrderRejectedPayload struct {
+	TradingPairID  string    `json:"tradingPairId"`
+	Market         string    `json:"market"`
+	OrderID        string    `json:"orderId"`
+	ReasonCode     string    `json:"reasonCode"`
+	Reason         string    `json:"reason"`
+	PreLockedDelta string    `json:"preLockedDelta,omitempty"`
+	RejectedAt     time.Time `json:"rejectedAt"`
+}
+
 type TradeCreatedPayload struct {
 	TradeID                    string    `json:"tradeId"`
 	EngineMatchID              string    `json:"engineMatchId"`
@@ -118,32 +158,96 @@ func buildEngineFailed(e *PairEngine, cmdSeq uint64, failureCode string, failure
 	})
 }
 
-func buildOrderRejected(e *PairEngine, cmd message.PlaceOrderCommand, cmdSeq uint64, reasonCode string) message.EventEnvelope {
+func buildOrderRejectedByID(e *PairEngine, orderID string, cmdSeq uint64, reasonCode string) message.EventEnvelope {
 	return envelope(e, "OrderRejected", cmdSeq, OrderRejectedPayload{
 		TradingPairID: e.PairID,
 		Market:        e.Market,
-		OrderID:       cmd.OrderID,
+		OrderID:       orderID,
 		ReasonCode:    reasonCode,
 		Reason:        reasonCode,
 		RejectedAt:    time.Now().UTC(),
 	})
 }
 
-func buildTradeCreated(e *PairEngine, incoming message.PlaceOrderCommand, trade matching.TradeResult, engineMatchID string, cmdSeq uint64) message.EventEnvelope {
-	// Determine buy/sell sides
+func buildOrderRejected(e *PairEngine, cmd message.PlaceOrderCommand, cmdSeq uint64, reasonCode string) message.EventEnvelope {
+	return buildOrderRejectedByID(e, cmd.OrderID, cmdSeq, reasonCode)
+}
+
+func buildOrderTriggerPending(e *PairEngine, ord *orderbook.Order, cmdSeq uint64) message.EventEnvelope {
+	return envelope(e, "OrderTriggerPending", cmdSeq, OrderTriggerPendingPayload{
+		TradingPairID:    e.PairID,
+		Market:           e.Market,
+		OrderID:          ord.OrderID,
+		StopPrice:        ord.StopPrice.String(),
+		TriggerDirection: string(ord.TriggerDirection),
+		CreatedAt:        time.Now().UTC(),
+	})
+}
+
+func buildOrderTriggered(e *PairEngine, ord *orderbook.Order, triggerPrice fixed.Decimal, cmdSeq uint64) message.EventEnvelope {
+	return envelope(e, "OrderTriggered", cmdSeq, OrderTriggeredPayload{
+		TradingPairID: e.PairID,
+		Market:        e.Market,
+		OrderID:       ord.OrderID,
+		TriggerPrice:  triggerPrice.String(),
+		TriggeredAt:   time.Now().UTC(),
+	})
+}
+
+func buildOrderAmended(
+	e *PairEngine,
+	ord *orderbook.Order,
+	oldPrice fixed.Decimal,
+	oldQty fixed.Decimal,
+	preLockedDelta string,
+	cmdSeq uint64,
+) message.EventEnvelope {
+	return envelope(e, "OrderAmended", cmdSeq, OrderAmendedPayload{
+		TradingPairID:        e.PairID,
+		Market:               e.Market,
+		OrderID:              ord.OrderID,
+		NewPrice:             ord.Price.String(),
+		NewQuantity:          ord.OriginalQuantity.String(),
+		NewRemainingQuantity: ord.RemainingQuantity.String(),
+		OldPrice:             oldPrice.String(),
+		OldQuantity:          oldQty.String(),
+		PreLockedDelta:       preLockedDelta,
+		AmendedAt:            time.Now().UTC(),
+	})
+}
+
+func buildAmendOrderRejected(e *PairEngine, cmd message.AmendOrderCommand, cmdSeq uint64, reasonCode string) message.EventEnvelope {
+	return envelope(e, "AmendOrderRejected", cmdSeq, AmendOrderRejectedPayload{
+		TradingPairID:  e.PairID,
+		Market:         e.Market,
+		OrderID:        cmd.OrderID,
+		ReasonCode:     reasonCode,
+		Reason:         reasonCode,
+		PreLockedDelta: cmd.PreLockedDelta,
+		RejectedAt:     time.Now().UTC(),
+	})
+}
+
+func buildTradeCreated(
+	e *PairEngine,
+	takerOrderID string,
+	takerSide orderbook.Side,
+	trade matching.TradeResult,
+	engineMatchID string,
+	cmdSeq uint64,
+) message.EventEnvelope {
 	makerOrderID := trade.RestingOrderId
-	takerOrderID := incoming.OrderID
 	var buyOrderID, sellOrderID string
 	var buyRemaining, sellRemaining fixed.Decimal
 
-	if incoming.Side == orderbook.Buy {
-		buyOrderID = incoming.OrderID
+	if takerSide == orderbook.Buy {
+		buyOrderID = takerOrderID
 		sellOrderID = trade.RestingOrderId
 		buyRemaining = trade.IncomingRemainingQuantity
 		sellRemaining = trade.RestingRemainingQuantity
 	} else {
 		buyOrderID = trade.RestingOrderId
-		sellOrderID = incoming.OrderID
+		sellOrderID = takerOrderID
 		buyRemaining = trade.RestingRemainingQuantity
 		sellRemaining = trade.IncomingRemainingQuantity
 	}
@@ -159,7 +263,7 @@ func buildTradeCreated(e *PairEngine, incoming message.PlaceOrderCommand, trade 
 		SellOrderID:                sellOrderID,
 		MakerOrderID:               makerOrderID,
 		TakerOrderID:               takerOrderID,
-		TakerSide:                  string(incoming.Side),
+		TakerSide:                  string(takerSide),
 		ExecutionPrice:             trade.ExecutionPrice.String(),
 		ExecutedQuantity:           trade.ExecutedQuantity.String(),
 		BuyOrderRemainingQuantity:  buyRemaining.String(),
@@ -168,11 +272,11 @@ func buildTradeCreated(e *PairEngine, incoming message.PlaceOrderCommand, trade 
 	})
 }
 
-func buildOrderOpened(e *PairEngine, cmd message.PlaceOrderCommand, cmdSeq uint64, remainingQuantity fixed.Decimal) message.EventEnvelope {
+func buildOrderOpened(e *PairEngine, orderID string, cmdSeq uint64, remainingQuantity fixed.Decimal) message.EventEnvelope {
 	return envelope(e, "OrderOpened", cmdSeq, OrderOpenedPayload{
 		TradingPairID:     e.PairID,
 		Market:            e.Market,
-		OrderID:           cmd.OrderID,
+		OrderID:           orderID,
 		RemainingQuantity: remainingQuantity.String(),
 		OpenedAt:          time.Now().UTC(),
 	})

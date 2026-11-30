@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -26,6 +27,7 @@ import { OrderListQueryDto } from './dto/order-list-query.dto';
 import { UserTradesQueryDto } from './dto/user-trades-query.dto';
 import { OrderQueryService } from './order-query.service';
 import { OrdersService } from './orders.service';
+import { AmendOrderDto } from './dto/amend-order.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
 @Controller('orders')
 @UseGuards(JwtOrApiKeyGuard)
@@ -99,6 +101,18 @@ export class OrdersController {
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
     return this.orderQueryService.getOrderTrades(user.userId, orderId);
+  }
+
+  @Patch(':orderId')
+  @HttpCode(HttpStatus.OK)
+  @RequireApiPermission(ApiKeyPermission.TRADE)
+  @RateLimit({ limit: 120, windowSeconds: 10, keyBy: 'user' })
+  amendOrder(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: AmendOrderDto,
+  ) {
+    return this.ordersService.amendOrder(user.userId, orderId, dto);
   }
 
   @Delete(':orderId')

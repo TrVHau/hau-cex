@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
+import { Pencil } from 'lucide-react';
 import {
   useActiveOrders,
   useInfiniteOrders,
@@ -6,8 +7,9 @@ import {
   useWallets,
   useCancelOrder,
   useCancelAllOrders,
+  useAmendOrder,
 } from '../../hooks/useApi';
-import { Button, Badge, Spinner, CoinIcon } from '../ui';
+import { Button, Badge, Spinner, CoinIcon, Input } from '../ui';
 import {
   formatPrice,
   formatQty,
@@ -25,10 +27,12 @@ interface Props {
   basePrecision: number;
 }
 
-function getOrderStatusVariant(status: OrderStatus): 'green' | 'blue' | 'yellow' | 'red' | 'gray' {
+function getOrderStatusVariant(status: OrderStatus): 'green' | 'blue' | 'yellow' | 'red' | 'purple' | 'gray' {
   switch (status) {
     case 'FILLED':
       return 'green';
+    case 'TRIGGER_PENDING':
+      return 'purple';
     case 'OPEN':
     case 'PARTIALLY_FILLED':
       return 'blue';
@@ -48,6 +52,12 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
   const [activeTab, setActiveTab] = useState<'OPEN' | 'HISTORY' | 'TRADES' | 'FUNDS'>('OPEN');
   const [hideOtherPairs, setHideOtherPairs] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [amendTarget, setAmendTarget] = useState<{
+    order: Order;
+    price: string;
+    quantity: string;
+    error: string | null;
+  } | null>(null);
 
   const pairFilter = hideOtherPairs ? currentSymbol : undefined;
   const { data: openOrders = [], isLoading: loadingOpen } = useActiveOrders();
@@ -68,9 +78,33 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
   const { data: balances = [], isLoading: loadingFunds } = useWallets();
   const cancelOrder = useCancelOrder();
   const cancelAllOrders = useCancelAllOrders();
+  const amendOrder = useAmendOrder();
 
   const allOrders = historyPages?.pages.flatMap((p) => p.items) ?? [];
   const myTrades = tradesPages?.pages.flatMap((p) => p.items) ?? [];
+
+  const handleAmendSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!amendTarget) return;
+    const priceTrimmed = amendTarget.price.trim();
+    const qtyTrimmed = amendTarget.quantity.trim();
+    if (!priceTrimmed && !qtyTrimmed) {
+      setAmendTarget({ ...amendTarget, error: 'Enter a new price or quantity.' });
+      return;
+    }
+    try {
+      await amendOrder.mutateAsync({
+        orderId: amendTarget.order.id,
+        data: {
+          ...(priceTrimmed ? { price: priceTrimmed } : {}),
+          ...(qtyTrimmed ? { quantity: qtyTrimmed } : {}),
+        },
+      });
+      setAmendTarget(null);
+    } catch (err) {
+      setAmendTarget({ ...amendTarget, error: parseApiError(err) });
+    }
+  };
 
   const handleCancel = async (orderId: string) => {
     setCancelError(null);
@@ -133,7 +167,14 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
         {list.map((o: Order, idx: number) => {
           const isBuy = o.side === 'BUY';
           const orderKey = o.id || (o as unknown as { orderId?: string }).orderId || `order-${idx}`;
-          const canCancel = o.status === 'PENDING' || o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED';
+          const canCancel =
+            o.status === 'PENDING' ||
+            o.status === 'TRIGGER_PENDING' ||
+            o.status === 'OPEN' ||
+            o.status === 'PARTIALLY_FILLED';
+          const canAmend =
+            o.type === 'LIMIT' &&
+            (o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED');
           let total = '—';
           let filledPct = '0%';
           try {
@@ -165,7 +206,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
               </td>
               <td className="py-2.5 px-3 text-[#eaecef] font-sans">
                 <span>{o.type}</span>
-                {o.type === 'LIMIT' && o.timeInForce && (
+                {o.type !== 'MARKET' && o.timeInForce && (
                   <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
                     {o.timeInForce}
                   </span>
@@ -177,7 +218,12 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 </span>
               </td>
               <td className="py-2.5 px-3 text-right text-white">
-                {o.price ? formatPrice(o.price, tickSize) : <span className="text-[#848e9c]">MARKET</span>}
+                <div>{o.price ? formatPrice(o.price, tickSize) : <span className="text-[#848e9c]">MARKET</span>}</div>
+                {o.stopPrice && (
+                  <div className="text-[10px] text-[#f5b642]">
+                    Stop {formatPrice(o.stopPrice, tickSize)}
+                  </div>
+                )}
               </td>
               <td className="py-2.5 px-3 text-right text-white">
                 {formatQty(o.quantity, basePrecision)}
@@ -202,15 +248,35 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 ) : o.status === 'CANCEL_PENDING' ? (
                   <Badge variant="yellow" size="sm">Cancelling...</Badge>
                 ) : canCancel ? (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => { void handleCancel(o.id); }}
-                    isLoading={cancelOrder.isPending && cancelOrder.variables === o.id}
-                    className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-2"
-                  >
-                    Cancel
-                  </Button>
+                  <div className="inline-flex items-center gap-1">
+                    {canAmend && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() =>
+                          setAmendTarget({
+                            order: o,
+                            price: o.price ?? '',
+                            quantity: o.quantity,
+                            error: null,
+                          })
+                        }
+                        className="text-[#f5b642] hover:text-[#f5b642] hover:bg-[#f5b642]/10 px-2"
+                        title="Amend order"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => { void handleCancel(o.id); }}
+                      isLoading={cancelOrder.isPending && cancelOrder.variables === o.id}
+                      className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-2"
+                    >
+                      Cancel
+                    </Button>
+                  </div>
                 ) : (
                   <span className="text-[#5e6673]">—</span>
                 )}
@@ -443,6 +509,48 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           )
         )}
       </div>
+
+      {amendTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={(e) => { void handleAmendSubmit(e); }}
+            className="w-full max-w-xs bg-[#14171d] border border-[#2b3240] rounded-xl p-4 space-y-3 shadow-2xl"
+          >
+            <div className="text-sm font-bold text-white">
+              Amend {amendTarget.order.symbol} ({amendTarget.order.side})
+            </div>
+            {amendTarget.error && (
+              <div className="p-2 rounded bg-[#f6465d]/10 border border-[#f6465d]/30 text-[#f6465d] text-xs">
+                {amendTarget.error}
+              </div>
+            )}
+            <Input
+              label="PRICE"
+              type="number"
+              step="any"
+              min="0"
+              value={amendTarget.price}
+              onChange={(e) => setAmendTarget({ ...amendTarget, price: e.target.value, error: null })}
+            />
+            <Input
+              label="QUANTITY"
+              type="number"
+              step="any"
+              min="0"
+              value={amendTarget.quantity}
+              onChange={(e) => setAmendTarget({ ...amendTarget, quantity: e.target.value, error: null })}
+            />
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" size="xs" onClick={() => setAmendTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" size="xs" isLoading={amendOrder.isPending}>
+                Save Amend
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

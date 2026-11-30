@@ -3,6 +3,7 @@ import { Redis } from 'ioredis';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { AmendOrderDto } from './dto/amend-order.dto';
 import {
   AssetStatus,
   OrderSide,
@@ -72,7 +73,57 @@ export class OrdersService {
     }
   }
 
-  // đặt lệnh (LIMIT & MARKET)
+  private validateLimitConstraints(
+    price: Prisma.Decimal | null,
+    qty: Prisma.Decimal | null,
+    pair: {
+      tickSize: Prisma.Decimal;
+      stepSize: Prisma.Decimal;
+      minQuantity: Prisma.Decimal;
+      minNotional: Prisma.Decimal;
+    },
+    stopPrice?: Prisma.Decimal | null,
+  ): { price: Prisma.Decimal; qty: Prisma.Decimal } {
+    if (!price || price.lte(0)) {
+      throw new ValidationException('Price must be greater than zero');
+    }
+    if (!qty || qty.lte(0)) {
+      throw new ValidationException('Quantity must be greater than zero');
+    }
+    if (!price.mod(pair.tickSize).isZero()) {
+      throw new ValidationException(
+        `Price must be a multiple of tick size (${pair.tickSize.toString()})`,
+      );
+    }
+    if (stopPrice !== undefined && stopPrice !== null) {
+      if (stopPrice.lte(0)) {
+        throw new ValidationException('Stop price must be greater than zero');
+      }
+      if (!stopPrice.mod(pair.tickSize).isZero()) {
+        throw new ValidationException(
+          `Stop price must be a multiple of tick size (${pair.tickSize.toString()})`,
+        );
+      }
+    }
+    if (!qty.mod(pair.stepSize).isZero()) {
+      throw new ValidationException(
+        `Quantity must be a multiple of step size (${pair.stepSize.toString()})`,
+      );
+    }
+    if (qty.lt(pair.minQuantity)) {
+      throw new ValidationException(
+        `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
+      );
+    }
+    if (qty.mul(price).lt(pair.minNotional)) {
+      throw new ValidationException(
+        `Order notional (price * quantity) must be at least min notional (${pair.minNotional.toString()})`,
+      );
+    }
+    return { price, qty };
+  }
+
+  // đặt lệnh (LIMIT, MARKET & STOP_LIMIT)
   async placeOrder(
     userId: string,
     idempotencyKey: string,
@@ -81,6 +132,7 @@ export class OrdersService {
     const orderId = uuidv7();
     const normalizedSymbol = dto.symbol.trim().toUpperCase();
     const isMarket = dto.type === OrderType.MARKET;
+    const isStopLimit = dto.type === OrderType.STOP_LIMIT;
     const isBuy = dto.side === OrderSide.BUY;
     const timeInForce =
       dto.timeInForce ?? (isMarket ? TimeInForce.IOC : TimeInForce.GTC);
@@ -139,6 +191,10 @@ export class OrdersService {
         const pair = pairMeta;
         const limitPrice =
           !isMarket && dto.price ? new Prisma.Decimal(dto.price) : null;
+        const stopPrice =
+          isStopLimit && dto.stopPrice
+            ? new Prisma.Decimal(dto.stopPrice)
+            : null;
         const rawQty = dto.quantity ? new Prisma.Decimal(dto.quantity) : null;
         const rawQuoteAmount = dto.quoteAmount
           ? new Prisma.Decimal(dto.quoteAmount)
@@ -150,34 +206,19 @@ export class OrdersService {
         let quoteBudget: Prisma.Decimal | null = null;
 
         if (!isMarket) {
-          if (!limitPrice || limitPrice.lte(0)) {
-            throw new ValidationException('Price must be greater than zero');
-          }
-          if (!rawQty || rawQty.lte(0)) {
-            throw new ValidationException('Quantity must be greater than zero');
-          }
-          if (!limitPrice.mod(pair.tickSize).isZero()) {
+          if (isStopLimit && !stopPrice) {
             throw new ValidationException(
-              `Price must be a multiple of tick size (${pair.tickSize.toString()})`,
+              'Stop price is required for STOP_LIMIT orders',
             );
           }
-          if (!rawQty.mod(pair.stepSize).isZero()) {
-            throw new ValidationException(
-              `Quantity must be a multiple of step size (${pair.stepSize.toString()})`,
-            );
-          }
-          if (rawQty.lt(pair.minQuantity)) {
-            throw new ValidationException(
-              `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
-            );
-          }
-          if (rawQty.mul(limitPrice).lt(pair.minNotional)) {
-            throw new ValidationException(
-              `Order notional (price * quantity) must be at least min notional (${pair.minNotional.toString()})`,
-            );
-          }
-          quantity = rawQty;
-          lockedAmount = isBuy ? limitPrice.mul(quantity) : quantity;
+          const validated = this.validateLimitConstraints(
+            limitPrice,
+            rawQty,
+            pair,
+            isStopLimit ? stopPrice : undefined,
+          );
+          quantity = validated.qty;
+          lockedAmount = isBuy ? validated.price.mul(quantity) : quantity;
         } else {
           // MARKET order
           if (isBuy && rawQuoteAmount) {
@@ -361,6 +402,7 @@ export class OrdersService {
           rawQty ?? quantity,
           rawQuoteAmount,
           timeInForce,
+          stopPrice,
         );
 
         if (existing) {
@@ -400,16 +442,23 @@ export class OrdersService {
 
         const orderSeq = await nextOrderSequence(tx, pair.id);
 
+        const prismaOrderType = isMarket
+          ? PrismaOrderType.MARKET
+          : isStopLimit
+            ? PrismaOrderType.STOP_LIMIT
+            : PrismaOrderType.LIMIT;
+
         const order = await tx.order.create({
           data: {
             id: orderId,
             userId,
             tradingPairId: pair.id,
             side: dto.side,
-            type: isMarket ? PrismaOrderType.MARKET : PrismaOrderType.LIMIT,
+            type: prismaOrderType,
             timeInForce,
             status: OrderStatus.PENDING,
             price: limitPrice,
+            stopPrice,
             quoteBudget,
             quantity,
             filledQuantity: new Prisma.Decimal(0),
@@ -441,9 +490,10 @@ export class OrdersService {
               orderId: order.id,
               userId,
               side: dto.side,
-              type: isMarket ? 'MARKET' : 'LIMIT',
+              type: isMarket ? 'MARKET' : isStopLimit ? 'STOP_LIMIT' : 'LIMIT',
               timeInForce,
               price: (limitPrice ?? new Prisma.Decimal(0)).toFixed(18),
+              ...(stopPrice ? { stopPrice: stopPrice.toFixed(18) } : {}),
               quantity: quantity.toFixed(18),
               maxQuoteBudget: (quoteBudget ?? new Prisma.Decimal(0)).toFixed(
                 18,
@@ -478,6 +528,7 @@ export class OrdersService {
 
       const cancellableStatuses: OrderStatus[] = [
         OrderStatus.PENDING,
+        OrderStatus.TRIGGER_PENDING,
         OrderStatus.OPEN,
         OrderStatus.PARTIALLY_FILLED,
       ];
@@ -531,7 +582,7 @@ export class OrdersService {
               JOIN trading_pairs tp ON tp.id = o.trading_pair_id
               WHERE o.user_id = ${userId}::uuid
                 AND tp.symbol = ${normalizedSymbol}
-                AND o.status IN ('PENDING', 'OPEN', 'PARTIALLY_FILLED')
+                AND o.status IN ('PENDING', 'TRIGGER_PENDING', 'OPEN', 'PARTIALLY_FILLED')
               ORDER BY o.trading_pair_id ASC, o.id ASC
               FOR UPDATE OF o
             `
@@ -540,7 +591,7 @@ export class OrdersService {
               FROM orders o
               JOIN trading_pairs tp ON tp.id = o.trading_pair_id
               WHERE o.user_id = ${userId}::uuid
-                AND o.status IN ('PENDING', 'OPEN', 'PARTIALLY_FILLED')
+                AND o.status IN ('PENDING', 'TRIGGER_PENDING', 'OPEN', 'PARTIALLY_FILLED')
               ORDER BY o.trading_pair_id ASC, o.id ASC
               FOR UPDATE OF o
             `;
@@ -588,5 +639,153 @@ export class OrdersService {
       },
       { timeout: 15_000 },
     );
+  }
+
+  async amendOrder(userId: string, orderId: string, dto: AmendOrderDto) {
+    if (!dto.price && !dto.quantity) {
+      throw new ValidationException(
+        'At least one of price or quantity must be provided',
+      );
+    }
+
+    return this.prismaService.$transaction(async (tx: PrismaTx) => {
+      await tx.$queryRaw`
+        SELECT id FROM orders
+        WHERE id = ${orderId}::uuid
+        FOR UPDATE
+      `;
+
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: {
+          tradingPair: {
+            select: {
+              id: true,
+              symbol: true,
+              status: true,
+              tickSize: true,
+              stepSize: true,
+              minQuantity: true,
+              minNotional: true,
+            },
+          },
+        },
+      });
+
+      if (!order || order.userId !== userId) {
+        throw new OrderNotFoundException();
+      }
+      if (order.tradingPair.status === TradingPairStatus.SUSPENDED) {
+        throw new MarketSuspendedException();
+      }
+      if (order.tradingPair.status !== TradingPairStatus.READY) {
+        throw new MarketNotReadyException();
+      }
+      if (
+        order.type !== PrismaOrderType.LIMIT ||
+        (order.status !== OrderStatus.OPEN &&
+          order.status !== OrderStatus.PARTIALLY_FILLED)
+      ) {
+        throw new ValidationException(
+          'Only active LIMIT orders (OPEN or PARTIALLY_FILLED) can be amended',
+        );
+      }
+
+      const oldPrice = order.price ?? new Prisma.Decimal(0);
+      const newPrice = dto.price ? new Prisma.Decimal(dto.price) : oldPrice;
+      const newQuantity = dto.quantity
+        ? new Prisma.Decimal(dto.quantity)
+        : order.quantity;
+
+      if (newQuantity.lte(order.filledQuantity)) {
+        throw new ValidationException(
+          `Quantity must exceed filled quantity (${order.filledQuantity.toString()})`,
+        );
+      }
+
+      this.validateLimitConstraints(newPrice, newQuantity, order.tradingPair);
+
+      const newRemaining = newQuantity.minus(order.filledQuantity);
+      const isBuy = order.side === OrderSide.BUY;
+      let requiredLock: Prisma.Decimal;
+      if (!isBuy) {
+        requiredLock = newRemaining;
+      } else {
+        const targetAtNoFill = newPrice.mul(newRemaining);
+        const targetAtMaxFill =
+          newPrice.lt(oldPrice) && newQuantity.gt(order.quantity)
+            ? oldPrice
+                .mul(order.remainingQuantity)
+                .plus(newPrice.mul(newQuantity.minus(order.quantity)))
+            : targetAtNoFill;
+        requiredLock = Prisma.Decimal.max(targetAtNoFill, targetAtMaxFill);
+      }
+
+      const preLockedDelta = requiredLock.gt(order.remainingLockedAmount)
+        ? requiredLock.minus(order.remainingLockedAmount)
+        : new Prisma.Decimal(0);
+
+      if (preLockedDelta.gt(0)) {
+        const wallet = await tx.wallet.findUnique({
+          where: {
+            userId_assetId: {
+              userId,
+              assetId: order.lockedAssetId,
+            },
+          },
+          select: { id: true },
+        });
+        if (!wallet) {
+          throw new WalletNotFoundException(
+            `user ${userId} and asset ${order.lockedAssetId}`,
+          );
+        }
+
+        await this.walletBalanceService.moveAvailableToLocked(tx, {
+          walletId: wallet.id,
+          amount: preLockedDelta,
+          operationId: uuidv7(),
+          referenceType: ReferenceType.ORDER,
+          referenceId: order.id,
+        });
+
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            lockedAmount: { increment: preLockedDelta },
+            remainingLockedAmount: { increment: preLockedDelta },
+          },
+        });
+      }
+
+      const newOrderSeq = await nextOrderSequence(tx, order.tradingPairId);
+      const cmdSeq = await nextCommandSequence(tx, order.tradingPairId);
+
+      await tx.outboxEvent.create({
+        data: {
+          messageId: uuidv7(),
+          version: 1,
+          correlationId: uuidv7(),
+          streamName: ENGINE_COMMANDS_STREAM,
+          messageType: 'AmendOrder',
+          partitionKey: order.tradingPairId,
+          commandSequence: cmdSeq,
+          occurredAt: new Date(),
+          payload: {
+            tradingPairId: order.tradingPairId,
+            market: order.tradingPair.symbol,
+            orderId: order.id,
+            userId,
+            price: newPrice.toFixed(18),
+            quantity: newQuantity.toFixed(18),
+            orderSequence: newOrderSeq.toString(),
+            preLockedDelta: preLockedDelta.toFixed(18),
+            amendedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      return { orderId: order.id, status: order.status };
+    });
   }
 }

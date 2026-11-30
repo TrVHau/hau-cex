@@ -21,15 +21,17 @@ const (
 )
 
 type EngineSnapshot struct {
-	PairID              string            `json:"pairId"`
-	Market              string            `json:"market"`
-	State               pair.EngineState  `json:"state"`
-	StepSize            fixed.Decimal     `json:"stepSize"`
-	LastProcessedCmdSeq uint64            `json:"lastProcessedCmdSeq"`
-	LastTradeSequence   uint64            `json:"lastTradeSequence"`
-	LastBookSequence    uint64            `json:"lastBookSequence"`
+	PairID              string             `json:"pairId"`
+	Market              string             `json:"market"`
+	State               pair.EngineState   `json:"state"`
+	StepSize            fixed.Decimal      `json:"stepSize"`
+	LastTradePrice      fixed.Decimal      `json:"lastTradePrice,omitempty"`
+	LastProcessedCmdSeq uint64             `json:"lastProcessedCmdSeq"`
+	LastTradeSequence   uint64             `json:"lastTradeSequence"`
+	LastBookSequence    uint64             `json:"lastBookSequence"`
 	Bids                []*orderbook.Order `json:"bids"`
 	Asks                []*orderbook.Order `json:"asks"`
+	StopOrders          []*orderbook.Order `json:"stopOrders,omitempty"`
 }
 
 type SnapshotDocument struct {
@@ -52,11 +54,13 @@ func (c *Customer) buildSnapshot(streamID string) SnapshotDocument {
 			Market:              eng.Market,
 			State:               eng.State,
 			StepSize:            eng.StepSize,
+			LastTradePrice:      eng.LastTradePrice,
 			LastProcessedCmdSeq: eng.LastProcessedCmdSeq,
 			LastTradeSequence:   eng.LastTradeSequence,
 			LastBookSequence:    eng.LastBookSequence,
 			Bids:                bids,
 			Asks:                asks,
+			StopOrders:          append([]*orderbook.Order(nil), eng.StopOrders...),
 		})
 	}
 	return SnapshotDocument{
@@ -81,12 +85,20 @@ func (c *Customer) restoreSnapshot(doc SnapshotDocument) {
 				book.AddOrder(ord)
 			}
 		}
+		stopOrders := make([]*orderbook.Order, 0, len(snap.StopOrders))
+		for _, ord := range snap.StopOrders {
+			if ord != nil {
+				stopOrders = append(stopOrders, ord)
+			}
+		}
 		c.engines[snap.PairID] = &pair.PairEngine{
 			PairID:              snap.PairID,
 			Market:              snap.Market,
 			State:               snap.State,
 			Book:                book,
 			StepSize:            snap.StepSize,
+			LastTradePrice:      snap.LastTradePrice,
+			StopOrders:          stopOrders,
 			LastProcessedCmdSeq: snap.LastProcessedCmdSeq,
 			LastTradeSequence:   snap.LastTradeSequence,
 			LastBookSequence:    snap.LastBookSequence,

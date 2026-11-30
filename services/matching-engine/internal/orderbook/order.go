@@ -14,8 +14,9 @@ const (
 type OrderType string
 
 const (
-	TypeLimit  OrderType = "LIMIT"
-	TypeMarket OrderType = "MARKET"
+	TypeLimit     OrderType = "LIMIT"
+	TypeMarket    OrderType = "MARKET"
+	TypeStopLimit OrderType = "STOP_LIMIT"
 )
 
 type TimeInForce string
@@ -27,6 +28,13 @@ const (
 	TifPostOnly TimeInForce = "POST_ONLY"
 )
 
+type TriggerDirection string
+
+const (
+	TriggerGTE TriggerDirection = "GTE"
+	TriggerLTE TriggerDirection = "LTE"
+)
+
 type Order struct {
 	OrderID           string
 	UserID            string
@@ -35,6 +43,8 @@ type Order struct {
 	Type              OrderType
 	TimeInForce       TimeInForce
 	Price             fixed.Decimal
+	StopPrice         fixed.Decimal
+	TriggerDirection  TriggerDirection
 	OriginalQuantity  fixed.Decimal
 	RemainingQuantity fixed.Decimal
 	MaxQuoteBudget    fixed.Decimal
@@ -47,9 +57,23 @@ func (o *Order) IsMarket() bool {
 	return o.Type == TypeMarket
 }
 
+func (o *Order) IsStopLimit() bool {
+	return o.Type == TypeStopLimit
+}
+
 func (o *Order) EffectiveTIF() TimeInForce {
 	if o.TimeInForce == "" {
 		return TifGTC
 	}
 	return o.TimeInForce
+}
+
+func (o *Order) IsStopTriggered(lastPrice fixed.Decimal) bool {
+	if lastPrice.Cmp(fixed.Zero()) <= 0 {
+		return false
+	}
+	if o.TriggerDirection == TriggerLTE {
+		return lastPrice.Cmp(o.StopPrice) <= 0
+	}
+	return lastPrice.Cmp(o.StopPrice) >= 0
 }

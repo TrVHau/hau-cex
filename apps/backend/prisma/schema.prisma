@@ -51,6 +51,7 @@ enum OrderSide {
 enum OrderType {
   LIMIT
   MARKET
+  STOP_LIMIT
 
   @@map("order_type")
 }
@@ -66,6 +67,7 @@ enum TimeInForce {
 
 enum OrderStatus {
   PENDING
+  TRIGGER_PENDING
   OPEN
   PARTIALLY_FILLED
   FILLED
@@ -319,6 +321,7 @@ model Order {
   timeInForce            TimeInForce @default(GTC) @map("time_in_force")
   status                 OrderStatus @default(PENDING)
   price                  Decimal?    @db.Decimal(38, 18)
+  stopPrice              Decimal?    @map("stop_price") @db.Decimal(38, 18)
   quoteBudget            Decimal?    @map("quote_budget") @db.Decimal(38, 18)
   quantity               Decimal     @db.Decimal(38, 18)
   filledQuantity         Decimal     @default(0) @map("filled_quantity") @db.Decimal(38, 18)

@@ -34,6 +34,7 @@ export type OrderSide = (typeof OrderSide)[keyof typeof OrderSide];
 export const OrderType = {
   LIMIT: 'LIMIT',
   MARKET: 'MARKET',
+  STOP_LIMIT: 'STOP_LIMIT',
 } as const;
 export type OrderType = (typeof OrderType)[keyof typeof OrderType];
 
@@ -47,6 +48,7 @@ export type TimeInForce = (typeof TimeInForce)[keyof typeof TimeInForce];
 
 export const OrderStatus = {
   PENDING: 'PENDING',
+  TRIGGER_PENDING: 'TRIGGER_PENDING',
   OPEN: 'OPEN',
   PARTIALLY_FILLED: 'PARTIALLY_FILLED',
   FILLED: 'FILLED',

@@ -1,5 +1,6 @@
 import apiClient from './client';
 import type {
+  AmendOrderRequest,
   CursorPaginatedResponse,
   Order,
   OrderTrade,
@@ -11,10 +12,11 @@ export interface RawOrderResponse {
   orderId?: string;
   symbol: string;
   side: 'BUY' | 'SELL';
-  type: 'LIMIT' | 'MARKET';
+  type: Order['type'];
   timeInForce?: 'GTC' | 'IOC' | 'FOK' | 'POST_ONLY';
   status: Order['status'];
   price: string | null;
+  stopPrice?: string | null;
   quoteBudget?: string | null;
   quantity: string;
   filledQuantity?: string;
@@ -38,6 +40,10 @@ export function normalizeOrder(raw: RawOrderResponse | Record<string, unknown>):
     timeInForce: r.timeInForce || 'GTC',
     status: r.status || 'PENDING',
     price: r.price !== undefined && r.price !== null ? String(r.price) : null,
+    stopPrice:
+      r.stopPrice !== undefined && r.stopPrice !== null
+        ? String(r.stopPrice)
+        : null,
     quoteBudget:
       r.quoteBudget !== undefined && r.quoteBudget !== null
         ? String(r.quoteBudget)
@@ -137,5 +143,10 @@ export const ordersApi = {
       params: symbol ? { symbol } : undefined,
     });
     return res.data;
+  },
+
+  async amendOrder(orderId: string, data: AmendOrderRequest): Promise<Order> {
+    const res = await apiClient.patch<RawOrderResponse>(`/orders/${orderId}`, data);
+    return normalizeOrder(res.data);
   },
 };

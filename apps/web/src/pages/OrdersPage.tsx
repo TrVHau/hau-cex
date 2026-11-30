@@ -23,10 +23,12 @@ import { formatPrice, formatQty, formatDateTime, parseApiError, downloadCsv } fr
 import type { Order, OrderStatus } from '../types';
 import Decimal from 'decimal.js';
 
-function getStatusBadgeVariant(status: OrderStatus): 'green' | 'red' | 'yellow' | 'blue' | 'gray' {
+function getStatusBadgeVariant(status: OrderStatus): 'green' | 'red' | 'yellow' | 'blue' | 'purple' | 'gray' {
   switch (status) {
     case 'FILLED':
       return 'green';
+    case 'TRIGGER_PENDING':
+      return 'purple';
     case 'CANCELLED':
     case 'REJECTED':
       return 'red';
@@ -348,7 +350,10 @@ export function OrdersPage() {
                   filteredOrders.map((o: Order) => {
                     const isBuy = o.side === 'BUY';
                     const canCancel =
-                      o.status === 'PENDING' || o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED';
+                      o.status === 'PENDING' ||
+                      o.status === 'TRIGGER_PENDING' ||
+                      o.status === 'OPEN' ||
+                      o.status === 'PARTIALLY_FILLED';
                     let total = '—';
                     let filledPct = '0%';
                     try {
@@ -380,7 +385,7 @@ export function OrdersPage() {
                         </td>
                         <td className="py-3 px-4 text-[#eaecef] font-sans">
                           <span>{o.type}</span>
-                          {o.type === 'LIMIT' && o.timeInForce && (
+                          {o.type !== 'MARKET' && o.timeInForce && (
                             <span className="ml-1.5 px-1.5 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
                               {o.timeInForce}
                             </span>
@@ -392,7 +397,12 @@ export function OrdersPage() {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right text-white font-medium">
-                          {o.price ? formatPrice(o.price) : <span className="text-[#848e9c]">MARKET</span>}
+                          <div>{o.price ? formatPrice(o.price) : <span className="text-[#848e9c]">MARKET</span>}</div>
+                          {o.stopPrice && (
+                            <div className="text-[10px] text-[#f5b642]">
+                              Stop {formatPrice(o.stopPrice)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-right text-white">
                           {formatQty(o.quantity)}
@@ -464,10 +474,10 @@ export function OrdersPage() {
             <div className="space-y-3">
               <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-semibold text-white">Order Types</div>
-                  <div className="text-[10px] text-[#848e9c]">Price-time FIFO matching with Self-Trade Prevention.</div>
+                  <div className="text-xs font-semibold text-white">Order Types &amp; Amend</div>
+                  <div className="text-[10px] text-[#848e9c]">Price-time FIFO matching with Self-Trade Prevention and live LIMIT amend.</div>
                 </div>
-                <Badge variant="green" size="sm">LIMIT / MARKET</Badge>
+                <Badge variant="green" size="sm">LIMIT / MARKET / STOP_LIMIT</Badge>
               </div>
               <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between">
                 <div>

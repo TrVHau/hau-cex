@@ -52,6 +52,30 @@ func (ob *OrderBook) RemoveOrder(orderID string) bool {
 	return removed
 }
 
+// ReduceOrderQuantity shrinks an active resting order in place while keeping its FIFO position.
+func (ob *OrderBook) ReduceOrderQuantity(orderID string, newOriginalQty, newRemainingQty fixed.Decimal) bool {
+	order, ok := ob.ActiveOrders[orderID]
+	if !ok {
+		return false
+	}
+	delta := order.RemainingQuantity.Sub(newRemainingQty)
+	if delta.Cmp(fixed.Zero()) <= 0 {
+		return false
+	}
+	sb := ob.Bids
+	if order.Side == Sell {
+		sb = ob.Asks
+	}
+	lvl := sb.Levels()[order.Price.String()]
+	if lvl == nil {
+		return false
+	}
+	lvl.PartialFill(delta)
+	order.OriginalQuantity = newOriginalQty
+	order.RemainingQuantity = newRemainingQty
+	return true
+}
+
 func (ob *OrderBook) SnapshotSideOrders(side Side) []*Order {
 	sb := ob.Bids
 	if side == Sell {

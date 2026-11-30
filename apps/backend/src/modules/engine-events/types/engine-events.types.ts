@@ -54,3 +54,43 @@ export interface OrderBookChangedPayload {
   asks: [string, string, string][];
   changedAt: string;
 }
+
+export interface OrderTriggerPendingPayload {
+  tradingPairId: string;
+  market: string;
+  orderId: string;
+  stopPrice: string;
+  triggerDirection: string;
+  createdAt: string;
+}
+
+export interface OrderTriggeredPayload {
+  tradingPairId: string;
+  market: string;
+  orderId: string;
+  triggerPrice: string;
+  triggeredAt: string;
+}
+
+export interface OrderAmendedPayload {
+  tradingPairId: string;
+  market: string;
+  orderId: string;
+  newPrice: string;
+  newQuantity: string;
+  newRemainingQuantity: string;
+  oldPrice: string;
+  oldQuantity: string;
+  preLockedDelta?: string;
+  amendedAt: string;
+}
+
+export interface AmendOrderRejectedPayload {
+  tradingPairId: string;
+  market: string;
+  orderId: string;
+  reasonCode: string;
+  reason: string;
+  preLockedDelta?: string;
+  rejectedAt: string;
+}

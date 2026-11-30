@@ -395,4 +395,148 @@ describe('OrdersService P2 (MARKET orders, Asset guards, Cancel All)', () => {
 
     expect(outboxPayloads[0]?.timeInForce).toBe('POST_ONLY');
   });
+
+  it('places STOP_LIMIT BUY order with stopPrice and pre-locks quote amount', async () => {
+    const moveAvailableToLocked = jest.fn().mockResolvedValue({});
+    const orderCreate = jest.fn().mockResolvedValue({
+      id: '01900000-0000-7000-8000-000000000001',
+      status: OrderStatus.PENDING,
+    });
+    const outboxPayloads: Array<{ type?: string; stopPrice?: string }> = [];
+    const outboxCreate = jest.fn(
+      (args: { data: { payload: { type?: string; stopPrice?: string } } }) => {
+        outboxPayloads.push(args.data.payload);
+        return Promise.resolve({});
+      },
+    );
+
+    const tx = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: orderCreate,
+      },
+      wallet: { findUnique: jest.fn().mockResolvedValue({ id: 'w-usdt' }) },
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ nextval: 4n }])
+        .mockResolvedValueOnce([{ nextval: 8n }]),
+      outboxEvent: { create: outboxCreate },
+    };
+
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {
+      moveAvailableToLocked,
+    } as unknown as WalletBalanceService);
+
+    await service.placeOrder('user-1', 'idem-stop-1', {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: OrderType.STOP_LIMIT,
+      stopPrice: '61000',
+      price: '61500',
+      quantity: '0.1',
+    });
+
+    expect(moveAvailableToLocked).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ amount: new Prisma.Decimal('6150') }),
+    );
+    expect(orderCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          type: 'STOP_LIMIT',
+          stopPrice: new Prisma.Decimal('61000'),
+        }) as unknown,
+      }),
+    );
+    expect(outboxPayloads[0]).toMatchObject({
+      type: 'STOP_LIMIT',
+      stopPrice: '61000.000000000000000000',
+    });
+  });
+
+  it('amendOrder pre-locks extra BUY collateral and emits AmendOrder outbox command', async () => {
+    const moveAvailableToLocked = jest.fn().mockResolvedValue({});
+    const orderUpdate = jest.fn().mockResolvedValue({});
+    const outboxPayloads: Array<{
+      price?: string;
+      quantity?: string;
+      preLockedDelta?: string;
+    }> = [];
+    const outboxCreate = jest.fn(
+      (args: {
+        data: {
+          messageType: string;
+          payload: {
+            price?: string;
+            quantity?: string;
+            preLockedDelta?: string;
+          };
+        };
+      }) => {
+        outboxPayloads.push(args.data.payload);
+        return Promise.resolve({});
+      },
+    );
+
+    const tx = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ nextval: 9n }])
+        .mockResolvedValueOnce([{ nextval: 12n }]),
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ord-open-1',
+          userId: 'user-1',
+          tradingPairId: 'pair-1',
+          side: OrderSide.BUY,
+          type: 'LIMIT',
+          status: OrderStatus.OPEN,
+          price: new Prisma.Decimal('60000'),
+          quantity: new Prisma.Decimal('0.1'),
+          filledQuantity: new Prisma.Decimal('0'),
+          remainingQuantity: new Prisma.Decimal('0.1'),
+          lockedAssetId: 'asset-usdt',
+          lockedAmount: new Prisma.Decimal('6000'),
+          remainingLockedAmount: new Prisma.Decimal('6000'),
+          tradingPair: {
+            ...BASE_PAIR,
+            symbol: 'BTC_USDT',
+            status: 'READY',
+          },
+        }),
+        update: orderUpdate,
+      },
+      wallet: { findUnique: jest.fn().mockResolvedValue({ id: 'w-usdt' }) },
+      outboxEvent: { create: outboxCreate },
+    };
+
+    const prisma = {
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {
+      moveAvailableToLocked,
+    } as unknown as WalletBalanceService);
+
+    const res = await service.amendOrder('user-1', 'ord-open-1', {
+      price: '65000',
+    });
+
+    expect(res).toEqual({ orderId: 'ord-open-1', status: OrderStatus.OPEN });
+    expect(moveAvailableToLocked).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ amount: new Prisma.Decimal('500') }),
+    );
+    expect(outboxPayloads[0]).toMatchObject({
+      price: '65000.000000000000000000',
+      quantity: '0.100000000000000000',
+      preLockedDelta: '500.000000000000000000',
+    });
+  });
 });

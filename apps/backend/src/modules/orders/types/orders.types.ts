@@ -45,6 +45,7 @@ export interface PlaceOrderOutboxPayload {
   type: string;
   timeInForce?: string;
   price: string;
+  stopPrice?: string;
   quantity: string;
   maxQuoteBudget?: string;
   quoteBudgetMode?: boolean;

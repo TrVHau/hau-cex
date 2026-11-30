@@ -35,7 +35,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const updatePreferences = useUpdatePreferences();
   const placeOrder = usePlaceOrder();
 
-  const [orderType, setOrderType] = useState<'LIMIT' | 'MARKET'>('LIMIT');
+  const [orderType, setOrderType] = useState<'LIMIT' | 'MARKET' | 'STOP_LIMIT'>('LIMIT');
   const [timeInForce, setTimeInForce] = useState<TimeInForce>('GTC');
   const [marketBuyMode, setMarketBuyMode] = useState<'QUOTE' | 'BASE'>('QUOTE');
 
@@ -45,11 +45,13 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
   // Buy form state
   const [buyPrice, setBuyPrice] = useState(market.lastPrice ?? '60000');
+  const [buyStopPrice, setBuyStopPrice] = useState(market.lastPrice ?? '60000');
   const [buyQty, setBuyQty] = useState('');
   const [buyQuoteAmount, setBuyQuoteAmount] = useState('');
 
   // Sell form state
   const [sellPrice, setSellPrice] = useState(market.lastPrice ?? '60000');
+  const [sellStopPrice, setSellStopPrice] = useState(market.lastPrice ?? '60000');
   const [sellQty, setSellQty] = useState('');
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -65,7 +67,9 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
     setPrevSymbol(market.symbol);
     if (market.lastPrice) {
       setBuyPrice(market.lastPrice);
+      setBuyStopPrice(market.lastPrice);
       setSellPrice(market.lastPrice);
+      setSellStopPrice(market.lastPrice);
     }
   }
 
@@ -89,7 +93,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         return;
       }
       const refPrice = new Decimal(
-        orderType === 'LIMIT' ? buyPrice || market.lastPrice || '0' : market.bestAsk || market.lastPrice || '0',
+        orderType !== 'MARKET' ? buyPrice || market.lastPrice || '0' : market.bestAsk || market.lastPrice || '0',
       );
       if (refPrice.lte(0)) return;
       const rawQty = avail.mul(ratio).div(refPrice);
@@ -120,7 +124,9 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
       setSuccessMsg(
         payload.type === 'MARKET'
           ? `${payload.side} Market order submitted (${market.symbol})`
-          : `${payload.side} Limit order placed (${market.symbol})`,
+          : payload.type === 'STOP_LIMIT'
+            ? `${payload.side} Stop-Limit order queued (${market.symbol})`
+            : `${payload.side} Limit order placed (${market.symbol})`,
       );
       if (payload.side === 'BUY') {
         setBuyQty('');
@@ -147,17 +153,22 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (orderType === 'LIMIT') {
-      if (!buyPrice || !buyQty) {
-        setErrorMsg('Please enter price and quantity.');
+    if (orderType === 'LIMIT' || orderType === 'STOP_LIMIT') {
+      if (!buyPrice || !buyQty || (orderType === 'STOP_LIMIT' && !buyStopPrice)) {
+        setErrorMsg(
+          orderType === 'STOP_LIMIT'
+            ? 'Please enter stop price, limit price, and quantity.'
+            : 'Please enter price and quantity.',
+        );
         return;
       }
       await submitOrConfirm({
         symbol: market.symbol,
         side: 'BUY',
-        type: 'LIMIT',
+        type: orderType,
         timeInForce,
         price: buyPrice.trim(),
+        ...(orderType === 'STOP_LIMIT' ? { stopPrice: buyStopPrice.trim() } : {}),
         quantity: buyQty.trim(),
       });
       return;
@@ -194,17 +205,22 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (orderType === 'LIMIT') {
-      if (!sellPrice || !sellQty) {
-        setErrorMsg('Please enter price and quantity.');
+    if (orderType === 'LIMIT' || orderType === 'STOP_LIMIT') {
+      if (!sellPrice || !sellQty || (orderType === 'STOP_LIMIT' && !sellStopPrice)) {
+        setErrorMsg(
+          orderType === 'STOP_LIMIT'
+            ? 'Please enter stop price, limit price, and quantity.'
+            : 'Please enter price and quantity.',
+        );
         return;
       }
       await submitOrConfirm({
         symbol: market.symbol,
         side: 'SELL',
-        type: 'LIMIT',
+        type: orderType,
         timeInForce,
         price: sellPrice.trim(),
+        ...(orderType === 'STOP_LIMIT' ? { stopPrice: sellStopPrice.trim() } : {}),
         quantity: sellQty.trim(),
       });
       return;
@@ -234,7 +250,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
   const buyLimitTotal = (() => {
     try {
-      if (orderType === 'LIMIT' && buyPrice && buyQty) {
+      if (orderType !== 'MARKET' && buyPrice && buyQty) {
         return new Decimal(buyPrice).mul(new Decimal(buyQty)).toFixed(2);
       }
       if (orderType === 'MARKET' && marketBuyMode === 'BASE' && buyQty && (market.bestAsk || market.lastPrice)) {
@@ -248,7 +264,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
   const sellEstimatedTotal = (() => {
     try {
-      if (orderType === 'LIMIT' && sellPrice && sellQty) {
+      if (orderType !== 'MARKET' && sellPrice && sellQty) {
         return new Decimal(sellPrice).mul(new Decimal(sellQty)).toFixed(2);
       }
       if (orderType === 'MARKET' && sellQty && (market.bestBid || market.lastPrice)) {
@@ -265,7 +281,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
       {/* Order Type Tabs */}
       <div className="flex items-center justify-between border-b border-[#232933] pb-2.5">
         <div className="flex items-center gap-4 text-xs font-semibold">
-          {(['LIMIT', 'MARKET'] as const).map((type) => (
+          {(['LIMIT', 'MARKET', 'STOP_LIMIT'] as const).map((type) => (
             <button
               key={type}
               type="button"
@@ -280,12 +296,12 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                   : 'text-[#848e9c] hover:text-[#eaecef]'
               }`}
             >
-              {type}
+              {type === 'STOP_LIMIT' ? 'STOP-LIMIT' : type}
             </button>
           ))}
         </div>
 
-        {orderType === 'LIMIT' ? (
+        {orderType !== 'MARKET' ? (
           <div className="flex items-center gap-1 text-[11px]">
             {(['GTC', 'IOC', 'FOK', 'POST_ONLY'] as const).map((tif) => (
               <button
@@ -330,16 +346,29 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             </span>
           </div>
 
-          {orderType === 'LIMIT' ? (
-            <Input
-              label="PRICE"
-              type="number"
-              step="any"
-              min="0"
-              value={buyPrice}
-              onChange={(e) => setBuyPrice(e.target.value)}
-              suffix={market.quoteAsset}
-            />
+          {orderType !== 'MARKET' ? (
+            <div className="space-y-3">
+              {orderType === 'STOP_LIMIT' && (
+                <Input
+                  label="STOP PRICE"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={buyStopPrice}
+                  onChange={(e) => setBuyStopPrice(e.target.value)}
+                  suffix={market.quoteAsset}
+                />
+              )}
+              <Input
+                label={orderType === 'STOP_LIMIT' ? 'LIMIT PRICE' : 'PRICE'}
+                type="number"
+                step="any"
+                min="0"
+                value={buyPrice}
+                onChange={(e) => setBuyPrice(e.target.value)}
+                suffix={market.quoteAsset}
+              />
+            </div>
           ) : (
             <div className="space-y-2">
               <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between">
@@ -436,16 +465,29 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             </span>
           </div>
 
-          {orderType === 'LIMIT' ? (
-            <Input
-              label="PRICE"
-              type="number"
-              step="any"
-              min="0"
-              value={sellPrice}
-              onChange={(e) => setSellPrice(e.target.value)}
-              suffix={market.quoteAsset}
-            />
+          {orderType !== 'MARKET' ? (
+            <div className="space-y-3">
+              {orderType === 'STOP_LIMIT' && (
+                <Input
+                  label="STOP PRICE"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={sellStopPrice}
+                  onChange={(e) => setSellStopPrice(e.target.value)}
+                  suffix={market.quoteAsset}
+                />
+              )}
+              <Input
+                label={orderType === 'STOP_LIMIT' ? 'LIMIT PRICE' : 'PRICE'}
+                type="number"
+                step="any"
+                min="0"
+                value={sellPrice}
+                onChange={(e) => setSellPrice(e.target.value)}
+                suffix={market.quoteAsset}
+              />
+            </div>
           ) : (
             <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between">
               <span>PRICE</span>
@@ -519,9 +561,17 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                 <span className="text-[#848e9c]">Side / Type</span>
                 <span className={pendingOrder.side === 'BUY' ? 'font-bold text-[#0ecb81]' : 'font-bold text-[#f6465d]'}>
                   {pendingOrder.side} • {pendingOrder.type}
-                  {pendingOrder.type === 'LIMIT' ? ` (${pendingOrder.timeInForce ?? 'GTC'})` : ''}
+                  {pendingOrder.type !== 'MARKET' ? ` (${pendingOrder.timeInForce ?? 'GTC'})` : ''}
                 </span>
               </div>
+              {pendingOrder.stopPrice && (
+                <div className="flex justify-between">
+                  <span className="text-[#848e9c]">Stop Price</span>
+                  <span className="font-numeric text-[#f5b642]">
+                    {pendingOrder.stopPrice} {market.quoteAsset}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-[#848e9c]">Price</span>
                 <span className="font-numeric text-white">

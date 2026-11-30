@@ -24,16 +24,27 @@ export class CreateOrderDto {
   @IsEnum(TimeInForce)
   timeInForce?: TimeInForce;
 
-  @ValidateIf((o: CreateOrderDto) => o.type === OrderType.LIMIT)
+  @ValidateIf(
+    (o: CreateOrderDto) =>
+      o.type === OrderType.LIMIT || o.type === OrderType.STOP_LIMIT,
+  )
   @IsString()
   @Matches(/^\d+(\.\d+)?$/, {
     message: 'Price must be a valid positive decimal string',
   })
   price?: string;
 
+  @ValidateIf((o: CreateOrderDto) => o.type === OrderType.STOP_LIMIT)
+  @IsString()
+  @Matches(/^\d+(\.\d+)?$/, {
+    message: 'Stop price must be a valid positive decimal string',
+  })
+  stopPrice?: string;
+
   @ValidateIf(
     (o: CreateOrderDto) =>
       o.type === OrderType.LIMIT ||
+      o.type === OrderType.STOP_LIMIT ||
       o.side !== OrderSide.BUY ||
       o.quoteAmount === undefined ||
       o.quoteAmount === '',

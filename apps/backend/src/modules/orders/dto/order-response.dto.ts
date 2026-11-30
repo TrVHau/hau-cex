@@ -9,6 +9,7 @@ export type OrderResponseDto = {
   timeInForce: TimeInForce;
   status: string;
   price: string | null;
+  stopPrice: string | null;
   quoteBudget: string | null;
   quantity: string;
   filledQuantity: string;

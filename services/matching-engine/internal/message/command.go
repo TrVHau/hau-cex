@@ -11,6 +11,7 @@ const (
 	CommandOpenMarket    CommandType = "OpenMarket"
 	CommandPlaceOrder    CommandType = "PlaceOrder"
 	CommandCancelOrder   CommandType = "CancelOrder"
+	CommandAmendOrder    CommandType = "AmendOrder"
 	CommandSuspendMarket CommandType = "SuspendMarket"
 )
 
@@ -45,6 +46,7 @@ type PlaceOrderCommand struct {
 	Type            string         `json:"type"`
 	TimeInForce     string         `json:"timeInForce,omitempty"`
 	Price           fixed.Decimal  `json:"price"`
+	StopPrice       fixed.Decimal  `json:"stopPrice,omitempty"`
 	Quantity        fixed.Decimal  `json:"quantity"`
 	MaxQuoteBudget  fixed.Decimal  `json:"maxQuoteBudget"`
 	QuoteBudgetMode bool           `json:"quoteBudgetMode"`
@@ -67,6 +69,22 @@ type CancelOrderCommand struct {
 
 func (c *CancelOrderCommand) CommandType() CommandType {
 	return CommandCancelOrder
+}
+
+type AmendOrderCommand struct {
+	TradingPairID  string        `json:"tradingPairId"`
+	Market         string        `json:"market"`
+	OrderID        string        `json:"orderId"`
+	UserID         string        `json:"userId"`
+	Price          fixed.Decimal `json:"price,omitempty"`
+	Quantity       fixed.Decimal `json:"quantity,omitempty"`
+	OrderSequence  uint64        `json:"orderSequence,string"`
+	PreLockedDelta string        `json:"preLockedDelta,omitempty"`
+	AmendedAt      string        `json:"amendedAt"`
+}
+
+func (c *AmendOrderCommand) CommandType() CommandType {
+	return CommandAmendOrder
 }
 
 type SuspendMarketCommand struct {

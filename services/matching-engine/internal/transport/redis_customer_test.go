@@ -97,7 +97,19 @@ func TestSnapshotBuildAndRestorePreservesOrderBookAndSequences(t *testing.T) {
 		t.Fatalf("PlaceOrder failed: %v", err)
 	}
 
-	snap := c.buildSnapshot("2001-0")
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "2002-0",
+		Values: map[string]any{
+			"messageType":  "PlaceOrder",
+			"partitionKey": "pair-1",
+			"commandSeq":   "3",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","orderId":"stop-1","userId":"u1","side":"BUY","type":"STOP_LIMIT","stopPrice":"62000","price":"62500","quantity":"0.5","orderSequence":"2"}`,
+		},
+	}); err != nil {
+		t.Fatalf("PlaceOrder STOP_LIMIT failed: %v", err)
+	}
+
+	snap := c.buildSnapshot("2002-0")
 
 	restored := New(nil, nil)
 	restored.restoreSnapshot(snap)
@@ -106,8 +118,8 @@ func TestSnapshotBuildAndRestorePreservesOrderBookAndSequences(t *testing.T) {
 	if eng == nil {
 		t.Fatalf("expected pair-1 after restoreSnapshot")
 	}
-	if eng.LastProcessedCmdSeq != 2 || eng.LastBookSequence != 1 {
-		t.Fatalf("expected sequences 2/1, got %d/%d", eng.LastProcessedCmdSeq, eng.LastBookSequence)
+	if eng.LastProcessedCmdSeq != 3 || eng.LastBookSequence != 1 {
+		t.Fatalf("expected sequences 3/1, got %d/%d", eng.LastProcessedCmdSeq, eng.LastBookSequence)
 	}
 	if eng.StepSize.Cmp(fixed.MustParse("0.001")) != 0 {
 		t.Fatalf("expected restored StepSize=0.001, got %s", eng.StepSize.String())
@@ -116,7 +128,10 @@ func TestSnapshotBuildAndRestorePreservesOrderBookAndSequences(t *testing.T) {
 	if !ok || bid.Side != orderbook.Buy || bid.RemainingQuantity.Cmp(fixed.MustParse("1.5")) != 0 {
 		t.Fatalf("expected restored bid-1 with remaining 1.5, got %+v", bid)
 	}
-	if restored.lastSnapshotStreamID != "2001-0" {
-		t.Fatalf("expected lastSnapshotStreamID=2001-0, got %s", restored.lastSnapshotStreamID)
+	if len(eng.StopOrders) != 1 || eng.StopOrders[0].OrderID != "stop-1" || eng.StopOrders[0].TriggerDirection != orderbook.TriggerGTE {
+		t.Fatalf("expected restored stop-1 GTE order, got %+v", eng.StopOrders)
+	}
+	if restored.lastSnapshotStreamID != "2002-0" {
+		t.Fatalf("expected lastSnapshotStreamID=2002-0, got %s", restored.lastSnapshotStreamID)
 	}
 }

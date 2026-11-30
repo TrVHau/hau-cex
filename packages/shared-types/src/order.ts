@@ -13,8 +13,14 @@ export interface CreateOrderRequestDto {
   type: OrderType;
   timeInForce?: TimeInForce;
   price?: string;
+  stopPrice?: string;
   quantity?: string;
   quoteAmount?: string;
+}
+
+export interface AmendOrderRequestDto {
+  price?: string;
+  quantity?: string;
 }
 
 export interface OrderResponseDto {
@@ -26,6 +32,7 @@ export interface OrderResponseDto {
   timeInForce: TimeInForce;
   status: OrderStatus;
   price: string | null;
+  stopPrice?: string | null;
   quoteBudget?: string | null;
   quantity: string;
   filledQuantity: string;

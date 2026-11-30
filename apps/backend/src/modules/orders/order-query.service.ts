@@ -36,6 +36,7 @@ export class OrderQueryService {
         status: {
           in: [
             OrderStatus.PENDING,
+            OrderStatus.TRIGGER_PENDING,
             OrderStatus.OPEN,
             OrderStatus.PARTIALLY_FILLED,
             OrderStatus.CANCEL_PENDING,
@@ -234,6 +235,7 @@ export class OrderQueryService {
       timeInForce: order.timeInForce,
       status: order.status,
       price: formatDecimal(order.price),
+      stopPrice: formatDecimal(order.stopPrice),
       quoteBudget: formatDecimal(order.quoteBudget),
       quantity: formatDecimal(order.quantity),
       filledQuantity: formatDecimal(order.filledQuantity),

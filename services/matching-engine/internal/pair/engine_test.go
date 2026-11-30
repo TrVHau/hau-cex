@@ -421,3 +421,180 @@ func TestFOKRejectsInsufficientLiquidityWithoutMutatingBook(t *testing.T) {
 		t.Fatalf("FOK reject must leave book unchanged")
 	}
 }
+
+func TestStopLimitQueuesPendingAndTriggersOnTrade(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1",
+		Market: "BTC_USDT",
+		State:  StateReady,
+		Book:   orderbook.NewOrderBook(),
+	}
+	eng.LastProcessedCmdSeq = 1
+
+	// Establish initial lastTradePrice = 60000
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "init-ask", UserID: "u1",
+		Side: orderbook.Sell, Type: "LIMIT", Price: fixed.MustParse("60000"), Quantity: fixed.MustParse("1"), OrderSequence: 1,
+	}, 2)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "init-bid", UserID: "u2",
+		Side: orderbook.Buy, Type: "LIMIT", Price: fixed.MustParse("60000"), Quantity: fixed.MustParse("1"), OrderSequence: 2,
+	}, 3)
+
+	// Place Stop-Loss SELL stopPrice=58000 (< 60000 -> LTE), price=57900
+	stopEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "stop-sell", UserID: "u3",
+		Side: orderbook.Sell, Type: "STOP_LIMIT", StopPrice: fixed.MustParse("58000"), Price: fixed.MustParse("57900"),
+		Quantity: fixed.MustParse("0.5"), OrderSequence: 3,
+	}, 4)
+	if len(stopEvents) != 1 || stopEvents[0].MessageType != "OrderTriggerPending" {
+		t.Fatalf("expected OrderTriggerPending, got %+v", stopEvents)
+	}
+	if len(eng.StopOrders) != 1 || eng.StopOrders[0].TriggerDirection != orderbook.TriggerLTE {
+		t.Fatalf("expected LTE stop order in queue, got %+v", eng.StopOrders)
+	}
+
+	// Execute trade at 58000 (u4 rests buy 1.0 @ 58000, u5 hits it with 0.2) -> triggers stop-sell which fills remaining 0.5 of u4's buy @ 58000!
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-support", UserID: "u4",
+		Side: orderbook.Buy, Type: "LIMIT", Price: fixed.MustParse("58000"), Quantity: fixed.MustParse("1.0"), OrderSequence: 4,
+	}, 5)
+	trigEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "sell-push", UserID: "u5",
+		Side: orderbook.Sell, Type: "LIMIT", Price: fixed.MustParse("58000"), Quantity: fixed.MustParse("0.2"), OrderSequence: 5,
+	}, 6)
+
+	var triggered, stopMatched bool
+	for _, ev := range trigEvents {
+		if ev.MessageType == "OrderTriggered" && ev.Payload.(OrderTriggeredPayload).OrderID == "stop-sell" {
+			triggered = true
+		}
+		if ev.MessageType == "TradeCreated" && ev.Payload.(TradeCreatedPayload).SellOrderID == "stop-sell" {
+			stopMatched = true
+		}
+	}
+	if !triggered || !stopMatched {
+		t.Fatalf("expected stop-sell to trigger and match, events=%+v", trigEvents)
+	}
+	if len(eng.StopOrders) != 0 {
+		t.Fatalf("expected StopOrders empty after trigger, got %d", len(eng.StopOrders))
+	}
+}
+
+func TestCancelPendingStopOrder(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1", Market: "BTC_USDT", State: StateReady, Book: orderbook.NewOrderBook(),
+		LastProcessedCmdSeq: 1, LastTradePrice: fixed.MustParse("60000"),
+	}
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "stop-buy", UserID: "u1",
+		Side: orderbook.Buy, Type: "STOP_LIMIT", StopPrice: fixed.MustParse("62000"), Price: fixed.MustParse("62500"),
+		Quantity: fixed.MustParse("0.4"), OrderSequence: 1,
+	}, 2)
+
+	events := eng.HandleCancelOrder(message.CancelOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "stop-buy", UserID: "u1",
+	}, 3)
+	if len(events) != 1 || events[0].MessageType != "OrderCancelled" {
+		t.Fatalf("expected OrderCancelled for stop order, got %+v", events)
+	}
+	if len(eng.StopOrders) != 0 {
+		t.Fatalf("expected stop queue empty after cancel")
+	}
+}
+
+func TestAmendOrderReducesQuantityPreservingFIFO(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1", Market: "BTC_USDT", State: StateReady, Book: orderbook.NewOrderBook(),
+		LastProcessedCmdSeq: 1,
+	}
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-1", UserID: "u1",
+		Side: orderbook.Buy, Type: "LIMIT", Price: fixed.MustParse("60000"), Quantity: fixed.MustParse("2.0"), OrderSequence: 1,
+	}, 2)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-2", UserID: "u2",
+		Side: orderbook.Buy, Type: "LIMIT", Price: fixed.MustParse("60000"), Quantity: fixed.MustParse("1.0"), OrderSequence: 2,
+	}, 3)
+
+	events := eng.HandleAmendOrder(message.AmendOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-1", UserID: "u1",
+		Quantity: fixed.MustParse("0.8"), OrderSequence: 3,
+	}, 4)
+	if len(events) != 2 || events[0].MessageType != "OrderAmended" {
+		t.Fatalf("expected OrderAmended + OrderBookChanged, got %+v", events)
+	}
+	lvl := eng.Book.Bids.Levels()[fixed.MustParse("60000").String()]
+	if lvl.Front().OrderID != "bid-1" {
+		t.Fatalf("expected bid-1 to keep FIFO front, got %s", lvl.Front().OrderID)
+	}
+	if lvl.TotalQuantity.Cmp(fixed.MustParse("1.8")) != 0 {
+		t.Fatalf("expected level total qty 1.8, got %s", lvl.TotalQuantity.String())
+	}
+}
+
+func TestAmendOrderRepricesAndCrossesBook(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1", Market: "BTC_USDT", State: StateReady, Book: orderbook.NewOrderBook(),
+		LastProcessedCmdSeq: 1,
+	}
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "ask-1", UserID: "seller",
+		Side: orderbook.Sell, Type: "LIMIT", Price: fixed.MustParse("60000"), Quantity: fixed.MustParse("0.5"), OrderSequence: 1,
+	}, 2)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-1", UserID: "buyer",
+		Side: orderbook.Buy, Type: "LIMIT", Price: fixed.MustParse("59000"), Quantity: fixed.MustParse("1.0"), OrderSequence: 2,
+	}, 3)
+
+	events := eng.HandleAmendOrder(message.AmendOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-1", UserID: "buyer",
+		Price: fixed.MustParse("60000"), PreLockedDelta: "1000", OrderSequence: 3,
+	}, 4)
+
+	var amended, traded bool
+	for _, ev := range events {
+		if ev.MessageType == "OrderAmended" {
+			amended = true
+		}
+		if ev.MessageType == "TradeCreated" && ev.Payload.(TradeCreatedPayload).ExecutedQuantity == fixed.MustParse("0.5").String() {
+			traded = true
+		}
+	}
+	if !amended || !traded {
+		t.Fatalf("expected amend cross trade, got %+v", events)
+	}
+	if eng.Book.ActiveOrders["bid-1"].RemainingQuantity.Cmp(fixed.MustParse("0.5")) != 0 {
+		t.Fatalf("expected 0.5 remaining after amend cross, got %s", eng.Book.ActiveOrders["bid-1"].RemainingQuantity.String())
+	}
+}
+
+func TestAmendOrderPostOnlyRejectsWithoutRemoving(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1", Market: "BTC_USDT", State: StateReady, Book: orderbook.NewOrderBook(),
+		LastProcessedCmdSeq: 1,
+	}
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "ask-1", UserID: "seller",
+		Side: orderbook.Sell, Type: "LIMIT", Price: fixed.MustParse("60000"), Quantity: fixed.MustParse("0.5"), OrderSequence: 1,
+	}, 2)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-po", UserID: "buyer",
+		Side: orderbook.Buy, Type: "LIMIT", TimeInForce: "POST_ONLY", Price: fixed.MustParse("59000"), Quantity: fixed.MustParse("1.0"), OrderSequence: 2,
+	}, 3)
+
+	events := eng.HandleAmendOrder(message.AmendOrderCommand{
+		TradingPairID: "pair-1", Market: "BTC_USDT", OrderID: "bid-po", UserID: "buyer",
+		Price: fixed.MustParse("60000"), PreLockedDelta: "1000", OrderSequence: 3,
+	}, 4)
+	if len(events) != 1 || events[0].MessageType != "AmendOrderRejected" {
+		t.Fatalf("expected AmendOrderRejected, got %+v", events)
+	}
+	if events[0].Payload.(AmendOrderRejectedPayload).ReasonCode != "POST_ONLY_WOULD_TAKE" {
+		t.Fatalf("unexpected reject reason: %+v", events[0].Payload)
+	}
+	if eng.Book.ActiveOrders["bid-po"].Price.Cmp(fixed.MustParse("59000")) != 0 {
+		t.Fatalf("expected original bid-po still resting at 59000")
+	}
+}
+

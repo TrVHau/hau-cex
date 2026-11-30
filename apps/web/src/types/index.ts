@@ -151,6 +151,7 @@ export interface Order {
   timeInForce?: TimeInForce;
   status: OrderStatus;
   price: string | null;
+  stopPrice?: string | null;
   quoteBudget?: string | null;
   quantity: string;
   filledQty: string;
@@ -165,8 +166,14 @@ export interface PlaceOrderRequest {
   type: OrderType;
   timeInForce?: TimeInForce;
   price?: string;
+  stopPrice?: string;
   quantity?: string;
   quoteAmount?: string;
+}
+
+export interface AmendOrderRequest {
+  price?: string;
+  quantity?: string;
 }
 
 // ─── Wallet & Ledger ───────────────────────────────────────────────────────

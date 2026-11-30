@@ -10,10 +10,14 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { TradeSettlementService } from './trade-settlement.service';
 import { OrderCancellationService } from './order-cancellation.service';
 import {
-  TradeCreatedPayload,
+  AmendOrderRejectedPayload,
+  CancelOrderRejectedPayload,
+  OrderAmendedPayload,
   OrderCancelledPayload,
   OrderRejectedPayload,
-  CancelOrderRejectedPayload,
+  OrderTriggeredPayload,
+  OrderTriggerPendingPayload,
+  TradeCreatedPayload,
 } from './types';
 import {
   ENGINE_EVENTS_STREAM,
@@ -328,10 +332,38 @@ export class EngineEventConsumerService
         await tx.order.updateMany({
           where: {
             id: payload.orderId as string,
-            status: 'PENDING',
+            status: { in: ['PENDING', 'TRIGGER_PENDING'] },
           },
           data: { status: 'OPEN' },
         });
+        break;
+
+      case 'OrderTriggerPending':
+        await this.orderCancellationService.handleOrderTriggerPending(
+          payload as unknown as OrderTriggerPendingPayload,
+          tx,
+        );
+        break;
+
+      case 'OrderTriggered':
+        await this.orderCancellationService.handleOrderTriggered(
+          payload as unknown as OrderTriggeredPayload,
+          tx,
+        );
+        break;
+
+      case 'OrderAmended':
+        await this.orderCancellationService.handleOrderAmended(
+          payload as unknown as OrderAmendedPayload,
+          tx,
+        );
+        break;
+
+      case 'AmendOrderRejected':
+        await this.orderCancellationService.handleAmendOrderRejected(
+          payload as unknown as AmendOrderRejectedPayload,
+          tx,
+        );
         break;
 
       case 'OrderRejected':

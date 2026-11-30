@@ -340,6 +340,13 @@ func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, 
 		}
 		events = engine.HandleCancelOrder(command, commandSeq)
 
+	case "AmendOrder":
+		var command message.AmendOrderCommand
+		if err := json.Unmarshal([]byte(payload), &command); err != nil {
+			return nil, fmt.Errorf("unmarshal AmendOrder: %w", err)
+		}
+		events = engine.HandleAmendOrder(command, commandSeq)
+
 	case "SuspendMarket":
 		var command message.SuspendMarketCommand
 		if err := json.Unmarshal([]byte(payload), &command); err != nil {

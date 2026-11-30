@@ -7,6 +7,7 @@ import { depositsApi } from '../api/deposits';
 import { authStore } from '../store/authStore';
 import { generateIdempotencyKey } from '../lib/utils';
 import type {
+  AmendOrderRequest,
   CreateDepositIntentRequest,
   CreateTransferRequest,
   CreateWithdrawalRequest,
@@ -146,6 +147,18 @@ export function useCancelAllOrders() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (symbol?: string) => ordersApi.cancelAllOrders(symbol),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+    },
+  });
+}
+
+export function useAmendOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ orderId, data }: { orderId: string; data: AmendOrderRequest }) =>
+      ordersApi.amendOrder(orderId, data),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
