@@ -50,6 +50,9 @@ services:
     restart: unless-stopped
     environment:
       REDIS_URL: redis://redis:6379
+      ENGINE_METRICS_PORT: "9100"
+    ports:
+      - "${ENGINE_METRICS_PORT:-9100}:9100"
     depends_on:
       redis:
         condition: service_healthy
@@ -147,6 +150,17 @@ services:
     depends_on:
       backend-api:
         condition: service_healthy
+
+  hardhat-node:
+    image: node:22-alpine
+    container_name: hau-cex-hardhat
+    profiles: ["blockchain"]
+    working_dir: /app/contracts
+    volumes:
+      - .:/app
+    command: ["sh", "-c", "corepack enable && npx hardhat node --hostname 0.0.0.0"]
+    ports:
+      - "8545:8545"
 
 volumes:
   postgres-data:

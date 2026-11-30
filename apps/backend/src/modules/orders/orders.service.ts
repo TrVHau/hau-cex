@@ -9,6 +9,7 @@ import {
   OrderStatus,
   OrderType as PrismaOrderType,
   Prisma,
+  TimeInForce,
   TradingPairStatus,
 } from '../../generated/prisma';
 import {
@@ -81,6 +82,14 @@ export class OrdersService {
     const normalizedSymbol = dto.symbol.trim().toUpperCase();
     const isMarket = dto.type === OrderType.MARKET;
     const isBuy = dto.side === OrderSide.BUY;
+    const timeInForce =
+      dto.timeInForce ?? (isMarket ? TimeInForce.IOC : TimeInForce.GTC);
+
+    if (isMarket && timeInForce === TimeInForce.POST_ONLY) {
+      throw new ValidationException(
+        'POST_ONLY time-in-force is only allowed for LIMIT orders',
+      );
+    }
 
     // Đọc sổ lệnh hiện có ở Redis ngoài transaction để ước lượng slippage/liquidity cho lệnh MARKET
     const pairMeta = await this.prismaService.tradingPair.findUnique({
@@ -351,6 +360,7 @@ export class OrdersService {
           limitPrice,
           rawQty ?? quantity,
           rawQuoteAmount,
+          timeInForce,
         );
 
         if (existing) {
@@ -397,6 +407,7 @@ export class OrdersService {
             tradingPairId: pair.id,
             side: dto.side,
             type: isMarket ? PrismaOrderType.MARKET : PrismaOrderType.LIMIT,
+            timeInForce,
             status: OrderStatus.PENDING,
             price: limitPrice,
             quoteBudget,
@@ -431,6 +442,7 @@ export class OrdersService {
               userId,
               side: dto.side,
               type: isMarket ? 'MARKET' : 'LIMIT',
+              timeInForce,
               price: (limitPrice ?? new Prisma.Decimal(0)).toFixed(18),
               quantity: quantity.toFixed(18),
               maxQuoteBudget: (quoteBudget ?? new Prisma.Decimal(0)).toFixed(

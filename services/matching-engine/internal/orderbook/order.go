@@ -18,12 +18,22 @@ const (
 	TypeMarket OrderType = "MARKET"
 )
 
+type TimeInForce string
+
+const (
+	TifGTC      TimeInForce = "GTC"
+	TifIOC      TimeInForce = "IOC"
+	TifFOK      TimeInForce = "FOK"
+	TifPostOnly TimeInForce = "POST_ONLY"
+)
+
 type Order struct {
 	OrderID           string
 	UserID            string
 	TradingPairID     string
 	Side              Side
 	Type              OrderType
+	TimeInForce       TimeInForce
 	Price             fixed.Decimal
 	OriginalQuantity  fixed.Decimal
 	RemainingQuantity fixed.Decimal
@@ -35,4 +45,11 @@ type Order struct {
 
 func (o *Order) IsMarket() bool {
 	return o.Type == TypeMarket
+}
+
+func (o *Order) EffectiveTIF() TimeInForce {
+	if o.TimeInForce == "" {
+		return TifGTC
+	}
+	return o.TimeInForce
 }

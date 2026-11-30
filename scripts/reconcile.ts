@@ -16,10 +16,10 @@
 import { config } from 'dotenv';
 import { resolve } from 'node:path';
 
-config({ path: resolve(__dirname, '../../../.env') });
+config({ path: resolve(__dirname, '../.env') });
 config({ path: resolve(__dirname, '../../.env') });
 
-import { PrismaClient, LedgerBalanceType } from '../src/generated/prisma';
+import { PrismaClient, LedgerBalanceType } from '../apps/backend/src/generated/prisma';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { Decimal } from 'decimal.js';

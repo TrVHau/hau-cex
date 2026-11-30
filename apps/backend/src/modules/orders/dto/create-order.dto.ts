@@ -6,7 +6,7 @@ import {
   Matches,
   ValidateIf,
 } from 'class-validator';
-import { OrderSide } from '../../../generated/prisma';
+import { OrderSide, TimeInForce } from '../../../generated/prisma';
 import { OrderType } from '../../../common';
 
 export class CreateOrderDto {
@@ -19,6 +19,10 @@ export class CreateOrderDto {
 
   @IsEnum(OrderType)
   type!: OrderType;
+
+  @IsOptional()
+  @IsEnum(TimeInForce)
+  timeInForce?: TimeInForce;
 
   @ValidateIf((o: CreateOrderDto) => o.type === OrderType.LIMIT)
   @IsString()

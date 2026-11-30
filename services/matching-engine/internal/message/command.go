@@ -43,6 +43,7 @@ type PlaceOrderCommand struct {
 	UserID          string         `json:"userId"`
 	Side            orderbook.Side `json:"side"`
 	Type            string         `json:"type"`
+	TimeInForce     string         `json:"timeInForce,omitempty"`
 	Price           fixed.Decimal  `json:"price"`
 	Quantity        fixed.Decimal  `json:"quantity"`
 	MaxQuoteBudget  fixed.Decimal  `json:"maxQuoteBudget"`

@@ -137,13 +137,14 @@ export function OrdersPage() {
   const handleExportCsv = () => {
     downloadCsv(
       `hau-cex-orders-${new Date().toISOString().slice(0, 10)}.csv`,
-      ['ID', 'CreatedAt', 'Symbol', 'Side', 'Type', 'Price', 'Quantity', 'FilledQty', 'RemainingQty', 'Status'],
+      ['ID', 'CreatedAt', 'Symbol', 'Side', 'Type', 'TimeInForce', 'Price', 'Quantity', 'FilledQty', 'RemainingQty', 'Status'],
       filteredOrders.map((o) => [
         o.id,
         o.createdAt,
         o.symbol,
         o.side,
         o.type,
+        o.timeInForce || 'GTC',
         o.price,
         o.quantity,
         o.filledQty,
@@ -377,7 +378,14 @@ export function OrdersPage() {
                             <span>{o.symbol}</span>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-[#eaecef] font-sans">{o.type}</td>
+                        <td className="py-3 px-4 text-[#eaecef] font-sans">
+                          <span>{o.type}</span>
+                          {o.type === 'LIMIT' && o.timeInForce && (
+                            <span className="ml-1.5 px-1.5 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
+                              {o.timeInForce}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3 px-4 font-bold font-sans">
                           <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
                             {o.side}
@@ -464,9 +472,9 @@ export function OrdersPage() {
               <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between">
                 <div>
                   <div className="text-xs font-semibold text-white">Time-In-Force (TIF)</div>
-                  <div className="text-[10px] text-[#848e9c]">Good &apos;Til Canceled is the active behavior.</div>
+                  <div className="text-[10px] text-[#848e9c]">GTC, IOC, FOK &amp; POST_ONLY supported on LIMIT orders.</div>
                 </div>
-                <Badge variant="yellow" size="sm">GTC</Badge>
+                <Badge variant="yellow" size="sm">GTC / IOC / FOK / POST_ONLY</Badge>
               </div>
             </div>
           </div>

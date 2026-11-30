@@ -231,6 +231,7 @@ export class OrderQueryService {
       symbol: order.tradingPair.symbol,
       side: order.side,
       type: order.type as unknown as OrderType,
+      timeInForce: order.timeInForce,
       status: order.status,
       price: formatDecimal(order.price),
       quoteBudget: formatDecimal(order.quoteBudget),

@@ -82,12 +82,20 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 		orderType = orderbook.TypeLimit
 	}
 
+	tif := orderbook.TimeInForce(strings.ToUpper(strings.TrimSpace(cmd.TimeInForce)))
+	switch tif {
+	case orderbook.TifIOC, orderbook.TifFOK, orderbook.TifPostOnly:
+	default:
+		tif = orderbook.TifGTC
+	}
+
 	incoming := &orderbook.Order{
 		OrderID:           cmd.OrderID,
 		UserID:            cmd.UserID,
 		TradingPairID:     cmd.TradingPairID,
 		Side:              cmd.Side,
 		Type:              orderType,
+		TimeInForce:       tif,
 		Price:             cmd.Price,
 		OriginalQuantity:  cmd.Quantity,
 		RemainingQuantity: cmd.Quantity,
@@ -98,6 +106,13 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 	}
 
 	result := matching.Match(e.Book, incoming)
+	if result.RejectCode != "" {
+		events := []message.EventEnvelope{buildOrderRejected(e, cmd, cmdSeq, result.RejectCode)}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
+	}
+
 	var events []message.EventEnvelope
 
 	for _, cancelled := range result.CancelledOrders {

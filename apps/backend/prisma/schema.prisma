@@ -55,6 +55,15 @@ enum OrderType {
   @@map("order_type")
 }
 
+enum TimeInForce {
+  GTC
+  IOC
+  FOK
+  POST_ONLY
+
+  @@map("time_in_force")
+}
+
 enum OrderStatus {
   PENDING
   OPEN
@@ -307,6 +316,7 @@ model Order {
   tradingPairId          String      @map("trading_pair_id") @db.Uuid
   side                   OrderSide
   type                   OrderType   @default(LIMIT)
+  timeInForce            TimeInForce @default(GTC) @map("time_in_force")
   status                 OrderStatus @default(PENDING)
   price                  Decimal?    @db.Decimal(38, 18)
   quoteBudget            Decimal?    @map("quote_budget") @db.Decimal(38, 18)

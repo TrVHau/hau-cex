@@ -37,6 +37,14 @@ export const OrderType = {
 } as const;
 export type OrderType = (typeof OrderType)[keyof typeof OrderType];
 
+export const TimeInForce = {
+  GTC: 'GTC',
+  IOC: 'IOC',
+  FOK: 'FOK',
+  POST_ONLY: 'POST_ONLY',
+} as const;
+export type TimeInForce = (typeof TimeInForce)[keyof typeof TimeInForce];
+
 export const OrderStatus = {
   PENDING: 'PENDING',
   OPEN: 'OPEN',

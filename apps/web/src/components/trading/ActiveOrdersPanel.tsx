@@ -163,7 +163,14 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                   <span>{o.symbol}</span>
                 </div>
               </td>
-              <td className="py-2.5 px-3 text-[#eaecef] font-sans">{o.type}</td>
+              <td className="py-2.5 px-3 text-[#eaecef] font-sans">
+                <span>{o.type}</span>
+                {o.type === 'LIMIT' && o.timeInForce && (
+                  <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
+                    {o.timeInForce}
+                  </span>
+                )}
+              </td>
               <td className="py-2.5 px-3 font-bold font-sans">
                 <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
                   {o.side}

@@ -1,4 +1,9 @@
-import type { OrderSide, OrderStatus, OrderType } from './enums.js';
+import type {
+  OrderSide,
+  OrderStatus,
+  OrderType,
+  TimeInForce,
+} from './enums.js';
 
 export type TradeSideLike = OrderSide;
 
@@ -6,6 +11,7 @@ export interface CreateOrderRequestDto {
   symbol: string;
   side: OrderSide;
   type: OrderType;
+  timeInForce?: TimeInForce;
   price?: string;
   quantity?: string;
   quoteAmount?: string;
@@ -17,6 +23,7 @@ export interface OrderResponseDto {
   symbol: string;
   side: OrderSide;
   type: OrderType;
+  timeInForce: TimeInForce;
   status: OrderStatus;
   price: string | null;
   quoteBudget?: string | null;

@@ -1,11 +1,12 @@
 import { OrderType, PaginatedResponseDto } from '../../../common';
-import { OrderSide } from '../../../generated/prisma';
+import { OrderSide, TimeInForce } from '../../../generated/prisma';
 
 export type OrderResponseDto = {
   orderId: string;
   symbol: string;
   side: OrderSide;
   type: OrderType;
+  timeInForce: TimeInForce;
   status: string;
   price: string | null;
   quoteBudget: string | null;

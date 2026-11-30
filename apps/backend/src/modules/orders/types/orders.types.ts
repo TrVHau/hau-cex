@@ -43,6 +43,7 @@ export interface PlaceOrderOutboxPayload {
   userId: string;
   side: string;
   type: string;
+  timeInForce?: string;
   price: string;
   quantity: string;
   maxQuoteBudget?: string;

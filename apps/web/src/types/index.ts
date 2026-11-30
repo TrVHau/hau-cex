@@ -1,6 +1,7 @@
 import type {
   OrderSide as SharedOrderSide,
   OrderType as SharedOrderType,
+  TimeInForce as SharedTimeInForce,
   OrderStatus as SharedOrderStatus,
   DepositStatus as SharedDepositStatus,
   WithdrawalStatus as SharedWithdrawalStatus,
@@ -139,6 +140,7 @@ export interface OrderTrade {
 // ─── Order ─────────────────────────────────────────────────────────────────
 export type OrderSide = SharedOrderSide;
 export type OrderType = SharedOrderType;
+export type TimeInForce = SharedTimeInForce;
 export type OrderStatus = SharedOrderStatus;
 
 export interface Order {
@@ -146,6 +148,7 @@ export interface Order {
   symbol: string;
   side: OrderSide;
   type: OrderType;
+  timeInForce?: TimeInForce;
   status: OrderStatus;
   price: string | null;
   quoteBudget?: string | null;
@@ -160,6 +163,7 @@ export interface PlaceOrderRequest {
   symbol: string;
   side: OrderSide;
   type: OrderType;
+  timeInForce?: TimeInForce;
   price?: string;
   quantity?: string;
   quoteAmount?: string;

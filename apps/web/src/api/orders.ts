@@ -12,6 +12,7 @@ export interface RawOrderResponse {
   symbol: string;
   side: 'BUY' | 'SELL';
   type: 'LIMIT' | 'MARKET';
+  timeInForce?: 'GTC' | 'IOC' | 'FOK' | 'POST_ONLY';
   status: Order['status'];
   price: string | null;
   quoteBudget?: string | null;
@@ -34,6 +35,7 @@ export function normalizeOrder(raw: RawOrderResponse | Record<string, unknown>):
     symbol: r.symbol || '',
     side: r.side || 'BUY',
     type: r.type || 'LIMIT',
+    timeInForce: r.timeInForce || 'GTC',
     status: r.status || 'PENDING',
     price: r.price !== undefined && r.price !== null ? String(r.price) : null,
     quoteBudget:

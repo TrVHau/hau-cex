@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import Decimal from 'decimal.js';
 import { ShieldCheck } from 'lucide-react';
-import type { Market, PlaceOrderRequest, WalletBalance } from '../../types';
+import type { Market, PlaceOrderRequest, TimeInForce, WalletBalance } from '../../types';
 import { Button, Input } from '../ui';
 import { usePlaceOrder } from '../../hooks/useApi';
 import { usePreferences, useUpdatePreferences } from '../../hooks/useAuth';
@@ -36,6 +36,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const placeOrder = usePlaceOrder();
 
   const [orderType, setOrderType] = useState<'LIMIT' | 'MARKET'>('LIMIT');
+  const [timeInForce, setTimeInForce] = useState<TimeInForce>('GTC');
   const [marketBuyMode, setMarketBuyMode] = useState<'QUOTE' | 'BASE'>('QUOTE');
 
   // Buy / Sell price synced smoothly without useEffect cascading renders
@@ -155,6 +156,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         symbol: market.symbol,
         side: 'BUY',
         type: 'LIMIT',
+        timeInForce,
         price: buyPrice.trim(),
         quantity: buyQty.trim(),
       });
@@ -201,6 +203,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         symbol: market.symbol,
         side: 'SELL',
         type: 'LIMIT',
+        timeInForce,
         price: sellPrice.trim(),
         quantity: sellQty.trim(),
       });
@@ -282,7 +285,24 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
           ))}
         </div>
 
-        {orderType === 'MARKET' && (
+        {orderType === 'LIMIT' ? (
+          <div className="flex items-center gap-1 text-[11px]">
+            {(['GTC', 'IOC', 'FOK', 'POST_ONLY'] as const).map((tif) => (
+              <button
+                key={tif}
+                type="button"
+                onClick={() => setTimeInForce(tif)}
+                className={`px-2 py-0.5 rounded border font-medium transition-colors cursor-pointer ${
+                  timeInForce === tif
+                    ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
+                    : 'bg-[#0e1116] border-[#232933] text-[#848e9c] hover:text-white'
+                }`}
+              >
+                {tif}
+              </button>
+            ))}
+          </div>
+        ) : (
           <span className="text-[11px] text-[#0ecb81]">Immediate Execution (IOC)</span>
         )}
       </div>
@@ -499,6 +519,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                 <span className="text-[#848e9c]">Side / Type</span>
                 <span className={pendingOrder.side === 'BUY' ? 'font-bold text-[#0ecb81]' : 'font-bold text-[#f6465d]'}>
                   {pendingOrder.side} • {pendingOrder.type}
+                  {pendingOrder.type === 'LIMIT' ? ` (${pendingOrder.timeInForce ?? 'GTC'})` : ''}
                 </span>
               </div>
               <div className="flex justify-between">

@@ -276,3 +276,148 @@ func TestSelfTradePreventionCancelsRestingOrder(t *testing.T) {
 		t.Fatalf("expected match against sell-u2, got %q", matchedMakerID)
 	}
 }
+
+func TestPostOnlyRejectsCrossingLimitOrder(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1",
+		Market: "BTC_USDT",
+		State:  StateReady,
+		Book:   orderbook.NewOrderBook(),
+	}
+	eng.LastProcessedCmdSeq = 1
+
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-1",
+		UserID:        "seller-1",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("60000"),
+		Quantity:      fixed.MustParse("1"),
+		OrderSequence: 1,
+	}, 2)
+
+	// POST_ONLY BUY @ 60000 crosses ask @ 60000 -> must reject without matching
+	events := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1",
+		Market:        "BTC_USDT",
+		OrderID:       "bid-postonly",
+		UserID:        "buyer-1",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		TimeInForce:   "POST_ONLY",
+		Price:         fixed.MustParse("60000"),
+		Quantity:      fixed.MustParse("0.5"),
+		OrderSequence: 2,
+	}, 3)
+
+	if len(events) != 1 || events[0].MessageType != "OrderRejected" {
+		t.Fatalf("expected OrderRejected for crossing POST_ONLY, got %+v", events)
+	}
+	payload := events[0].Payload.(OrderRejectedPayload)
+	if payload.ReasonCode != "POST_ONLY_WOULD_TAKE" {
+		t.Fatalf("expected POST_ONLY_WOULD_TAKE, got %s", payload.ReasonCode)
+	}
+	if _, stillResting := eng.Book.ActiveOrders["ask-1"]; !stillResting {
+		t.Fatalf("expected resting ask-1 untouched")
+	}
+}
+
+func TestIOCMatchesAvailableAndCancelsRemainder(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1",
+		Market: "BTC_USDT",
+		State:  StateReady,
+		Book:   orderbook.NewOrderBook(),
+	}
+	eng.LastProcessedCmdSeq = 1
+
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-1",
+		UserID:        "seller-1",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("60000"),
+		Quantity:      fixed.MustParse("0.4"),
+		OrderSequence: 1,
+	}, 2)
+
+	events := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1",
+		Market:        "BTC_USDT",
+		OrderID:       "bid-ioc",
+		UserID:        "buyer-1",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		TimeInForce:   "IOC",
+		Price:         fixed.MustParse("60000"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 2,
+	}, 3)
+
+	var cancelReason string
+	var tradedQty string
+	for _, ev := range events {
+		if ev.MessageType == "TradeCreated" {
+			tradedQty = ev.Payload.(TradeCreatedPayload).ExecutedQuantity
+		}
+		if ev.MessageType == "OrderCancelled" {
+			cancelReason = ev.Payload.(OrderCancelledPayload).ReasonCode
+		}
+		if ev.MessageType == "OrderOpened" {
+			t.Fatalf("IOC order must not emit OrderOpened")
+		}
+	}
+	if tradedQty != fixed.MustParse("0.4").String() || cancelReason != "IOC_REMAINDER" {
+		t.Fatalf("unexpected IOC result traded=%s reason=%s", tradedQty, cancelReason)
+	}
+}
+
+func TestFOKRejectsInsufficientLiquidityWithoutMutatingBook(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-1",
+		Market: "BTC_USDT",
+		State:  StateReady,
+		Book:   orderbook.NewOrderBook(),
+	}
+	eng.LastProcessedCmdSeq = 1
+
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-1",
+		UserID:        "seller-1",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("60000"),
+		Quantity:      fixed.MustParse("0.5"),
+		OrderSequence: 1,
+	}, 2)
+
+	// FOK BUY 1.0 cannot be 100% filled -> reject and preserve ask-1
+	events := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1",
+		Market:        "BTC_USDT",
+		OrderID:       "bid-fok",
+		UserID:        "buyer-1",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		TimeInForce:   "FOK",
+		Price:         fixed.MustParse("60000"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 2,
+	}, 3)
+
+	if len(events) != 1 || events[0].MessageType != "OrderRejected" {
+		t.Fatalf("expected OrderRejected for FOK, got %+v", events)
+	}
+	if events[0].Payload.(OrderRejectedPayload).ReasonCode != "FOK_INSUFFICIENT_LIQUIDITY" {
+		t.Fatalf("unexpected FOK reason: %+v", events[0].Payload)
+	}
+	if _, ok := eng.Book.ActiveOrders["ask-1"]; !ok {
+		t.Fatalf("FOK reject must leave book unchanged")
+	}
+}

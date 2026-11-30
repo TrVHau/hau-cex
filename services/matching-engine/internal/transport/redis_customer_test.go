@@ -3,6 +3,8 @@ package transport
 import (
 	"testing"
 
+	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
+	"github.com/TrVHau/hau-cex/services/matching-engine/internal/orderbook"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/pair"
 	"github.com/redis/go-redis/v9"
 )
@@ -66,5 +68,55 @@ func TestExecuteCommandPreservesSuspendedStateWithoutForcedReady(t *testing.T) {
 	}
 	if eng.LastProcessedCmdSeq != 2 {
 		t.Fatalf("expected LastProcessedCmdSeq=2, got %d", eng.LastProcessedCmdSeq)
+	}
+}
+
+func TestSnapshotBuildAndRestorePreservesOrderBookAndSequences(t *testing.T) {
+	c := New(nil, nil)
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "2000-0",
+		Values: map[string]any{
+			"messageType":  "OpenMarket",
+			"partitionKey": "pair-1",
+			"commandSeq":   "1",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","stepSize":"0.001"}`,
+		},
+	}); err != nil {
+		t.Fatalf("OpenMarket failed: %v", err)
+	}
+
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "2001-0",
+		Values: map[string]any{
+			"messageType":  "PlaceOrder",
+			"partitionKey": "pair-1",
+			"commandSeq":   "2",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","orderId":"bid-1","userId":"u1","side":"BUY","type":"LIMIT","timeInForce":"GTC","price":"59000","quantity":"1.5","orderSequence":"1"}`,
+		},
+	}); err != nil {
+		t.Fatalf("PlaceOrder failed: %v", err)
+	}
+
+	snap := c.buildSnapshot("2001-0")
+
+	restored := New(nil, nil)
+	restored.restoreSnapshot(snap)
+
+	eng := restored.engines["pair-1"]
+	if eng == nil {
+		t.Fatalf("expected pair-1 after restoreSnapshot")
+	}
+	if eng.LastProcessedCmdSeq != 2 || eng.LastBookSequence != 1 {
+		t.Fatalf("expected sequences 2/1, got %d/%d", eng.LastProcessedCmdSeq, eng.LastBookSequence)
+	}
+	if eng.StepSize.Cmp(fixed.MustParse("0.001")) != 0 {
+		t.Fatalf("expected restored StepSize=0.001, got %s", eng.StepSize.String())
+	}
+	bid, ok := eng.Book.ActiveOrders["bid-1"]
+	if !ok || bid.Side != orderbook.Buy || bid.RemainingQuantity.Cmp(fixed.MustParse("1.5")) != 0 {
+		t.Fatalf("expected restored bid-1 with remaining 1.5, got %+v", bid)
+	}
+	if restored.lastSnapshotStreamID != "2001-0" {
+		t.Fatalf("expected lastSnapshotStreamID=2001-0, got %s", restored.lastSnapshotStreamID)
 	}
 }

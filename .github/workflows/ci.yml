@@ -1,0 +1,72 @@
+name: HAU CEX CI
+
+on:
+  push:
+    branches: [main, dev-modules]
+  pull_request:
+    branches: [main, dev-modules]
+
+jobs:
+  matching-engine:
+    name: Matching Engine (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/matching-engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: services/matching-engine/go.sum
+      - run: go vet ./...
+      - run: go test -race -v ./...
+      - run: go build ./...
+
+  contracts:
+    name: Smart Contracts (Hardhat)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --filter @hau-cex/contracts...
+      - run: pnpm --filter @hau-cex/contracts compile
+      - run: pnpm --filter @hau-cex/contracts test
+
+  backend:
+    name: Backend API & Worker (NestJS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --filter @hau-cex/backend...
+      - run: pnpm --filter @hau-cex/shared-types build
+      - run: pnpm --filter @hau-cex/backend db:generate
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hau_cex?schema=public
+      - run: pnpm --filter @hau-cex/backend build
+      - run: pnpm --filter @hau-cex/backend lint
+      - run: pnpm --filter @hau-cex/backend test
+
+  web:
+    name: Web Frontend (React + Vite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --filter @hau-cex/web...
+      - run: pnpm --filter @hau-cex/shared-types build
+      - run: pnpm --filter @hau-cex/web build
+      - run: pnpm --filter @hau-cex/web lint

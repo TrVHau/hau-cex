@@ -4,6 +4,7 @@ import {
   OrderSide,
   OrderStatus,
   Prisma,
+  TimeInForce,
   TradingPairStatus,
 } from '../../generated/prisma';
 import { OrderType, PrismaTx, ValidationException } from '../../common';
@@ -328,5 +329,70 @@ describe('OrdersService P2 (MARKET orders, Asset guards, Cancel All)', () => {
       data: { status: OrderStatus.CANCEL_PENDING },
     });
     expect(outboxCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects MARKET orders with POST_ONLY time-in-force', async () => {
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {} as WalletBalanceService);
+    await expect(
+      service.placeOrder('user-1', 'idem-mkt-postonly', {
+        symbol: 'BTC_USDT',
+        side: OrderSide.BUY,
+        type: OrderType.MARKET,
+        timeInForce: TimeInForce.POST_ONLY,
+        quoteAmount: '50',
+      }),
+    ).rejects.toThrow(ValidationException);
+  });
+
+  it('forwards explicit TimeInForce (POST_ONLY) for LIMIT orders into DB & outbox', async () => {
+    const moveAvailableToLocked = jest.fn().mockResolvedValue({});
+    const outboxPayloads: Array<{ timeInForce?: string }> = [];
+    const outboxCreate = jest.fn(
+      (args: { data: { payload: { timeInForce?: string } } }) => {
+        outboxPayloads.push(args.data.payload);
+        return Promise.resolve({});
+      },
+    );
+    const orderCreate = jest.fn().mockResolvedValue({
+      id: '01900000-0000-7000-8000-000000000001',
+      status: OrderStatus.PENDING,
+    });
+
+    const tx = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: orderCreate,
+      },
+      wallet: { findUnique: jest.fn().mockResolvedValue({ id: 'w-usdt' }) },
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ nextval: 3n }])
+        .mockResolvedValueOnce([{ nextval: 7n }]),
+      outboxEvent: { create: outboxCreate },
+    };
+
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {
+      moveAvailableToLocked,
+    } as unknown as WalletBalanceService);
+
+    await service.placeOrder('user-1', 'idem-limit-po', {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: OrderType.LIMIT,
+      timeInForce: TimeInForce.POST_ONLY,
+      price: '59000',
+      quantity: '0.1',
+    });
+
+    expect(outboxPayloads[0]?.timeInForce).toBe('POST_ONLY');
   });
 });
