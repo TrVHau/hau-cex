@@ -2,7 +2,18 @@ import { useEffect, useRef, useCallback } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { authStore } from '../store/authStore';
-import type { WsOrderBookUpdate, WsTradeCreated, WsDepositUpdated, OrderBook, Trade } from '../types';
+import type {
+  WsOrderBookUpdate,
+  WsTradeCreated,
+  WsDepositUpdated,
+  WsOrderUpdated,
+  WsWalletUpdated,
+  WsWithdrawalUpdated,
+  Order,
+  OrderBook,
+  Trade,
+  WalletBalance,
+} from '../types';
 
 const rawUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
 const WS_URL = rawUrl.replace(/\/api\/v1\/?$/, '');
@@ -116,8 +127,16 @@ export function useMarketSocket(symbol: string | undefined) {
   return socketRef;
 }
 
+const ACTIVE_ORDER_STATUSES = new Set([
+  'PENDING',
+  'TRIGGER_PENDING',
+  'OPEN',
+  'PARTIALLY_FILLED',
+  'CANCEL_PENDING',
+]);
+
 /**
- * Hook subscribe vào user-specific events (deposit.updated, v.v.)
+ * Hook subscribe vào user-specific events (deposit, order, wallet, withdrawal)
  */
 export function useUserSocket(userId: string | undefined) {
   const queryClient = useQueryClient();
@@ -125,9 +144,79 @@ export function useUserSocket(userId: string | undefined) {
   const handleDepositUpdated = useCallback(
     (data: WsDepositUpdated) => {
       void data;
-      // Invalidate deposits query để refetch
       void queryClient.invalidateQueries({ queryKey: ['deposits'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+      void queryClient.invalidateQueries({ queryKey: ['ledger'] });
+    },
+    [queryClient],
+  );
+
+  const handleOrderUpdated = useCallback(
+    (data: WsOrderUpdated) => {
+      queryClient.setQueryData<Order[]>(['orders', 'active'], (old) => {
+        if (!old) return old;
+        const existing = old.find((o) => o.id === data.orderId);
+        if (!ACTIVE_ORDER_STATUSES.has(data.status)) {
+          return old.filter((o) => o.id !== data.orderId);
+        }
+        const nextOrder: Order = {
+          id: data.orderId,
+          symbol: data.symbol,
+          side: data.side,
+          type: data.type,
+          timeInForce: data.timeInForce,
+          status: data.status,
+          price: data.price,
+          stopPrice: data.stopPrice ?? null,
+          quoteBudget: existing?.quoteBudget ?? null,
+          quantity: data.quantity,
+          filledQty: data.filledQuantity,
+          remainingQty: data.remainingQuantity,
+          createdAt: existing?.createdAt ?? data.updatedAt,
+          updatedAt: data.updatedAt,
+        };
+        if (existing) {
+          return old.map((o) => (o.id === data.orderId ? nextOrder : o));
+        }
+        return [nextOrder, ...old];
+      });
+
+      void queryClient.invalidateQueries({ queryKey: ['orders'], exact: true });
+      void queryClient.invalidateQueries({ queryKey: ['orders', 'paginated'] });
+      if (data.status === 'FILLED' || data.status === 'PARTIALLY_FILLED') {
+        void queryClient.invalidateQueries({ queryKey: ['orders', 'my-trades'] });
+      }
+    },
+    [queryClient],
+  );
+
+  const handleWalletUpdated = useCallback(
+    (data: WsWalletUpdated) => {
+      queryClient.setQueryData<WalletBalance[]>(['wallets'], (old) => {
+        if (!old) return old;
+        const updated: WalletBalance = {
+          asset: data.assetSymbol,
+          available: data.availableBalance,
+          locked: data.lockedBalance,
+          total: data.totalBalance,
+        };
+        const exists = old.some((w) => w.asset === data.assetSymbol);
+        if (!exists) {
+          return [...old, updated].sort((a, b) => a.asset.localeCompare(b.asset));
+        }
+        return old.map((w) => (w.asset === data.assetSymbol ? updated : w));
+      });
+      void queryClient.invalidateQueries({ queryKey: ['ledger'] });
+    },
+    [queryClient],
+  );
+
+  const handleWithdrawalUpdated = useCallback(
+    (data: WsWithdrawalUpdated) => {
+      void data;
+      void queryClient.invalidateQueries({ queryKey: ['wallets', 'withdrawals'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+      void queryClient.invalidateQueries({ queryKey: ['ledger'] });
     },
     [queryClient],
   );
@@ -148,10 +237,16 @@ export function useUserSocket(userId: string | undefined) {
 
     socket.on('connect', subscribe);
     socket.on('deposit.updated', handleDepositUpdated);
+    socket.on('order.updated', handleOrderUpdated);
+    socket.on('wallet.updated', handleWalletUpdated);
+    socket.on('withdrawal.updated', handleWithdrawalUpdated);
 
     return () => {
       socket.off('connect', subscribe);
       socket.off('deposit.updated', handleDepositUpdated);
+      socket.off('order.updated', handleOrderUpdated);
+      socket.off('wallet.updated', handleWalletUpdated);
+      socket.off('withdrawal.updated', handleWithdrawalUpdated);
       socketRefCount--;
       if (socketRefCount <= 0) {
         sharedSocket?.disconnect();
@@ -159,5 +254,11 @@ export function useUserSocket(userId: string | undefined) {
         socketRefCount = 0;
       }
     };
-  }, [userId, handleDepositUpdated]);
+  }, [
+    userId,
+    handleDepositUpdated,
+    handleOrderUpdated,
+    handleWalletUpdated,
+    handleWithdrawalUpdated,
+  ]);
 }

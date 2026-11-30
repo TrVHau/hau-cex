@@ -12,6 +12,9 @@ import {
   WithdrawalStatus,
 } from '../../generated/prisma';
 import {
+  buildWithdrawalUpdatedPayload,
+  enqueuePrivateOutboxEvent,
+  enqueueWalletSnapshotById,
   formatDecimal,
   InvalidAmountException,
   ReferenceType,
@@ -146,6 +149,14 @@ export class WalletWithdrawalsService {
         },
       });
 
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId,
+        correlationId: row.id,
+        payload: buildWithdrawalUpdatedPayload(row),
+      });
+      await enqueueWalletSnapshotById(tx, wallet.id);
+
       return row;
     });
 
@@ -216,6 +227,14 @@ export class WalletWithdrawalsService {
           message: `Lệnh rút ${formatDecimal(refundAmount)} ${saved.asset.symbol} đã được huỷ và hoàn lại vào số dư khả dụng.`,
         },
       });
+
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId,
+        correlationId: saved.id,
+        payload: buildWithdrawalUpdatedPayload(saved),
+      });
+      await enqueueWalletSnapshotById(tx, wallet.id);
 
       return saved;
     });

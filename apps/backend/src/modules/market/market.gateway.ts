@@ -175,12 +175,31 @@ export class MarketGateway
   }
 
   /**
-   * Broadcast deposit.credited event to the specific user room.
-   * Client must join `user:<userId>` room to receive this.
+   * Broadcast private event to a specific user room (`user:<userId>`).
    */
+  private broadcastToUser(
+    userId: string,
+    event: string,
+    payload: unknown,
+  ): void {
+    if (!this.server || !userId) return;
+    this.server.to(`user:${userId}`).emit(event, payload);
+  }
+
   broadcastDepositUpdated(userId: string, payload: unknown): void {
-    if (!this.server) return;
-    this.server.to(`user:${userId}`).emit('deposit.updated', payload);
+    this.broadcastToUser(userId, 'deposit.updated', payload);
+  }
+
+  broadcastOrderUpdated(userId: string, payload: unknown): void {
+    this.broadcastToUser(userId, 'order.updated', payload);
+  }
+
+  broadcastWalletUpdated(userId: string, payload: unknown): void {
+    this.broadcastToUser(userId, 'wallet.updated', payload);
+  }
+
+  broadcastWithdrawalUpdated(userId: string, payload: unknown): void {
+    this.broadcastToUser(userId, 'withdrawal.updated', payload);
   }
 
   @SubscribeMessage('user.subscribe')

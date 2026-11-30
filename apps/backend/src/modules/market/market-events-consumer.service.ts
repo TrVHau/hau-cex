@@ -14,6 +14,16 @@ import {
 import { RedisStreamReadResult } from './types';
 import { hostname } from 'node:os';
 
+const USER_EVENT_HANDLERS: Record<
+  string,
+  (gateway: MarketGateway, userId: string, payload: unknown) => void
+> = {
+  DepositUpdated: (gw, uid, p) => gw.broadcastDepositUpdated(uid, p),
+  OrderUpdated: (gw, uid, p) => gw.broadcastOrderUpdated(uid, p),
+  WalletUpdated: (gw, uid, p) => gw.broadcastWalletUpdated(uid, p),
+  WithdrawalUpdated: (gw, uid, p) => gw.broadcastWithdrawalUpdated(uid, p),
+};
+
 @Injectable()
 export class MarketEventsConsumerService
   implements OnApplicationBootstrap, OnApplicationShutdown
@@ -143,13 +153,15 @@ export class MarketEventsConsumerService
             this.gateway.broadcastOrderBook(market, payload);
           } else if (messageType === 'trade.created') {
             this.gateway.broadcastTrade(market, payload);
-          } else if (messageType === 'DepositUpdated') {
-            // BUG-03 fix: handle DepositUpdated — forward to user-specific WebSocket room
-            const p = payload as Record<string, unknown>;
-            const userId =
-              (p['userId'] as string | undefined) ?? fields.partitionKey;
-            if (userId) {
-              this.gateway.broadcastDepositUpdated(userId, payload);
+          } else {
+            const userHandler = USER_EVENT_HANDLERS[messageType];
+            if (userHandler) {
+              const p = payload as Record<string, unknown>;
+              const userId =
+                (p['userId'] as string | undefined) || fields.partitionKey;
+              if (userId) {
+                userHandler(this.gateway, userId, payload);
+              }
             }
           }
         } catch (err) {

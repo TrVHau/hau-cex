@@ -11,6 +11,7 @@ import {
   UserStatus,
 } from '../../generated/prisma';
 import {
+  enqueueWalletSnapshotById,
   formatDecimal,
   InvalidAmountException,
   ReferenceType,
@@ -185,6 +186,11 @@ export class WalletTransfersService {
           },
         ],
       });
+
+      await Promise.all([
+        enqueueWalletSnapshotById(tx, senderWallet.id),
+        enqueueWalletSnapshotById(tx, recipientWallet.id),
+      ]);
 
       return row;
     });

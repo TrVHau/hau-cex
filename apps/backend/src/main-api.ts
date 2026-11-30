@@ -4,9 +4,22 @@ import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { corsOriginValidator } from './common';
+import { RedisIoAdapter } from './modules/market/redis-io.adapter';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
+  const redisIoAdapter = new RedisIoAdapter(app);
+  try {
+    await redisIoAdapter.connectToRedis(
+      process.env['REDIS_URL'] || 'redis://localhost:6379',
+    );
+    app.useWebSocketAdapter(redisIoAdapter);
+  } catch (err) {
+    console.warn(
+      'RedisIoAdapter connection failed, falling back to in-memory Socket.IO adapter:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
   const httpServer = app.getHttpAdapter().getInstance() as {
     disable?: (setting: string) => void;
     set?: (setting: string, val: unknown) => void;

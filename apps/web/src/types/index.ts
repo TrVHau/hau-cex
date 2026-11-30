@@ -488,3 +488,42 @@ export interface WsDepositUpdated {
   amount: string | null;
   txHash: string | null;
 }
+
+export interface WsOrderUpdated {
+  orderId: string;
+  userId: string;
+  symbol: string;
+  side: OrderSide;
+  type: OrderType;
+  timeInForce: TimeInForce;
+  status: OrderStatus;
+  price: string | null;
+  stopPrice?: string | null;
+  quantity: string;
+  filledQuantity: string;
+  remainingQuantity: string;
+  updatedAt: string;
+}
+
+export interface WsWalletUpdated {
+  userId: string;
+  assetId: string;
+  assetSymbol: string;
+  availableBalance: string;
+  lockedBalance: string;
+  totalBalance: string;
+  updatedAt: string;
+}
+
+export interface WsWithdrawalUpdated {
+  withdrawalId: string;
+  userId: string;
+  assetId: string;
+  assetSymbol: string;
+  amount: string;
+  netAmount: string;
+  status: string;
+  txHash: string | null;
+  failureReason: string | null;
+  updatedAt: string;
+}

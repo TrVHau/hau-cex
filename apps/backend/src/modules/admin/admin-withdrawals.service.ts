@@ -14,6 +14,9 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import {
   buildCursorWhere,
   buildPaginatedResult,
+  buildWithdrawalUpdatedPayload,
+  enqueuePrivateOutboxEvent,
+  enqueueWalletSnapshotById,
   formatDecimal,
   PaginatedResponseDto,
   ReferenceType,
@@ -119,6 +122,12 @@ export class AdminWithdrawalsService {
             asset: { select: { symbol: true, contractAddress: true } },
           },
         });
+        await enqueuePrivateOutboxEvent(tx, {
+          messageType: 'WithdrawalUpdated',
+          userId: saved.userId,
+          correlationId: saved.id,
+          payload: buildWithdrawalUpdatedPayload(saved),
+        });
         return { mode: 'ONCHAIN' as const, saved };
       }
 
@@ -143,6 +152,12 @@ export class AdminWithdrawalsService {
           title: `Rút ${formatDecimal(saved.amount)} ${saved.asset.symbol} hoàn tất`,
           message: `Lệnh rút ${formatDecimal(saved.amount)} ${saved.asset.symbol} đã được duyệt và hoàn thành.`,
         },
+      });
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId: saved.userId,
+        correlationId: saved.id,
+        payload: buildWithdrawalUpdatedPayload(saved),
       });
 
       return { mode: 'MANUAL' as const, saved };
@@ -244,6 +259,13 @@ export class AdminWithdrawalsService {
           message: `Lệnh rút ${formatDecimal(refundAmount)} ${saved.asset.symbol} đã bị từ chối (${reason}) và hoàn lại số dư.`,
         },
       });
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId: saved.userId,
+        correlationId: saved.id,
+        payload: buildWithdrawalUpdatedPayload(saved),
+      });
+      await enqueueWalletSnapshotById(tx, wallet.id);
 
       return saved;
     });

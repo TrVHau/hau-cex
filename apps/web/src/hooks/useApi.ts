@@ -76,7 +76,7 @@ export function useActiveOrders() {
     queryKey: ['orders', 'active'],
     queryFn: () => ordersApi.getActiveOrders(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 5_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -172,7 +172,7 @@ export function useWallets() {
     queryKey: ['wallets'],
     queryFn: () => walletsApi.getBalances(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -210,7 +210,7 @@ export function useDeposits(asset?: string) {
     queryKey: ['deposits', asset],
     queryFn: () => depositsApi.getDeposits(asset),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -239,7 +239,7 @@ export function useWithdrawals() {
     queryKey: ['wallets', 'withdrawals'],
     queryFn: () => walletsApi.getWithdrawals(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -272,7 +272,7 @@ export function useTransfers() {
     queryKey: ['wallets', 'transfers'],
     queryFn: () => walletsApi.getTransfers(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
   });
 }
 

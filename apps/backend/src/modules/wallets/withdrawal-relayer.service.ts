@@ -7,7 +7,13 @@ import {
   WithdrawalStatus,
 } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { formatDecimal, ReferenceType } from '../../common';
+import {
+  buildWithdrawalUpdatedPayload,
+  enqueuePrivateOutboxEvent,
+  enqueueWalletSnapshotById,
+  formatDecimal,
+  ReferenceType,
+} from '../../common';
 import { WalletBalanceService } from './wallet-balance.service';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -141,13 +147,14 @@ export class WithdrawalRelayerService {
       });
       if (!row || row.status !== WithdrawalStatus.PROCESSING) return;
 
-      await tx.withdrawal.update({
+      const saved = await tx.withdrawal.update({
         where: { id: withdrawalId },
         data: {
           status: WithdrawalStatus.COMPLETED,
           txHash,
           processedAt: new Date(),
         },
+        include: { asset: { select: { symbol: true } } },
       });
 
       await tx.notification.create({
@@ -157,6 +164,12 @@ export class WithdrawalRelayerService {
           title: `Rút ${formatDecimal(row.amount)} ${row.asset.symbol} hoàn tất`,
           message: `Lệnh rút ${formatDecimal(row.amount)} ${row.asset.symbol} đã được xử lý on-chain${txHash ? ` (TX: ${txHash.slice(0, 14)}...)` : ''}.`,
         },
+      });
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId: saved.userId,
+        correlationId: saved.id,
+        payload: buildWithdrawalUpdatedPayload(saved),
       });
     });
   }
@@ -216,6 +229,15 @@ export class WithdrawalRelayerService {
           message: `Giao dịch on-chain thất bại và số dư ${formatDecimal(saved.amount)} ${saved.asset.symbol} đã được hoàn trả.`,
         },
       });
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId: saved.userId,
+        correlationId: saved.id,
+        payload: buildWithdrawalUpdatedPayload(saved),
+      });
+      if (wallet) {
+        await enqueueWalletSnapshotById(tx, wallet.id);
+      }
     });
   }
 }

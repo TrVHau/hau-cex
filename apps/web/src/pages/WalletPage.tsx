@@ -13,7 +13,6 @@ import {
 import Decimal from 'decimal.js';
 import { useWallets, useMarkets, useDeposits } from '../hooks/useApi';
 import { useCurrentUser, usePreferences } from '../hooks/useAuth';
-import { useUserSocket } from '../hooks/useWebSocket';
 import { DepositModal } from '../components/wallet/DepositModal';
 import { WithdrawModal } from '../components/wallet/WithdrawModal';
 import { TransferModal } from '../components/wallet/TransferModal';
@@ -28,7 +27,6 @@ export function WalletPage() {
   const { data: user } = useCurrentUser();
   const { data: preferences } = usePreferences();
   const baseCurrency = preferences?.baseCurrency ?? 'USDT';
-  useUserSocket(user?.userId);
   const { data: balances = [], isLoading } = useWallets();
   const { data: markets = [] } = useMarkets();
   const { data: deposits = [], isLoading: loadingDeposits } = useDeposits();
