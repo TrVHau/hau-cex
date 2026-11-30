@@ -1,11 +1,17 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
+import { ApiKeyPermission } from '../../generated/prisma';
 import { WalletResponseDto } from './dto/wallet-response.dto';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { CurrentUser, type AuthenticatedUser } from '../../common';
+import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
+import {
+  CurrentUser,
+  RequireApiPermission,
+  type AuthenticatedUser,
+} from '../../common';
 import { WalletsService } from './wallets.service';
 
 @Controller('wallets')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtOrApiKeyGuard)
+@RequireApiPermission(ApiKeyPermission.READ)
 export class WalletsController {
   constructor(private readonly walletsService: WalletsService) {}
 

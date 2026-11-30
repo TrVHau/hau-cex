@@ -8,6 +8,7 @@ import {
   type UpdateProfileRequest,
 } from '../api/auth';
 import { authStore } from '../store/authStore';
+import { resetSocketConnection } from './useWebSocket';
 
 export function useLogin() {
   const queryClient = useQueryClient();
@@ -31,6 +32,7 @@ export function useLogin() {
         fullName: user.fullName,
         twoFactorEnabled: user.twoFactorEnabled,
       });
+      resetSocketConnection();
       void queryClient.invalidateQueries({ queryKey: ['me'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
@@ -54,6 +56,7 @@ export function useRegister() {
         role: user.role,
         fullName: user.fullName,
       });
+      resetSocketConnection();
       void queryClient.invalidateQueries({ queryKey: ['me'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
@@ -69,6 +72,7 @@ export function useLogout() {
     mutationFn: () => authApi.logout(),
     onSettled: () => {
       authStore.clear();
+      resetSocketConnection();
       queryClient.clear();
       window.location.href = '/login';
     },
@@ -159,10 +163,11 @@ export function useVerify2fa() {
 export function useDisable2fa() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { password?: string; code?: string }) => authApi.disable2fa(payload),
+    mutationFn: (payload: { password: string; code: string }) => authApi.disable2fa(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['me'] });
       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
     },
   });
 }

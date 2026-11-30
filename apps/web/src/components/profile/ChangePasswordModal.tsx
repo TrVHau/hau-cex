@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Key, Eye, EyeOff, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { useChangePassword } from '../../hooks/useAuth';
 import { Button } from '../ui';
+import { PasswordRequirements } from '../ui/PasswordRequirements';
+import { validateStrongPassword } from '../../lib/passwordPolicy';
 
 interface ChangePasswordModalProps {
   onClose: () => void;
@@ -23,8 +25,9 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
     setPasswordError(null);
     setPasswordSuccess(null);
 
-    if (newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters.');
+    const pwdError = validateStrongPassword(newPassword);
+    if (pwdError) {
+      setPasswordError(pwdError);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -119,7 +122,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
 
           <div>
             <label className="block text-xs font-medium text-[#848e9c] mb-1.5">
-              New Password (min 6 characters)
+              New Password (min 8 chars, upper, lower, number, symbol)
             </label>
             <div className="relative">
               <input
@@ -127,7 +130,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
-                minLength={6}
+                minLength={8}
                 placeholder="Enter new strong password"
                 className="w-full bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-2.5 pl-3 pr-10 text-xs text-white outline-none transition-colors"
               />
@@ -138,6 +141,9 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
               >
                 {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
+            </div>
+            <div className="mt-2">
+              <PasswordRequirements password={newPassword} />
             </div>
           </div>
 
@@ -151,7 +157,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 required
-                minLength={6}
+                minLength={8}
                 placeholder="Re-type new password"
                 className="w-full bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-2.5 pl-3 pr-10 text-xs text-white outline-none transition-colors"
               />

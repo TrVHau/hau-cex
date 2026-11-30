@@ -50,7 +50,8 @@ export function ApiKeysPanel() {
             API Management
           </div>
           <p className="text-xs text-[#848e9c] mt-0.5">
-            Tạo và thu hồi API key cho bot giao dịch (tối đa 10 key hoạt động).
+            Tạo và thu hồi API key cho bot giao dịch qua header{' '}
+            <code className="text-[#eaecef] font-mono">X-API-KEY</code> (tối đa 10 key hoạt động).
           </p>
         </div>
       </div>

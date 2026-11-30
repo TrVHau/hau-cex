@@ -12,9 +12,12 @@ import {
   Body,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ApiKeyPermission } from '../../generated/prisma';
+import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import {
   CurrentUser,
+  RateLimit,
+  RequireApiPermission,
   ValidationException,
   type AuthenticatedUser,
 } from '../../common';
@@ -24,7 +27,8 @@ import { OrderQueryService } from './order-query.service';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 @Controller('orders')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtOrApiKeyGuard)
+@RequireApiPermission(ApiKeyPermission.READ)
 export class OrdersController {
   constructor(
     private readonly ordersService: OrdersService,
@@ -32,6 +36,8 @@ export class OrdersController {
   ) {}
 
   @Post()
+  @RequireApiPermission(ApiKeyPermission.TRADE)
+  @RateLimit({ limit: 120, windowSeconds: 10, keyBy: 'user' })
   async placeOrder(
     @Headers('idempotency-key') key: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -77,6 +83,8 @@ export class OrdersController {
 
   @Delete(':orderId')
   @HttpCode(HttpStatus.OK)
+  @RequireApiPermission(ApiKeyPermission.TRADE)
+  @RateLimit({ limit: 120, windowSeconds: 10, keyBy: 'user' })
   cancelOrderWithDelete(
     @CurrentUser() user: AuthenticatedUser,
     @Param('orderId', ParseUUIDPipe) orderId: string,
@@ -86,6 +94,8 @@ export class OrdersController {
 
   @Post(':orderId/cancel')
   @HttpCode(HttpStatus.OK)
+  @RequireApiPermission(ApiKeyPermission.TRADE)
+  @RateLimit({ limit: 120, windowSeconds: 10, keyBy: 'user' })
   cancelOrder(
     @CurrentUser() user: AuthenticatedUser,
     @Param('orderId', ParseUUIDPipe) orderId: string,

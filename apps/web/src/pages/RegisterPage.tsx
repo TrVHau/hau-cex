@@ -2,7 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useRegister } from '../hooks/useAuth';
 import { Input, Button, Alert } from '../components/ui';
+import { PasswordRequirements } from '../components/ui/PasswordRequirements';
 import { parseApiError } from '../lib/utils';
+import { validateStrongPassword } from '../lib/passwordPolicy';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -20,8 +22,9 @@ export function RegisterPage() {
       setError('Mật khẩu xác nhận không khớp');
       return;
     }
-    if (password.length < 6) {
-      setError('Mật khẩu phải ít nhất 6 ký tự');
+    const pwdError = validateStrongPassword(password);
+    if (pwdError) {
+      setError(pwdError);
       return;
     }
 
@@ -63,11 +66,14 @@ export function RegisterPage() {
           <Input
             label="Mật khẩu"
             type="password"
-            placeholder="Tối thiểu 6 ký tự"
+            placeholder="Tối thiểu 8 ký tự (Hoa, thường, số, ký tự đặc biệt)"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            minLength={8}
             required
           />
+
+          <PasswordRequirements password={password} />
 
           <Input
             label="Xác nhận mật khẩu"

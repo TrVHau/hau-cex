@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { AppService, HealthStatus } from './app.service';
+import { SkipRateLimit } from './common';
 
 @Controller()
 export class AppController {
@@ -11,6 +12,7 @@ export class AppController {
   }
 
   @Get('health')
+  @SkipRateLimit()
   async healthCheck(): Promise<HealthStatus> {
     return this.appService.healthCheck();
   }

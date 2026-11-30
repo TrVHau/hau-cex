@@ -9,7 +9,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { CurrentUser, type AuthenticatedUser } from '../../common';
+import { CurrentUser, RateLimit, type AuthenticatedUser } from '../../common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WalletWithdrawalsService } from './wallet-withdrawals.service';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
@@ -25,6 +25,7 @@ export class WalletWithdrawalsController {
   }
 
   @Post()
+  @RateLimit({ limit: 10, windowSeconds: 60, keyBy: 'user' })
   requestWithdrawal(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateWithdrawalDto,

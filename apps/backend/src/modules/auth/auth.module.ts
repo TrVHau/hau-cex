@@ -11,6 +11,7 @@ import { AuthSessionsService } from './auth-sessions.service';
 import { Auth2faService } from './auth-2fa.service';
 import { AuthSettingsService } from './auth-settings.service';
 import { AuthApiKeysService } from './auth-api-keys.service';
+import { SessionSecurityService } from './session-security.service';
 import { JwtAccessStrategy } from './strategies/jwt-access.strategy';
 
 @Module({
@@ -28,8 +29,15 @@ import { JwtAccessStrategy } from './strategies/jwt-access.strategy';
     Auth2faService,
     AuthSettingsService,
     AuthApiKeysService,
+    SessionSecurityService,
     JwtAccessStrategy,
   ],
-  exports: [AuthService],
+  exports: [
+    AuthService,
+    Auth2faService,
+    AuthApiKeysService,
+    SessionSecurityService,
+    JwtModule,
+  ],
 })
 export class AuthModule {}

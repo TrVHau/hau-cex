@@ -9,7 +9,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { CurrentUser, type AuthenticatedUser } from '../../common';
+import { CurrentUser, RateLimit, type AuthenticatedUser } from '../../common';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
@@ -23,18 +23,21 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('register')
+  @RateLimit({ limit: 10, windowSeconds: 60, keyBy: 'ip' })
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
+  @RateLimit({ limit: 20, windowSeconds: 60, keyBy: 'ip' })
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
   }
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
+  @RateLimit({ limit: 30, windowSeconds: 60, keyBy: 'ip' })
   refresh(@Body() dto: RefreshDto) {
     return this.authService.refresh(dto);
   }
@@ -62,11 +65,12 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
+  @RateLimit({ limit: 10, windowSeconds: 60, keyBy: 'user' })
   changePassword(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: ChangePasswordDto,
   ) {
-    return this.authService.changePassword(user.userId, dto);
+    return this.authService.changePassword(user.userId, dto, user.sessionId);
   }
 
   @UseGuards(JwtAuthGuard)

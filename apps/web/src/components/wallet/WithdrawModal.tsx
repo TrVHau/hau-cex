@@ -3,6 +3,7 @@ import { X, ArrowUpRight, ShieldAlert } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { Button, Input, Alert } from '../ui';
 import { useRequestWithdrawal } from '../../hooks/useApi';
+import { useCurrentUser } from '../../hooks/useAuth';
 import { formatDecimal, parseApiError } from '../../lib/utils';
 import type { WalletBalance } from '../../types';
 
@@ -24,9 +25,11 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
   const [selectedAsset, setSelectedAsset] = useState(defaultAsset);
   const [toAddress, setToAddress] = useState('');
   const [amount, setAmount] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const { data: user } = useCurrentUser();
   const requestWithdrawal = useRequestWithdrawal();
   const currentBalance = balances.find((b) => b.asset === selectedAsset);
   const available = currentBalance?.available ?? '0';
@@ -69,12 +72,17 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
       setValidationError(`Số dư khả dụng ${selectedAsset} không đủ.`);
       return;
     }
+    if (user?.twoFactorEnabled && !/^\d{6}$/.test(totpCode.trim())) {
+      setValidationError('Vui lòng nhập mã 2FA gồm 6 chữ số.');
+      return;
+    }
 
     requestWithdrawal.mutate(
       {
         assetSymbol: selectedAsset,
         toAddress: addr,
         amount: amtDec.toFixed(),
+        ...(user?.twoFactorEnabled ? { totpCode: totpCode.trim() } : {}),
       },
       {
         onSuccess: (w) => {
@@ -82,6 +90,7 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
             `Đã tạo lệnh rút ${formatDecimal(w.amount, 6)} ${w.assetSymbol} (ID: ${w.id.slice(0, 8)}...).`,
           );
           setAmount('');
+          setTotpCode('');
         },
       },
     );
@@ -175,6 +184,22 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
               required
             />
           </div>
+
+          {user?.twoFactorEnabled && (
+            <Input
+              label="Mã 2FA (Google Authenticator)"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="123456"
+              value={totpCode}
+              onChange={(e) => {
+                setTotpCode(e.target.value.replace(/\D/g, ''));
+                if (validationError) setValidationError(null);
+              }}
+              required
+            />
+          )}
 
           {validationError && <Alert type="error" message={validationError} />}
           {requestWithdrawal.isError && (

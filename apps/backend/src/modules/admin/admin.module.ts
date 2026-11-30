@@ -9,10 +9,11 @@ import { AdminAssetsService } from './admin-assets.service';
 import { AdminMarketsService } from './admin-markets.service';
 import { AdminTreasuryService } from './admin-treasury.service';
 import { AdminWithdrawalsService } from './admin-withdrawals.service';
+import { AuthModule } from '../auth/auth.module';
 import { WalletsModule } from '../wallets/wallets.module';
 
 @Module({
-  imports: [WalletsModule],
+  imports: [AuthModule, WalletsModule],
   controllers: [
     AdminUsersController,
     AdminAssetsController,

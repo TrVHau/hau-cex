@@ -18,6 +18,7 @@ import {
   WalletNotFoundException,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { Auth2faService } from '../auth/auth-2fa.service';
 import { WalletBalanceService } from './wallet-balance.service';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 import { v7 as uuidv7 } from 'uuid';
@@ -31,6 +32,7 @@ export class WalletWithdrawalsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly walletBalanceService: WalletBalanceService,
+    private readonly auth2faService: Auth2faService,
   ) {}
 
   async getWithdrawals(userId: string) {
@@ -62,6 +64,8 @@ export class WalletWithdrawalsService {
         `Amount exceeds max ${asset.decimals} decimals for ${symbol}`,
       );
     }
+
+    await this.auth2faService.assertUser2faIfEnabled(userId, dto.totpCode);
 
     const withdrawalId = uuidv7();
     const operationId = uuidv7();

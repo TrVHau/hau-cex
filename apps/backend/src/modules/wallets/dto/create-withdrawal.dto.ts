@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, Matches } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 
 export class CreateWithdrawalDto {
   @IsString()
@@ -16,4 +16,9 @@ export class CreateWithdrawalDto {
     message: 'amount must be a positive decimal string',
   })
   amount!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'totpCode must be exactly 6 digits' })
+  totpCode?: string;
 }

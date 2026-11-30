@@ -18,7 +18,6 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
   const [setupData, setSetupData] = useState<TwoFactorSetupResponse | null>(null);
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
-  const [disableMode, setDisableMode] = useState<'CODE' | 'PASSWORD'>('CODE');
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -53,7 +52,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
   const handleDisable = (e: FormEvent) => {
     e.preventDefault();
     disable2fa.mutate(
-      disableMode === 'CODE' ? { code: code.trim() } : { password },
+      { password, code: code.trim() },
       {
         onSuccess: () => {
           setSuccessMsg('Đã tắt xác thực 2 bước (2FA).');
@@ -174,55 +173,28 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
             <form onSubmit={handleDisable} className="space-y-4">
               <div className="p-3 bg-[#f5b642]/10 border border-[#f5b642]/30 rounded-lg text-xs text-[#f5b642] flex items-center gap-2">
                 <KeyRound className="w-4 h-4 shrink-0" />
-                <span>2FA đang BẬT. Xác minh bằng mã OTP hoặc mật khẩu để tắt.</span>
+                <span>Để tắt 2FA, vui lòng xác minh cả mật khẩu tài khoản và mã OTP 6 chữ số.</span>
               </div>
 
-              <div className="flex gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setDisableMode('CODE')}
-                  className={`flex-1 py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                    disableMode === 'CODE'
-                      ? 'bg-[#1e232d] border-[#f5b642] text-[#f5b642]'
-                      : 'bg-[#1b2028] border-[#282f3c] text-[#848e9c]'
-                  }`}
-                >
-                  Dùng mã 2FA
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisableMode('PASSWORD')}
-                  className={`flex-1 py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                    disableMode === 'PASSWORD'
-                      ? 'bg-[#1e232d] border-[#f5b642] text-[#f5b642]'
-                      : 'bg-[#1b2028] border-[#282f3c] text-[#848e9c]'
-                  }`}
-                >
-                  Dùng mật khẩu
-                </button>
-              </div>
+              <Input
+                label="Mật khẩu tài khoản"
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
 
-              {disableMode === 'CODE' ? (
-                <Input
-                  label="Mã 2FA hiện tại (6 chữ số)"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="123456"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                  required
-                />
-              ) : (
-                <Input
-                  label="Mật khẩu tài khoản"
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              )}
+              <Input
+                label="Mã 2FA hiện tại (6 chữ số)"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="123456"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                required
+              />
 
               {disable2fa.isError && <Alert type="error" message={parseApiError(disable2fa.error)} />}
 
@@ -235,6 +207,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                   variant="danger"
                   size="sm"
                   isLoading={disable2fa.isPending}
+                  disabled={!password || code.length !== 6}
                 >
                   {disable2fa.isPending ? <Spinner className="w-4 h-4" /> : 'Tắt 2FA'}
                 </Button>

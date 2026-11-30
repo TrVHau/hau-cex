@@ -254,6 +254,7 @@ export interface CreateWithdrawalRequest {
   assetSymbol: string;
   toAddress: string;
   amount: string;
+  totpCode?: string;
 }
 
 export interface InternalTransferItem {
@@ -272,6 +273,7 @@ export interface CreateTransferRequest {
   recipientEmail: string;
   amount: string;
   note?: string;
+  totpCode?: string;
 }
 
 export type NotificationType = 'SECURITY' | 'WALLET' | 'ORDER' | 'SYSTEM';

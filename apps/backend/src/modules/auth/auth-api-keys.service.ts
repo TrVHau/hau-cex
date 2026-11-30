@@ -4,10 +4,17 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
-import { ApiKeyPermission, NotificationType } from '../../generated/prisma';
+import {
+  ApiKeyPermission,
+  NotificationType,
+  UserStatus,
+} from '../../generated/prisma';
+import { type AuthenticatedUser } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuthSettingsService } from './auth-settings.service';
 import { CreateApiKeyDto } from './dto/create-api-key.dto';
+
+const LAST_USED_UPDATE_DEBOUNCE_MS = 60_000;
 
 @Injectable()
 export class AuthApiKeysService {
@@ -100,5 +107,59 @@ export class AuthApiKeysService {
     );
 
     return { message: 'API key revoked successfully' };
+  }
+
+  async authenticateRawKey(rawKey: string): Promise<{
+    user: AuthenticatedUser;
+    permissions: ApiKeyPermission;
+  } | null> {
+    const trimmed = rawKey.trim();
+    if (!trimmed.startsWith('hau_')) {
+      return null;
+    }
+
+    const keyHash = createHash('sha256').update(trimmed).digest('hex');
+    const record = await this.prisma.apiKey.findFirst({
+      where: { keyHash, revokedAt: null },
+      select: {
+        id: true,
+        permissions: true,
+        lastUsedAt: true,
+        user: {
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    if (!record || record.user.status !== UserStatus.ACTIVE) {
+      return null;
+    }
+
+    const shouldTouchLastUsed =
+      !record.lastUsedAt ||
+      Date.now() - record.lastUsedAt.getTime() > LAST_USED_UPDATE_DEBOUNCE_MS;
+    if (shouldTouchLastUsed) {
+      void this.prisma.apiKey
+        .update({
+          where: { id: record.id },
+          data: { lastUsedAt: new Date() },
+        })
+        .catch(() => undefined);
+    }
+
+    return {
+      user: {
+        userId: record.user.id,
+        email: record.user.email,
+        role: record.user.role,
+        sessionId: `apikey:${record.id}`,
+      },
+      permissions: record.permissions,
+    };
   }
 }

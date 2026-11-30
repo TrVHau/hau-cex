@@ -6,7 +6,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { CurrentUser, type AuthenticatedUser } from '../../common';
+import { CurrentUser, RateLimit, type AuthenticatedUser } from '../../common';
 import { Auth2faService } from './auth-2fa.service';
 import { Disable2faDto, Verify2faDto } from './dto/two-factor.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -23,16 +23,18 @@ export class Auth2faController {
 
   @Post('verify')
   @HttpCode(HttpStatus.OK)
+  @RateLimit({ limit: 10, windowSeconds: 60, keyBy: 'user' })
   verify2fa(@CurrentUser() user: AuthenticatedUser, @Body() dto: Verify2faDto) {
     return this.twoFactorService.verify2fa(user.userId, dto.code);
   }
 
   @Post('disable')
   @HttpCode(HttpStatus.OK)
+  @RateLimit({ limit: 10, windowSeconds: 60, keyBy: 'user' })
   disable2fa(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: Disable2faDto,
   ) {
-    return this.twoFactorService.disable2fa(user.userId, dto);
+    return this.twoFactorService.disable2fa(user.userId, dto, user.sessionId);
   }
 }

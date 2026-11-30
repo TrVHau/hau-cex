@@ -11,11 +11,15 @@ import {
   buildPaginatedResult,
   PaginatedResponseDto,
 } from '../../common';
+import { SessionSecurityService } from '../auth/session-security.service';
 import { AdminUserItem } from './types';
 
 @Injectable()
 export class AdminUsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sessionSecurity: SessionSecurityService,
+  ) {}
 
   /** Liệt kê tất cả users (loại trừ SYSTEM) theo cursor pagination */
   async listUsers(
@@ -58,9 +62,9 @@ export class AdminUsersService {
     }));
   }
 
-  /** Lock user và revoke toàn bộ session đang hoạt động trong cùng transaction */
+  /** Lock user và revoke toàn bộ session đang hoạt động trong cùng transaction + Redis */
   async lockUser(userId: string, reason?: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    const revokedIds = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
 
       if (!user) {
@@ -84,11 +88,20 @@ export class AdminUsersService {
         },
       });
 
+      const activeSessions = await tx.session.findMany({
+        where: { userId, revokedAt: null },
+        select: { id: true },
+      });
+
       await tx.session.updateMany({
         where: { userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+
+      return activeSessions.map((s) => s.id);
     });
+
+    await this.sessionSecurity.markUserLocked(userId, revokedIds);
   }
 
   /** Unlock tài khoản user đang bị khóa */
@@ -110,5 +123,7 @@ export class AdminUsersService {
         lockedReason: null,
       },
     });
+
+    await this.sessionSecurity.clearUserLocked(userId);
   }
 }

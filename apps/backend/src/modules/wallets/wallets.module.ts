@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
 import { LedgerController } from './ledger.controller';
 import { WalletsController } from './wallets.controller';
 import { WalletWithdrawalsController } from './wallet-withdrawals.controller';
@@ -9,7 +10,7 @@ import { WalletWithdrawalsService } from './wallet-withdrawals.service';
 import { WalletTransfersService } from './wallet-transfers.service';
 
 @Module({
-  imports: [],
+  imports: [AuthModule],
   controllers: [
     WalletsController,
     LedgerController,

@@ -7,7 +7,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { CurrentUser, type AuthenticatedUser } from '../../common';
+import { CurrentUser, RateLimit, type AuthenticatedUser } from '../../common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WalletTransfersService } from './wallet-transfers.service';
 import { CreateTransferDto } from './dto/create-transfer.dto';
@@ -24,6 +24,7 @@ export class WalletTransfersController {
 
   @Post()
   @HttpCode(HttpStatus.OK)
+  @RateLimit({ limit: 10, windowSeconds: 60, keyBy: 'user' })
   transferInternal(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateTransferDto,

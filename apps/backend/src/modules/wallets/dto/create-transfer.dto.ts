@@ -25,4 +25,9 @@ export class CreateTransferDto {
   @IsString()
   @MaxLength(200)
   note?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'totpCode must be exactly 6 digits' })
+  totpCode?: string;
 }

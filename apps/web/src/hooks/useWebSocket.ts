@@ -10,6 +10,14 @@ const WS_URL = rawUrl.replace(/\/api\/v1\/?$/, '');
 let sharedSocket: Socket | null = null;
 let socketRefCount = 0;
 
+export function resetSocketConnection(): void {
+  if (sharedSocket) {
+    sharedSocket.disconnect();
+    sharedSocket = null;
+  }
+  socketRefCount = 0;
+}
+
 function getSocket(): Socket {
   if (!sharedSocket) {
     const token = authStore.getAccessToken();

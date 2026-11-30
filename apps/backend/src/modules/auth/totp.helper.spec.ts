@@ -2,8 +2,11 @@ import { createHmac } from 'node:crypto';
 import {
   buildOtpAuthUri,
   decodeBase32,
+  decryptTotpSecret,
+  encryptTotpSecret,
   generateBase32Secret,
   verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from './totp.helper';
 
 function computeTotpForStep(base32Secret: string, step: number): string {
@@ -47,5 +50,22 @@ describe('totp.helper', () => {
     expect(verifyTotpCode(secret, invalidFar)).toBe(false);
     expect(verifyTotpCode(secret, 'abc123')).toBe(false);
     expect(verifyTotpCode(secret, '12345')).toBe(false);
+
+    const stepResult = verifyTotpCodeWithStep(secret, validNow);
+    expect(stepResult).toEqual({ valid: true, matchedStep: currentStep });
+  });
+
+  it('encrypts and decrypts TOTP secrets with AES-256-GCM and supports legacy plaintext fallback', () => {
+    const plain = generateBase32Secret(20);
+    const key = 'super-secret-jwt-material';
+
+    const encrypted = encryptTotpSecret(plain, key);
+    expect(encrypted.startsWith('enc:v1:')).toBe(true);
+    expect(encrypted).not.toContain(plain);
+    expect(decryptTotpSecret(encrypted, key)).toBe(plain);
+    expect(() => decryptTotpSecret(encrypted, 'wrong-key')).toThrow();
+
+    // Backward compatibility with legacy plaintext secrets in DB
+    expect(decryptTotpSecret(plain, key)).toBe(plain);
   });
 });

@@ -3,6 +3,7 @@ import { X, ArrowLeftRight } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { Button, Input, Alert } from '../ui';
 import { useTransferInternal } from '../../hooks/useApi';
+import { useCurrentUser } from '../../hooks/useAuth';
 import { formatDecimal, parseApiError } from '../../lib/utils';
 import type { WalletBalance } from '../../types';
 
@@ -23,9 +24,11 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
   const [recipientEmail, setRecipientEmail] = useState('');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const { data: user } = useCurrentUser();
   const transferMutation = useTransferInternal();
   const currentBalance = balances.find((b) => b.asset === selectedAsset);
   const available = currentBalance?.available ?? '0';
@@ -68,6 +71,10 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
       setValidationError(`Số dư khả dụng ${selectedAsset} không đủ.`);
       return;
     }
+    if (user?.twoFactorEnabled && !/^\d{6}$/.test(totpCode.trim())) {
+      setValidationError('Vui lòng nhập mã 2FA gồm 6 chữ số.');
+      return;
+    }
 
     transferMutation.mutate(
       {
@@ -75,6 +82,7 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
         recipientEmail: email,
         amount: amtDec.toFixed(),
         ...(note.trim() ? { note: note.trim() } : {}),
+        ...(user?.twoFactorEnabled ? { totpCode: totpCode.trim() } : {}),
       },
       {
         onSuccess: (t) => {
@@ -83,6 +91,7 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
           );
           setAmount('');
           setNote('');
+          setTotpCode('');
         },
       },
     );
@@ -186,6 +195,22 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
+
+          {user?.twoFactorEnabled && (
+            <Input
+              label="Mã 2FA (Google Authenticator)"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="123456"
+              value={totpCode}
+              onChange={(e) => {
+                setTotpCode(e.target.value.replace(/\D/g, ''));
+                if (validationError) setValidationError(null);
+              }}
+              required
+            />
+          )}
 
           {validationError && <Alert type="error" message={validationError} />}
           {transferMutation.isError && (
