@@ -15,6 +15,8 @@ const VAULT_ABI = [
 ];
 
 const BLOCKCHAIN_EVENTS_STREAM = 'stream:blockchain:events';
+const BACKFILL_LOOKBACK_BLOCKS = 50;
+const INITIAL_LOOKBACK_BLOCKS = 1000;
 
 @Injectable()
 export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
@@ -48,6 +50,8 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
       (...args: unknown[]) => void this.handleDeposited(...args),
     );
 
+    void this.backfillMissedEvents();
+
     this.logger.log(
       `Blockchain listener started, vault=${vaultAddress} rpc=${rpcUrl}`,
     );
@@ -59,15 +63,97 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
     this.provider?.destroy();
   }
 
+  async backfillMissedEvents(): Promise<void> {
+    if (!this.running || !this.provider || !this.vault) return;
+
+    try {
+      const latestBlock = await this.provider.getBlockNumber();
+      const maxBlockRow = await this.prisma.deposit.aggregate({
+        _max: { blockNumber: true },
+      });
+
+      const fromBlock =
+        maxBlockRow._max.blockNumber !== null
+          ? Math.max(
+              0,
+              Number(maxBlockRow._max.blockNumber) - BACKFILL_LOOKBACK_BLOCKS,
+            )
+          : Math.max(0, latestBlock - INITIAL_LOOKBACK_BLOCKS);
+
+      if (fromBlock > latestBlock) return;
+
+      const filter = this.vault.filters.Deposited();
+      const events = await this.vault.queryFilter(
+        filter,
+        fromBlock,
+        latestBlock,
+      );
+      if (events.length > 0) {
+        this.logger.log(
+          `Backfilling ${events.length} Deposited event(s) from block ${fromBlock} to ${latestBlock}`,
+        );
+      }
+
+      for (const evt of events) {
+        if (!('args' in evt) || evt.removed) continue;
+        const [accountReference, depositor, token, amount] =
+          evt.args as unknown as [string, string, string, bigint];
+        await this.processDepositedEvent(
+          accountReference,
+          depositor,
+          token,
+          amount,
+          {
+            transactionHash: evt.transactionHash,
+            index: evt.index,
+            blockNumber: evt.blockNumber,
+            blockHash: evt.blockHash,
+          },
+        );
+      }
+    } catch (err) {
+      this.logger.error('Failed to backfill missed Deposited events', err);
+    }
+  }
+
   private async handleDeposited(...args: unknown[]): Promise<void> {
     if (!this.running) return;
 
     // ethers v6: last arg is EventLog, before it are decoded params
     const event = args[args.length - 1] as ethers.EventLog;
+    if (event.removed) return;
     const accountReference = args[0] as string;
     const depositor = args[1] as string;
     const token = args[2] as string;
     const amount = args[3] as bigint;
+
+    await this.processDepositedEvent(
+      accountReference,
+      depositor,
+      token,
+      amount,
+      {
+        transactionHash: event.transactionHash,
+        index: event.index,
+        blockNumber: event.blockNumber,
+        blockHash: event.blockHash,
+      },
+    );
+  }
+
+  private async processDepositedEvent(
+    accountReference: string,
+    depositor: string,
+    token: string,
+    amount: bigint,
+    eventMeta: {
+      transactionHash: string;
+      index: number;
+      blockNumber: number;
+      blockHash: string;
+    },
+  ): Promise<void> {
+    if (!this.running || amount <= 0n) return;
 
     const chainId = BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
 
@@ -76,11 +162,6 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
     );
 
     try {
-      // BUG-04: accountReference from the chain event is bytes32 (may be mixed-case hex).
-      // We normalize to lowercase before querying because DepositsService.createIntent()
-      // stores accountReference as '0x' + randomBytes(32).toString('hex') which is
-      // always lowercase. The .toLowerCase() here and in the DB column are therefore
-      // consistent; this comment documents the invariant explicitly.
       const deposit = await this.prisma.deposit.findFirst({
         where: { accountReference: accountReference.toLowerCase() },
         include: { asset: { select: { contractAddress: true } } },
@@ -93,9 +174,6 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (deposit.status !== 'PENDING') {
-        this.logger.warn(
-          `Deposit ${deposit.id} is not PENDING (status=${deposit.status}), ignoring`,
-        );
         return;
       }
       if (new Date() > deposit.expiresAt) {
@@ -142,10 +220,10 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
             depositId: deposit.id,
             accountReference: accountReference.toLowerCase(),
             chainId: String(chainId),
-            txHash: event.transactionHash,
-            logIndex: event.index,
-            blockNumber: String(event.blockNumber),
-            blockHash: event.blockHash,
+            txHash: eventMeta.transactionHash,
+            logIndex: eventMeta.index,
+            blockNumber: String(eventMeta.blockNumber),
+            blockHash: eventMeta.blockHash,
             depositorAddress: depositor.toLowerCase(),
             tokenAddress: token.toLowerCase(),
             amountRaw: String(amount),

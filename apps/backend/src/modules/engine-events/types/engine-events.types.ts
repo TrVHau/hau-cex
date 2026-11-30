@@ -36,6 +36,15 @@ export interface CancelOrderRejectedPayload {
   rejectedAt: string;
 }
 
+export interface OrderRejectedPayload {
+  orderId: string;
+  tradingPairId: string;
+  market: string;
+  reasonCode: string;
+  reason: string;
+  rejectedAt: string;
+}
+
 export interface OrderBookChangedPayload {
   tradingPairId: string;
   market: string;

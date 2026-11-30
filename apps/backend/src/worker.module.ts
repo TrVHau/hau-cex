@@ -9,6 +9,7 @@ import { EngineEventsModule } from './modules/engine-events/engine-events.module
 import { DepositsModule } from './modules/deposits/deposits.module';
 import { BlockchainListenerWorker } from './workers/blockchain-listener.worker';
 import { BlockchainDepositConsumer } from './workers/blockchain-deposit.consumer';
+import { DepositConfirmationWorker } from './workers/deposit-confirmation.worker';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { BlockchainDepositConsumer } from './workers/blockchain-deposit.consumer
     OpenMarketBootstrapService,
     BlockchainListenerWorker,
     BlockchainDepositConsumer,
+    DepositConfirmationWorker,
   ],
 })
 export class WorkerModule {}

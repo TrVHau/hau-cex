@@ -78,18 +78,11 @@ export class BlockchainDepositConsumer
     ]);
   }
 
-  // BUG-02 fix: drain Pending Entry List (PEL) before consuming new messages.
+  // Drain Pending Entry List (PEL) before consuming new messages.
   // If the process crashes between creditDeposit() and xack(), those messages
   // stay in the PEL. On restart we re-process them; idempotency guard prevents
   // double-credit.
   private async drainPending(): Promise<void> {
-    // First drain any PEL messages from before last restart
-    try {
-      await this.drainPending();
-    } catch (err) {
-      this.logger.error('Failed to drain PEL, continuing anyway', err);
-    }
-
     while (this.running) {
       const results = (await this.redis.xreadgroup(
         'GROUP',
@@ -113,12 +106,6 @@ export class BlockchainDepositConsumer
   }
 
   private async consumeLoop(): Promise<void> {
-    // First drain any PEL messages from before last restart
-    try {
-      await this.drainPending();
-    } catch (err) {
-      this.logger.error('Failed to drain PEL, continuing anyway', err);
-    }
     // First drain any PEL messages from before last restart
     try {
       await this.drainPending();
@@ -224,6 +211,7 @@ export class BlockchainDepositConsumer
             block_hash = ${p.blockHash},
             amount_raw = ${p.amountRaw}::numeric,
             amount = ${amount.toFixed(18)}::numeric,
+            confirmation_count = 1,
             detected_at = now(),
             updated_at = now()
           WHERE id = ${p.depositId}::uuid

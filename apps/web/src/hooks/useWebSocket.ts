@@ -11,7 +11,7 @@ let sharedSocket: Socket | null = null;
 let socketRefCount = 0;
 
 function getSocket(): Socket {
-  if (!sharedSocket || !sharedSocket.connected) {
+  if (!sharedSocket) {
     const token = authStore.getAccessToken();
     sharedSocket = io(`${WS_URL}/ws`, {
       auth: token ? { token } : undefined,
@@ -26,7 +26,7 @@ function getSocket(): Socket {
 
 /**
  * Hook kết nối WebSocket cho một market cụ thể.
- * - Subscribe vào room `market:{symbol}`
+ * - Subscribe vào room `market:{symbol}` (kể cả khi reconnect)
  * - Cập nhật TanStack Query cache khi nhận event
  */
 export function useMarketSocket(symbol: string | undefined) {
@@ -40,8 +40,13 @@ export function useMarketSocket(symbol: string | undefined) {
     const socket = getSocket();
     socketRef.current = socket;
 
-    // Subscribe market room
-    socket.emit('market.subscribe', { symbol });
+    const subscribe = () => {
+      socket.emit('market.subscribe', { symbol });
+    };
+
+    if (socket.connected) {
+      subscribe();
+    }
 
     // ─── orderbook.update ─────────────────────────────────────────────
     const handleOrderBook = (data: WsOrderBookUpdate) => {
@@ -58,24 +63,37 @@ export function useMarketSocket(symbol: string | undefined) {
     // ─── trade.created ────────────────────────────────────────────────
     const handleTrade = (data: WsTradeCreated) => {
       if (data.symbol !== symbol) return;
-      // Prepend trade mới vào cache, giữ tối đa 100
+      const tradeId = data.tradeId ?? data.id ?? `${data.symbol}-${Date.now()}`;
+      const side = data.takerSide ?? data.side ?? 'BUY';
+      const matchedTime = data.matchedAt ?? data.createdAt ?? new Date().toISOString();
+
+      // Prepend trade mới vào cache, giữ tối đa 100 (tránh trùng ID)
       queryClient.setQueryData<Trade[]>(['trades', symbol], (old) => {
+        if (old?.some((item) => (item.tradeId ?? item.id) === tradeId)) {
+          return old;
+        }
         const newTrade: Trade = {
-          id: data.id,
+          id: tradeId,
+          tradeId,
           symbol: data.symbol,
           price: data.price,
           quantity: data.quantity,
-          side: data.side,
-          createdAt: data.createdAt,
+          side,
+          takerSide: side,
+          createdAt: matchedTime,
+          matchedAt: matchedTime,
         };
         return [newTrade, ...(old ?? [])].slice(0, 100);
       });
     };
 
+    socket.on('connect', subscribe);
     socket.on('orderbook.update', handleOrderBook);
     socket.on('trade.created', handleTrade);
 
     return () => {
+      socket.emit('market.unsubscribe', { symbol });
+      socket.off('connect', subscribe);
       socket.off('orderbook.update', handleOrderBook);
       socket.off('trade.created', handleTrade);
       socketRefCount--;
@@ -112,10 +130,19 @@ export function useUserSocket(userId: string | undefined) {
     socketRefCount++;
     const socket = getSocket();
 
-    socket.emit('user.subscribe', { userId });
+    const subscribe = () => {
+      socket.emit('user.subscribe', { userId });
+    };
+
+    if (socket.connected) {
+      subscribe();
+    }
+
+    socket.on('connect', subscribe);
     socket.on('deposit.updated', handleDepositUpdated);
 
     return () => {
+      socket.off('connect', subscribe);
       socket.off('deposit.updated', handleDepositUpdated);
       socketRefCount--;
       if (socketRefCount <= 0) {

@@ -12,6 +12,7 @@ import { OrderCancellationService } from './order-cancellation.service';
 import {
   TradeCreatedPayload,
   OrderCancelledPayload,
+  OrderRejectedPayload,
   CancelOrderRejectedPayload,
 } from './types';
 import {
@@ -334,13 +335,10 @@ export class EngineEventConsumerService
         break;
 
       case 'OrderRejected':
-        await tx.order.updateMany({
-          where: {
-            id: payload.orderId as string,
-            status: 'PENDING',
-          },
-          data: { status: 'REJECTED' },
-        });
+        await this.orderCancellationService.handleOrderRejected(
+          payload as unknown as OrderRejectedPayload,
+          tx,
+        );
         break;
 
       case 'EngineFailed':

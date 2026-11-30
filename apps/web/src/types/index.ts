@@ -101,11 +101,15 @@ export type TradeSide = 'BUY' | 'SELL';
 
 export interface Trade {
   id: string;
-  symbol: string;
+  tradeId?: string;
+  symbol?: string;
   price: string;
   quantity: string;
-  side: TradeSide;
-  createdAt: string;
+  side?: TradeSide;
+  takerSide?: TradeSide;
+  createdAt?: string;
+  matchedAt?: string;
+  time?: string;
 }
 
 export interface OrderTrade {
@@ -449,12 +453,16 @@ export interface WsOrderBookUpdate {
 }
 
 export interface WsTradeCreated {
-  id: string;
+  id?: string;
+  tradeId?: string;
+  engineMatchId?: string;
   symbol: string;
   price: string;
   quantity: string;
-  side: TradeSide;
-  createdAt: string;
+  side?: TradeSide;
+  takerSide?: TradeSide;
+  createdAt?: string;
+  matchedAt?: string;
 }
 
 export interface WsDepositUpdated {

@@ -20,13 +20,13 @@ export function RegisterPage() {
       setError('Mật khẩu xác nhận không khớp');
       return;
     }
-    if (password.length < 8) {
-      setError('Mật khẩu phải ít nhất 8 ký tự');
+    if (password.length < 6) {
+      setError('Mật khẩu phải ít nhất 6 ký tự');
       return;
     }
 
     try {
-      await register.mutateAsync({ email, password });
+      await register.mutateAsync({ email, password, confirmPassword });
       navigate('/markets');
     } catch (err) {
       setError(parseApiError(err));
@@ -63,7 +63,7 @@ export function RegisterPage() {
           <Input
             label="Mật khẩu"
             type="password"
-            placeholder="Tối thiểu 8 ký tự"
+            placeholder="Tối thiểu 6 ký tự"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
