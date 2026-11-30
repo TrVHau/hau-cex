@@ -105,3 +105,16 @@ export interface AdminWithdrawalItem {
   processedAt: string | null;
   createdAt: string;
 }
+
+export interface AdminAuditLogItem {
+  id: string;
+  adminUserId: string;
+  adminEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  reason: string | null;
+  createdAt: string;
+}

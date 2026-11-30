@@ -174,6 +174,7 @@ model User {
   apiKeys           ApiKey[]
   buyerTrades       Trade[]            @relation("BuyerUser")
   sellerTrades      Trade[]            @relation("SellerUser")
+  adminAuditLogs    AdminAuditLog[]    @relation("AdminAuditActor")
 
   @@map("users")
 }
@@ -551,4 +552,22 @@ model ApiKey {
 
   @@index([userId, createdAt(sort: Desc)], map: "idx_api_keys_user_created")
   @@map("api_keys")
+}
+
+model AdminAuditLog {
+  id          String   @id(map: "pk_admin_audit_logs") @default(uuid(7)) @db.Uuid
+  adminUserId String   @map("admin_user_id") @db.Uuid
+  action      String   @db.VarChar(60)
+  targetType  String   @map("target_type") @db.VarChar(40)
+  targetId    String   @map("target_id") @db.VarChar(80)
+  before      Json?
+  after       Json?
+  reason      String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  admin User @relation("AdminAuditActor", fields: [adminUserId], references: [id], onDelete: Restrict, map: "fk_admin_audit_logs_admin")
+
+  @@index([createdAt(sort: Desc)], map: "idx_admin_audit_created")
+  @@index([adminUserId, createdAt(sort: Desc)], map: "idx_admin_audit_admin")
+  @@map("admin_audit_logs")
 }

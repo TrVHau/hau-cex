@@ -1,15 +1,48 @@
+import { useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Pencil, Plus } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { Card, Badge, Button, Spinner, CoinIcon } from '../ui';
+import { Card, Badge, Button, Spinner, CoinIcon, Input } from '../ui';
 import { parseApiError } from '../../lib/utils';
+import type { AdminAsset } from '../../types';
 
 interface AdminAssetsTabProps {
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
 }
 
+interface AssetFormState {
+  mode: 'create' | 'edit';
+  assetId?: string;
+  symbol: string;
+  name: string;
+  decimals: string;
+  contractAddress: string;
+  withdrawalFee: string;
+  minWithdrawal: string;
+  dailyWithdrawalLimit: string;
+  depositEnabled: boolean;
+  tradingEnabled: boolean;
+  withdrawalEnabled: boolean;
+}
+
+const DEFAULT_FORM: AssetFormState = {
+  mode: 'create',
+  symbol: '',
+  name: '',
+  decimals: '6',
+  contractAddress: '',
+  withdrawalFee: '0',
+  minWithdrawal: '0',
+  dailyWithdrawalLimit: '',
+  depositEnabled: true,
+  tradingEnabled: true,
+  withdrawalEnabled: true,
+};
+
 export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
   const queryClient = useQueryClient();
+  const [formState, setFormState] = useState<AssetFormState | null>(null);
 
   const {
     data: assetsPages,
@@ -25,10 +58,15 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
       lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
   });
 
+  const refreshAssets = () => {
+    void queryClient.invalidateQueries({ queryKey: ['admin', 'assets'] });
+    void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
+  };
+
   const activateAsset = useMutation({
     mutationFn: (id: string) => adminApi.activateAsset(id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'assets'] });
+      refreshAssets();
       onSuccess('Đã kích hoạt tài sản');
     },
     onError: (err) => onError(parseApiError(err)),
@@ -37,117 +75,341 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
   const deactivateAsset = useMutation({
     mutationFn: (id: string) => adminApi.deactivateAsset(id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'assets'] });
+      refreshAssets();
       onSuccess('Đã vô hiệu hóa tài sản');
     },
     onError: (err) => onError(parseApiError(err)),
   });
 
+  const saveAsset = useMutation({
+    mutationFn: async (state: AssetFormState) => {
+      const addr = state.contractAddress.trim() || null;
+      const dailyLimit = state.dailyWithdrawalLimit.trim() || null;
+      if (state.mode === 'create') {
+        return adminApi.createAsset({
+          symbol: state.symbol.trim().toUpperCase(),
+          name: state.name.trim(),
+          decimals: Number(state.decimals),
+          ...(addr ? { contractAddress: addr } : {}),
+          withdrawalFee: state.withdrawalFee.trim() || '0',
+          minWithdrawal: state.minWithdrawal.trim() || '0',
+          ...(dailyLimit ? { dailyWithdrawalLimit: dailyLimit } : {}),
+          depositEnabled: state.depositEnabled,
+          tradingEnabled: state.tradingEnabled,
+          withdrawalEnabled: state.withdrawalEnabled,
+        });
+      }
+      return adminApi.updateAsset(state.assetId!, {
+        name: state.name.trim(),
+        contractAddress: addr,
+        withdrawalFee: state.withdrawalFee.trim() || '0',
+        minWithdrawal: state.minWithdrawal.trim() || '0',
+        dailyWithdrawalLimit: dailyLimit,
+        depositEnabled: state.depositEnabled,
+        tradingEnabled: state.tradingEnabled,
+        withdrawalEnabled: state.withdrawalEnabled,
+      });
+    },
+    onSuccess: (_, state) => {
+      refreshAssets();
+      setFormState(null);
+      onSuccess(
+        state.mode === 'create'
+          ? `Đã thêm tài sản ${state.symbol.trim().toUpperCase()}`
+          : `Đã cập nhật tài sản ${state.symbol}`,
+      );
+    },
+    onError: (err) => onError(parseApiError(err)),
+  });
+
+  const openEdit = (asset: AdminAsset) => {
+    setFormState({
+      mode: 'edit',
+      assetId: asset.id,
+      symbol: asset.symbol,
+      name: asset.name,
+      decimals: String(asset.decimals),
+      contractAddress: asset.contractAddress ?? '',
+      withdrawalFee: asset.withdrawalFee ?? '0',
+      minWithdrawal: asset.minWithdrawal ?? '0',
+      dailyWithdrawalLimit: asset.dailyWithdrawalLimit ?? '',
+      depositEnabled: asset.depositEnabled,
+      tradingEnabled: asset.tradingEnabled,
+      withdrawalEnabled: asset.withdrawalEnabled ?? true,
+    });
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!formState) return;
+    saveAsset.mutate(formState);
+  };
+
   const assetItems = assetsPages?.pages.flatMap((page) => page.items) ?? [];
 
   return (
-    <Card title="Quản lý Tài sản (Assets)" noPadding>
-      {loadingAssets ? (
-        <div className="p-8 flex justify-center">
-          <Spinner />
-        </div>
-      ) : (
-        <>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
-                  <th className="py-3 px-4 font-medium">SYMBOL</th>
-                  <th className="py-3 px-4 font-medium">TÊN TÀI SẢN</th>
-                  <th className="py-3 px-4 font-medium text-right">DECIMALS</th>
-                  <th className="py-3 px-4 font-medium">QUYỀN HẠN</th>
-                  <th className="py-3 px-4 font-medium">TRẠNG THÁI</th>
-                  <th className="py-3 px-4 font-medium text-right">THAO TÁC</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1c212a]">
-                {assetItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-[#5e6673]">
-                      Chưa có tài sản nào.
-                    </td>
+    <>
+      <Card
+        title="Quản lý Tài sản (Assets)"
+        noPadding
+        action={
+          <Button
+            variant="primary"
+            size="xs"
+            onClick={() => setFormState({ ...DEFAULT_FORM })}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Thêm Asset
+          </Button>
+        }
+      >
+        {loadingAssets ? (
+          <div className="p-8 flex justify-center">
+            <Spinner />
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
+                    <th className="py-3 px-4 font-medium">SYMBOL</th>
+                    <th className="py-3 px-4 font-medium">TÊN / CONTRACT</th>
+                    <th className="py-3 px-4 font-medium text-right">DECIMALS</th>
+                    <th className="py-3 px-4 font-medium text-right">PHÍ / MIN RÚT</th>
+                    <th className="py-3 px-4 font-medium">QUYỀN HẠN</th>
+                    <th className="py-3 px-4 font-medium">TRẠNG THÁI</th>
+                    <th className="py-3 px-4 font-medium text-right">THAO TÁC</th>
                   </tr>
-                ) : (
-                  assetItems.map((asset) => (
-                    <tr key={asset.id} className="hover:bg-[#1a1e26] transition-colors">
-                      <td className="py-3 px-4 font-semibold text-white">
-                        <div className="flex items-center gap-2">
-                          <CoinIcon symbol={asset.symbol} size="sm" />
-                          <span>{asset.symbol}</span>
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-[#eaecef]">{asset.name}</td>
-                      <td className="py-3 px-4 text-right font-numeric text-[#848e9c]">
-                        {asset.decimals}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant={asset.depositEnabled ? 'blue' : 'gray'} size="sm">
-                            Deposit: {asset.depositEnabled ? 'ON' : 'OFF'}
-                          </Badge>
-                          <Badge variant={asset.tradingEnabled ? 'blue' : 'gray'} size="sm">
-                            Trade: {asset.tradingEnabled ? 'ON' : 'OFF'}
-                          </Badge>
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        {asset.status === 'ACTIVE' ? (
-                          <Badge variant="green">ACTIVE</Badge>
-                        ) : (
-                          <Badge variant="gray">INACTIVE</Badge>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        {asset.status === 'ACTIVE' ? (
-                          <Button
-                            variant="danger"
-                            size="xs"
-                            onClick={() => deactivateAsset.mutate(asset.id)}
-                            isLoading={
-                              deactivateAsset.isPending && deactivateAsset.variables === asset.id
-                            }
-                          >
-                            Vô hiệu hóa
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="buy"
-                            size="xs"
-                            onClick={() => activateAsset.mutate(asset.id)}
-                            isLoading={
-                              activateAsset.isPending && activateAsset.variables === asset.id
-                            }
-                          >
-                            Kích hoạt
-                          </Button>
-                        )}
+                </thead>
+                <tbody className="divide-y divide-[#1c212a]">
+                  {assetItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-[#5e6673]">
+                        Chưa có tài sản nào.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : (
+                    assetItems.map((asset) => (
+                      <tr key={asset.id} className="hover:bg-[#1a1e26] transition-colors">
+                        <td className="py-3 px-4 font-semibold text-white">
+                          <div className="flex items-center gap-2">
+                            <CoinIcon symbol={asset.symbol} size="sm" />
+                            <span>{asset.symbol}</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-[#eaecef]">
+                          <div>{asset.name}</div>
+                          {asset.contractAddress && (
+                            <div className="text-[10px] font-mono text-[#848e9c]">
+                              {asset.contractAddress.slice(0, 10)}...{asset.contractAddress.slice(-6)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-numeric text-[#848e9c]">
+                          {asset.decimals}
+                        </td>
+                        <td className="py-3 px-4 text-right font-numeric text-[#eaecef]">
+                          <div>Fee: {asset.withdrawalFee ?? '0'}</div>
+                          <div className="text-[10px] text-[#848e9c]">
+                            Min: {asset.minWithdrawal ?? '0'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Badge variant={asset.depositEnabled ? 'blue' : 'gray'} size="sm">
+                              Dep: {asset.depositEnabled ? 'ON' : 'OFF'}
+                            </Badge>
+                            <Badge variant={asset.tradingEnabled ? 'blue' : 'gray'} size="sm">
+                              Trade: {asset.tradingEnabled ? 'ON' : 'OFF'}
+                            </Badge>
+                            <Badge variant={asset.withdrawalEnabled !== false ? 'blue' : 'gray'} size="sm">
+                              Wd: {asset.withdrawalEnabled !== false ? 'ON' : 'OFF'}
+                            </Badge>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          {asset.status === 'ACTIVE' ? (
+                            <Badge variant="green">ACTIVE</Badge>
+                          ) : (
+                            <Badge variant="gray">INACTIVE</Badge>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              onClick={() => openEdit(asset)}
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Sửa
+                            </Button>
+                            {asset.status === 'ACTIVE' ? (
+                              <Button
+                                variant="danger"
+                                size="xs"
+                                onClick={() => deactivateAsset.mutate(asset.id)}
+                                isLoading={
+                                  deactivateAsset.isPending && deactivateAsset.variables === asset.id
+                                }
+                              >
+                                Tắt
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="buy"
+                                size="xs"
+                                onClick={() => activateAsset.mutate(asset.id)}
+                                isLoading={
+                                  activateAsset.isPending && activateAsset.variables === asset.id
+                                }
+                              >
+                                Bật
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
 
-          {hasNextAssets && (
-            <div className="p-3 border-t border-[#232933] flex justify-center">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void fetchNextAssets()}
-                isLoading={fetchingNextAssets}
-              >
-                Tải thêm tài sản
+            {hasNextAssets && (
+              <div className="p-3 border-t border-[#232933] flex justify-center">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void fetchNextAssets()}
+                  isLoading={fetchingNextAssets}
+                >
+                  Tải thêm tài sản
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </Card>
+
+      {formState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={handleSubmit}
+            className="w-full max-w-md bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-3 shadow-2xl"
+          >
+            <div className="text-sm font-bold text-white">
+              {formState.mode === 'create'
+                ? 'Thêm Tài sản (Asset) Mới'
+                : `Chỉnh sửa Asset ${formState.symbol}`}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                label="SYMBOL"
+                value={formState.symbol}
+                disabled={formState.mode === 'edit'}
+                required
+                placeholder="SOL"
+                onChange={(e) => setFormState({ ...formState, symbol: e.target.value })}
+              />
+              <Input
+                label="DECIMALS"
+                type="number"
+                min="0"
+                max="18"
+                value={formState.decimals}
+                disabled={formState.mode === 'edit'}
+                required
+                onChange={(e) => setFormState({ ...formState, decimals: e.target.value })}
+              />
+            </div>
+
+            <Input
+              label="TÊN TÀI SẢN"
+              value={formState.name}
+              required
+              placeholder="Solana"
+              onChange={(e) => setFormState({ ...formState, name: e.target.value })}
+            />
+
+            <Input
+              label="ERC20 CONTRACT ADDRESS (tuỳ chọn)"
+              value={formState.contractAddress}
+              placeholder="0x..."
+              onChange={(e) => setFormState({ ...formState, contractAddress: e.target.value })}
+            />
+
+            <div className="grid grid-cols-3 gap-2">
+              <Input
+                label="PHÍ RÚT"
+                type="number"
+                step="any"
+                min="0"
+                value={formState.withdrawalFee}
+                onChange={(e) => setFormState({ ...formState, withdrawalFee: e.target.value })}
+              />
+              <Input
+                label="MIN RÚT"
+                type="number"
+                step="any"
+                min="0"
+                value={formState.minWithdrawal}
+                onChange={(e) => setFormState({ ...formState, minWithdrawal: e.target.value })}
+              />
+              <Input
+                label="LIMIT 24H"
+                type="number"
+                step="any"
+                min="0"
+                placeholder="Không giới hạn"
+                value={formState.dailyWithdrawalLimit}
+                onChange={(e) => setFormState({ ...formState, dailyWithdrawalLimit: e.target.value })}
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#eaecef]">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formState.depositEnabled}
+                  onChange={(e) => setFormState({ ...formState, depositEnabled: e.target.checked })}
+                  className="accent-[#f5b642]"
+                />
+                <span>Deposit</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formState.tradingEnabled}
+                  onChange={(e) => setFormState({ ...formState, tradingEnabled: e.target.checked })}
+                  className="accent-[#f5b642]"
+                />
+                <span>Trading</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formState.withdrawalEnabled}
+                  onChange={(e) => setFormState({ ...formState, withdrawalEnabled: e.target.checked })}
+                  className="accent-[#f5b642]"
+                />
+                <span>Withdrawal</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setFormState(null)}>
+                Huỷ
+              </Button>
+              <Button type="submit" variant="primary" size="sm" isLoading={saveAsset.isPending}>
+                {formState.mode === 'create' ? 'Tạo Asset' : 'Lưu thay đổi'}
               </Button>
             </div>
-          )}
-        </>
+          </form>
+        </div>
       )}
-    </Card>
+    </>
   );
 }

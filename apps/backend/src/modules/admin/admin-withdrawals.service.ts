@@ -25,6 +25,7 @@ import {
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { WithdrawalRelayerService } from '../wallets/withdrawal-relayer.service';
 import { v7 as uuidv7 } from 'uuid';
+import { AdminAuditService } from './admin-audit.service';
 import { AdminWithdrawalItem } from './types';
 import {
   AdminWithdrawalQueryDto,
@@ -45,6 +46,7 @@ export class AdminWithdrawalsService {
     private readonly prisma: PrismaService,
     private readonly walletBalanceService: WalletBalanceService,
     @Optional() private readonly withdrawalRelayer?: WithdrawalRelayerService,
+    @Optional() private readonly audit?: AdminAuditService,
   ) {}
 
   /** Liệt kê yêu cầu rút tiền theo cursor pagination */
@@ -74,6 +76,7 @@ export class AdminWithdrawalsService {
   async completeWithdrawal(
     withdrawalId: string,
     dto: CompleteWithdrawalDto,
+    adminUserId?: string,
   ): Promise<AdminWithdrawalItem> {
     const manualTxHash = dto.txHash?.trim() || null;
 
@@ -128,6 +131,14 @@ export class AdminWithdrawalsService {
           correlationId: saved.id,
           payload: buildWithdrawalUpdatedPayload(saved),
         });
+        await this.audit?.record(tx, {
+          adminUserId,
+          action: 'WITHDRAWAL_APPROVED_ONCHAIN',
+          targetType: 'WITHDRAWAL',
+          targetId: saved.id,
+          before: { status: row.status },
+          after: { status: saved.status },
+        });
         return { mode: 'ONCHAIN' as const, saved };
       }
 
@@ -158,6 +169,14 @@ export class AdminWithdrawalsService {
         userId: saved.userId,
         correlationId: saved.id,
         payload: buildWithdrawalUpdatedPayload(saved),
+      });
+      await this.audit?.record(tx, {
+        adminUserId,
+        action: 'WITHDRAWAL_COMPLETED',
+        targetType: 'WITHDRAWAL',
+        targetId: saved.id,
+        before: { status: row.status },
+        after: { status: saved.status, txHash: saved.txHash },
       });
 
       return { mode: 'MANUAL' as const, saved };
@@ -190,6 +209,7 @@ export class AdminWithdrawalsService {
   async rejectWithdrawal(
     withdrawalId: string,
     dto: RejectWithdrawalDto,
+    adminUserId?: string,
   ): Promise<AdminWithdrawalItem> {
     const operationId = uuidv7();
     const reason = dto.reason?.trim() || 'Rejected by administrator';
@@ -266,6 +286,15 @@ export class AdminWithdrawalsService {
         payload: buildWithdrawalUpdatedPayload(saved),
       });
       await enqueueWalletSnapshotById(tx, wallet.id);
+      await this.audit?.record(tx, {
+        adminUserId,
+        action: 'WITHDRAWAL_REJECTED',
+        targetType: 'WITHDRAWAL',
+        targetId: saved.id,
+        before: { status: row.status },
+        after: { status: saved.status },
+        reason,
+      });
 
       return saved;
     });

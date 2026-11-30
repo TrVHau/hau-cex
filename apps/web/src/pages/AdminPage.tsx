@@ -8,6 +8,8 @@ import {
   RefreshCw,
   Shield,
   ArrowUpRight,
+  FileText,
+  ExternalLink,
 } from 'lucide-react';
 import { Badge, Button, Alert } from '../components/ui';
 import { AdminTreasuryTab } from '../components/admin/AdminTreasuryTab';
@@ -15,8 +17,14 @@ import { AdminWithdrawalsTab } from '../components/admin/AdminWithdrawalsTab';
 import { AdminMarketsTab } from '../components/admin/AdminMarketsTab';
 import { AdminAssetsTab } from '../components/admin/AdminAssetsTab';
 import { AdminUsersTab } from '../components/admin/AdminUsersTab';
+import { AdminAuditTab } from '../components/admin/AdminAuditTab';
 
-type AdminTab = 'treasury' | 'markets' | 'assets' | 'users' | 'withdrawals';
+type AdminTab = 'treasury' | 'markets' | 'assets' | 'users' | 'withdrawals' | 'audit';
+
+const API_DOCS_URL = (() => {
+  const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000/api/v1';
+  return `${apiUrl.replace(/\/api\/v1\/?$/, '')}/api/docs`;
+})();
 
 export function AdminPage() {
   const queryClient = useQueryClient();
@@ -43,6 +51,7 @@ export function AdminPage() {
     { key: 'markets', label: 'Thị trường', icon: BarChart2 },
     { key: 'assets', label: 'Tài sản', icon: Coins },
     { key: 'users', label: 'Người dùng', icon: Users },
+    { key: 'audit', label: 'Nhật ký Audit', icon: FileText },
   ];
 
   return (
@@ -60,19 +69,30 @@ export function AdminPage() {
           </p>
         </div>
 
-        {activeTab === 'treasury' && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
-            }}
-            isLoading={isFetchingTreasury}
+        <div className="flex items-center gap-2">
+          <a
+            href={API_DOCS_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#1e232d] hover:bg-[#282f3c] text-[#eaecef] border border-[#2b3240] transition-colors"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Làm mới dữ liệu
-          </Button>
-        )}
+            <ExternalLink className="w-3.5 h-3.5 text-[#f5b642]" />
+            OpenAPI Docs
+          </a>
+          {activeTab === 'treasury' && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
+              }}
+              isLoading={isFetchingTreasury}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Làm mới dữ liệu
+            </Button>
+          )}
+        </div>
       </div>
 
       {actionError && (
@@ -125,6 +145,7 @@ export function AdminPage() {
       {activeTab === 'users' && (
         <AdminUsersTab onSuccess={handleSuccess} onError={handleError} />
       )}
+      {activeTab === 'audit' && <AdminAuditTab />}
     </div>
   );
 }

@@ -13,6 +13,12 @@ import {
   Body,
   ParseUUIDPipe,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiSecurity,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ApiKeyPermission } from '../../generated/prisma';
 import { JwtOrApiKeyGuard } from '../auth/guards/jwt-or-api-key.guard';
 import {
@@ -29,6 +35,9 @@ import { OrderQueryService } from './order-query.service';
 import { OrdersService } from './orders.service';
 import { AmendOrderDto } from './dto/amend-order.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
+@ApiTags('Orders')
+@ApiBearerAuth('bearer')
+@ApiSecurity('api-key')
 @Controller('orders')
 @UseGuards(JwtOrApiKeyGuard)
 @RequireApiPermission(ApiKeyPermission.READ)
@@ -39,6 +48,11 @@ export class OrdersController {
   ) {}
 
   @Post()
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'Unique UUID/key preventing duplicate order placement',
+  })
   @RequireApiPermission(ApiKeyPermission.TRADE)
   @RateLimit({ limit: 120, windowSeconds: 10, keyBy: 'user' })
   async placeOrder(

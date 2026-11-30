@@ -162,6 +162,28 @@ services:
     ports:
       - "8545:8545"
 
+  contracts-deploy:
+    image: node:22-alpine
+    container_name: hau-cex-contracts-deploy
+    profiles: ["blockchain"]
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      LOCALHOST_RPC_URL: http://hardhat-node:8545
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+    command:
+      [
+        "sh",
+        "-c",
+        "corepack enable && until node -e \"fetch('http://hardhat-node:8545',{method:'POST',headers:{'content-type':'application/json'},body:'{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"eth_blockNumber\\\",\\\"params\\\":[],\\\"id\\\":1}'}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"; do sleep 2; done && pnpm --dir /app/contracts exec hardhat run scripts/deploy.ts --network localhost && pnpm --dir /app/apps/backend exec tsx ../../scripts/update-asset-contracts.ts --from-deployment localhost",
+      ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hardhat-node:
+        condition: service_started
+
 volumes:
   postgres-data:
   redis-data:

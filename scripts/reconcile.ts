@@ -23,6 +23,7 @@ import { PrismaClient, LedgerBalanceType } from '../apps/backend/src/generated/p
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { Decimal } from 'decimal.js';
+import { ethers } from 'ethers';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
@@ -129,6 +130,51 @@ async function reconcile(): Promise<void> {
   console.log('Supply conservation:');
   for (const [sym, total] of [...assetMap.entries()].sort()) {
     console.log(`  ${sym.padEnd(6)} = ${total.toFixed(8)}`);
+  }
+
+  // Optional Step 5: On-chain ExchangeVault solvency check
+  const rpcUrl = process.env['BLOCKCHAIN_RPC_URL']?.trim();
+  const vaultAddress = process.env['EXCHANGE_VAULT_ADDRESS']?.trim();
+  if (!process.argv.includes('--skip-chain') && rpcUrl && vaultAddress) {
+    console.log('\nOn-chain ExchangeVault solvency:');
+    const provider = new ethers.JsonRpcProvider(rpcUrl);
+    try {
+      const assetsWithContracts = await prisma.asset.findMany({
+        where: { contractAddress: { not: null } },
+        select: { symbol: true, decimals: true, contractAddress: true },
+        orderBy: { symbol: 'asc' },
+      });
+      const erc20Abi = ['function balanceOf(address owner) view returns (uint256)'];
+      for (const asset of assetsWithContracts) {
+        if (!asset.contractAddress) continue;
+        const token = new ethers.Contract(asset.contractAddress, erc20Abi, provider);
+        const rawBal = (await token.balanceOf(vaultAddress)) as bigint;
+        const onChain = new Decimal(ethers.formatUnits(rawBal, asset.decimals));
+        const dbLiability = assetMap.get(asset.symbol) ?? new Decimal(0);
+        const diff = onChain.minus(dbLiability);
+        if (diff.lt(EPSILON.negated())) {
+          failures++;
+          console.log(
+            `  ❌ ${asset.symbol}: vault=${onChain.toFixed(8)} < db_liabilities=${dbLiability.toFixed(8)} (shortfall=${diff.toFixed(8)})`,
+          );
+        } else {
+          console.log(
+            `  ✅ ${asset.symbol}: vault=${onChain.toFixed(8)} >= db_liabilities=${dbLiability.toFixed(8)}`,
+          );
+        }
+      }
+    } catch (err) {
+      failures++;
+      console.log(
+        `  ❌ Vault RPC check failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      provider.destroy();
+    }
+  } else {
+    console.log(
+      '\nℹ️  On-chain Vault check skipped (set BLOCKCHAIN_RPC_URL and EXCHANGE_VAULT_ADDRESS to enable).',
+    );
   }
 
   console.log('');

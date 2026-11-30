@@ -1,5 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ethers } from 'ethers';
+import { randomUUID } from 'node:crypto';
+import type { Redis } from 'ioredis';
 import {
   LedgerEntryType,
   NotificationType,
@@ -23,13 +25,19 @@ const EXCHANGE_VAULT_WITHDRAW_ABI = [
   'event Withdrawn(bytes32 indexed withdrawalId, address indexed to, address indexed token, uint256 amount)',
 ];
 
+const RELEASE_LOCK_LUA =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+const LOW_ETH_WARN_THRESHOLD = ethers.parseEther('0.05');
+
 @Injectable()
 export class WithdrawalRelayerService {
   private readonly logger = new Logger(WithdrawalRelayerService.name);
+  private readonly localLocks = new Map<string, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly walletBalanceService: WalletBalanceService,
+    @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
   private get rpcUrl(): string {
@@ -98,29 +106,39 @@ export class WithdrawalRelayerService {
     );
 
     try {
-      let txHash: string | null = null;
-      const alreadyProcessed = (await vault.processedWithdrawals(
-        onChainId,
-      )) as boolean;
+      const txHash = await this.withNonceLock(signer.address, async () => {
+        const ethBalance = await provider.getBalance(signer.address);
+        if (ethBalance < LOW_ETH_WARN_THRESHOLD) {
+          this.logger.warn(
+            `Low ETH gas balance on relayer ${signer.address}: ${ethers.formatEther(ethBalance)} ETH`,
+          );
+        }
 
-      if (alreadyProcessed) {
-        const filter = vault.filters.Withdrawn(onChainId);
-        const logs = await vault.queryFilter(filter, 0, 'latest');
-        const matched = logs[logs.length - 1];
-        txHash = matched?.transactionHash ?? null;
-      } else {
+        const alreadyProcessed = (await vault.processedWithdrawals(
+          onChainId,
+        )) as boolean;
+
+        if (alreadyProcessed) {
+          const filter = vault.filters.Withdrawn(onChainId);
+          const logs = await vault.queryFilter(filter, 0, 'latest');
+          const matched = logs[logs.length - 1];
+          return matched?.transactionHash ?? null;
+        }
+
+        const nonce = await signer.getNonce('pending');
         const tx = (await vault.withdraw(
           withdrawal.asset.contractAddress,
           withdrawal.toAddress,
           rawAmount,
           onChainId,
+          { nonce },
         )) as ethers.TransactionResponse;
         const receipt = await tx.wait();
         if (!receipt || receipt.status !== 1) {
           throw new Error(`On-chain tx reverted: ${tx.hash}`);
         }
-        txHash = receipt.hash;
-      }
+        return receipt.hash;
+      });
 
       await this.markCompleted(withdrawalId, txHash);
       return txHash ?? '';
@@ -239,5 +257,59 @@ export class WithdrawalRelayerService {
         await enqueueWalletSnapshotById(tx, wallet.id);
       }
     });
+  }
+
+  async withNonceLock<T>(
+    signerAddress: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const normalized = signerAddress.toLowerCase();
+    const prev = this.localLocks.get(normalized) ?? Promise.resolve();
+    let releaseLocal!: () => void;
+    const current = new Promise<void>((resolve) => {
+      releaseLocal = resolve;
+    });
+    this.localLocks.set(
+      normalized,
+      prev.then(() => current),
+    );
+
+    await prev;
+
+    const lockKey = `lock:relayer:nonce:${normalized}`;
+    const lockToken = randomUUID();
+    let redisAcquired = false;
+
+    try {
+      if (this.redis) {
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+          const ok = await this.redis.set(
+            lockKey,
+            lockToken,
+            'PX',
+            60_000,
+            'NX',
+          );
+          if (ok === 'OK') {
+            redisAcquired = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        if (!redisAcquired) {
+          throw new Error(`Timed out acquiring nonce lock for ${normalized}`);
+        }
+      }
+
+      return await fn();
+    } finally {
+      if (redisAcquired && this.redis) {
+        await this.redis
+          .eval(RELEASE_LOCK_LUA, 1, lockKey, lockToken)
+          .catch(() => undefined);
+      }
+      releaseLocal();
+    }
   }
 }

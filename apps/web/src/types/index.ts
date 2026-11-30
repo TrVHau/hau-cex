@@ -382,6 +382,69 @@ export interface AdminAsset {
   status: 'ACTIVE' | 'INACTIVE';
   depositEnabled: boolean;
   tradingEnabled: boolean;
+  withdrawalEnabled?: boolean;
+  withdrawalFee?: string;
+  minWithdrawal?: string;
+  dailyWithdrawalLimit?: string | null;
+  createdAt: string;
+}
+
+export interface CreateAdminAssetRequest {
+  symbol: string;
+  name: string;
+  decimals?: number;
+  contractAddress?: string | null;
+  depositEnabled?: boolean;
+  tradingEnabled?: boolean;
+  withdrawalEnabled?: boolean;
+  withdrawalFee?: string;
+  minWithdrawal?: string;
+  dailyWithdrawalLimit?: string | null;
+}
+
+export interface UpdateAdminAssetRequest {
+  name?: string;
+  contractAddress?: string | null;
+  depositEnabled?: boolean;
+  tradingEnabled?: boolean;
+  withdrawalEnabled?: boolean;
+  withdrawalFee?: string;
+  minWithdrawal?: string;
+  dailyWithdrawalLimit?: string | null;
+}
+
+export interface CreateAdminMarketRequest {
+  baseAssetSymbol: string;
+  quoteAssetSymbol: string;
+  pricePrecision?: number;
+  quantityPrecision?: number;
+  tickSize: string;
+  stepSize: string;
+  minQuantity: string;
+  minNotional?: string;
+  makerFeeRate?: string;
+  takerFeeRate?: string;
+}
+
+export interface UpdateAdminMarketRequest {
+  pricePrecision?: number;
+  quantityPrecision?: number;
+  minQuantity?: string;
+  minNotional?: string;
+  makerFeeRate?: string;
+  takerFeeRate?: string;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  adminUserId: string;
+  adminEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  reason: string | null;
   createdAt: string;
 }
 
