@@ -1,18 +1,24 @@
-import { config } from 'dotenv';
-import { resolve } from 'path';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-config({ path: resolve(__dirname, '../.env') });
+const rootEnvPath = resolve(__dirname, '../.env');
+if (existsSync(rootEnvPath)) {
+  process.loadEnvFile(rootEnvPath);
+}
 
 import bcrypt from 'bcrypt';
 import {
   PrismaClient,
   UserRole,
   TradingPairStatus,
+  LedgerEntryType,
+  LedgerBalanceType,
 } from '../apps/backend/src/generated/prisma';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { Decimal } from 'decimal.js';
 import Redis from 'ioredis';
+import { v7 as uuidv7 } from 'uuid';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const adapter = new PrismaPg(pool);
@@ -31,26 +37,29 @@ async function main() {
     throw new Error('Assets or BTC_USDT pair not found in database');
   }
 
-  const hashedPassword = await bcrypt.hash('123456', 10);
+  const mmPassword = process.env.BOT_MM_PASSWORD || '123456';
+  const takerPassword = process.env.BOT_TAKER_PASSWORD || '123456';
+  const mmHash = await bcrypt.hash(mmPassword, 10);
+  const takerHash = await bcrypt.hash(takerPassword, 10);
 
   // 1. Create or update bot users
   const mmBot = await prisma.user.upsert({
-    where: { email: 'mm-bot@haucex.com' },
-    update: { passwordHash: hashedPassword },
+    where: { email: process.env.BOT_MM_EMAIL || 'mm-bot@haucex.com' },
+    update: { passwordHash: mmHash },
     create: {
-      email: 'mm-bot@haucex.com',
-      passwordHash: hashedPassword,
+      email: process.env.BOT_MM_EMAIL || 'mm-bot@haucex.com',
+      passwordHash: mmHash,
       fullName: 'Market Maker Bot',
       role: UserRole.USER,
     },
   });
 
   const takerBot = await prisma.user.upsert({
-    where: { email: 'taker-bot@haucex.com' },
-    update: { passwordHash: hashedPassword },
+    where: { email: process.env.BOT_TAKER_EMAIL || 'taker-bot@haucex.com' },
+    update: { passwordHash: takerHash },
     create: {
-      email: 'taker-bot@haucex.com',
-      passwordHash: hashedPassword,
+      email: process.env.BOT_TAKER_EMAIL || 'taker-bot@haucex.com',
+      passwordHash: takerHash,
       fullName: 'Taker Trading Bot',
       role: UserRole.USER,
     },
@@ -58,93 +67,118 @@ async function main() {
 
   const alice = await prisma.user.findUnique({ where: { email: 'alice@haucex.com' } });
   const bob = await prisma.user.findUnique({ where: { email: 'bob@haucex.com' } });
+  const treasury = await prisma.user.findUnique({ where: { email: 'treasury@haucex.com' } });
 
   console.log(`Bot users ensured: mm-bot (${mmBot.id}), taker-bot (${takerBot.id})`);
 
-  // 2. Clear old orders, trades, outbox events, processed events
-  console.log('Cleaning up old orders, trades and outbox events...');
+  // 2. Clear old orders, trades, outbox, processed events, and ledger entries cleanly
+  console.log('Cleaning up old orders, trades, ledger entries, and outbox events...');
   await prisma.trade.deleteMany({});
   await prisma.order.deleteMany({});
   await prisma.outboxEvent.deleteMany({});
   await prisma.processedEvent.deleteMany({});
+  await prisma.ledgerEntry.deleteMany({});
 
-  // 3. Setup wallets with ample balances
+  // 3. Setup wallets with ample balances + reconciled INITIAL_BALANCE ledger entries
   const targetWallets = [
     { user: mmBot, btc: '200', usdt: '10000000' },
     { user: takerBot, btc: '200', usdt: '10000000' },
     ...(alice ? [{ user: alice, btc: '50', usdt: '1000000' }] : []),
     ...(bob ? [{ user: bob, btc: '50', usdt: '1000000' }] : []),
+    ...(treasury ? [{ user: treasury, btc: '0', usdt: '1000000' }] : []),
   ];
 
   for (const item of targetWallets) {
-    await prisma.wallet.upsert({
-      where: { userId_assetId: { userId: item.user.id, assetId: btc.id } },
-      update: { availableBalance: new Decimal(item.btc), lockedBalance: new Decimal('0') },
-      create: { userId: item.user.id, assetId: btc.id, availableBalance: new Decimal(item.btc), lockedBalance: new Decimal('0') },
-    });
+    const assetsToFund = [
+      { asset: btc, amount: new Decimal(item.btc) },
+      { asset: usdt, amount: new Decimal(item.usdt) },
+    ];
 
-    await prisma.wallet.upsert({
-      where: { userId_assetId: { userId: item.user.id, assetId: usdt.id } },
-      update: { availableBalance: new Decimal(item.usdt), lockedBalance: new Decimal('0') },
-      create: { userId: item.user.id, assetId: usdt.id, availableBalance: new Decimal(item.usdt), lockedBalance: new Decimal('0') },
-    });
+    for (const { asset, amount } of assetsToFund) {
+      const wallet = await prisma.wallet.upsert({
+        where: { userId_assetId: { userId: item.user.id, assetId: asset.id } },
+        update: { availableBalance: amount, lockedBalance: new Decimal('0') },
+        create: {
+          userId: item.user.id,
+          assetId: asset.id,
+          availableBalance: amount,
+          lockedBalance: new Decimal('0'),
+        },
+      });
+
+      if (amount.gt(0)) {
+        await prisma.ledgerEntry.create({
+          data: {
+            walletId: wallet.id,
+            userId: item.user.id,
+            assetId: asset.id,
+            entryType: LedgerEntryType.INITIAL_BALANCE,
+            balanceType: LedgerBalanceType.AVAILABLE,
+            amount,
+            beforeBalance: new Decimal('0'),
+            afterBalance: amount,
+            referenceType: 'SYSTEM',
+            referenceId: item.user.id,
+            operationId: uuidv7(),
+          },
+        });
+      }
+    }
   }
-  console.log('Wallets funded successfully.');
+  console.log('Wallets and ledger entries funded cleanly.');
 
-  // 4. Reset sequences in DB
-  const safeId = pair.id.replace(/-/g, '_');
-  await prisma.$executeRawUnsafe(`
-    CREATE SEQUENCE IF NOT EXISTS order_seq_${safeId} START 1;
-    CREATE SEQUENCE IF NOT EXISTS cmd_seq_${safeId} START 1;
-    ALTER SEQUENCE order_seq_${safeId} RESTART WITH 1;
-    ALTER SEQUENCE cmd_seq_${safeId} RESTART WITH 1;
-  `);
+  // 4. Reset sequences for all trading pairs in DB
+  const pairs = await prisma.tradingPair.findMany();
+  for (const p of pairs) {
+    const safeId = p.id.replace(/-/g, '_');
+    await prisma.$executeRawUnsafe(`
+      CREATE SEQUENCE IF NOT EXISTS order_seq_${safeId} START 1;
+      CREATE SEQUENCE IF NOT EXISTS cmd_seq_${safeId} START 1;
+      ALTER SEQUENCE order_seq_${safeId} RESTART WITH 1;
+      ALTER SEQUENCE cmd_seq_${safeId} RESTART WITH 1;
+    `);
 
-  await prisma.orderSequence.upsert({
-    where: { tradingPairId: pair.id },
-    update: { lastValue: 0 },
-    create: { tradingPairId: pair.id, lastValue: 0 },
-  });
+    await prisma.orderSequence.upsert({
+      where: { tradingPairId: p.id },
+      update: { lastValue: 0 },
+      create: { tradingPairId: p.id, lastValue: 0 },
+    });
 
-  await prisma.engineCommandSequence.upsert({
-    where: { tradingPairId: pair.id },
-    update: { lastValue: 0 },
-    create: { tradingPairId: pair.id, lastValue: 0 },
-  });
-  console.log(`Sequences reset for pair ${pair.symbol}`);
+    await prisma.engineCommandSequence.upsert({
+      where: { tradingPairId: p.id },
+      update: { lastValue: 0 },
+      create: { tradingPairId: p.id, lastValue: 0 },
+    });
 
-  // 5. Reset Redis streams and caches
-  console.log('Flushing Redis streams and orderbook caches...');
-  await redis.del(
+    await prisma.tradingPair.update({
+      where: { id: p.id },
+      data: { status: TradingPairStatus.RECOVERING },
+    });
+    console.log(`Sequences reset and status set to RECOVERING for ${p.symbol}`);
+  }
+
+  // 5. Flush Redis streams, engine snapshots, orderbook caches, and sequence keys
+  console.log('Flushing Redis streams, engine snapshots, and orderbook caches...');
+  const keysToDelete = new Set<string>([
     'stream:engine:commands',
     'stream:engine:events',
     'stream:market:events',
     'stream:dead-letter',
-    `cache:orderbook:${pair.symbol}`,
-    `cache:orderbook:${pair.id}`
-  );
-
-  const obKeys = await redis.keys('cache:orderbook:*');
-  if (obKeys.length > 0) {
-    await redis.del(...obKeys);
+    'engine:snapshot:v1',
+  ]);
+  for (const pattern of ['cache:orderbook:*', 'seq:*', 'engine:snapshot:*']) {
+    const matched = await redis.keys(pattern);
+    for (const k of matched) keysToDelete.add(k);
   }
-  const seqKeys = await redis.keys('seq:*');
-  if (seqKeys.length > 0) {
-    await redis.del(...seqKeys);
+  if (keysToDelete.size > 0) {
+    await redis.del(...Array.from(keysToDelete));
   }
-
-  // 6. Set trading pair status to RECOVERING so OpenMarketBootstrapService triggers OpenMarket
-  await prisma.tradingPair.update({
-    where: { id: pair.id },
-    data: { status: TradingPairStatus.RECOVERING },
-  });
-  console.log(`Trading pair ${pair.symbol} status set to RECOVERING.`);
 
   await redis.quit();
   await prisma.$disconnect();
   await pool.end();
 
-  console.log('--- Setup Complete! Ready to launch services ---');
+  console.log('--- Setup Complete! Restart matching-engine, backend-api, and backend-worker before starting pnpm bot ---');
 }
 
 main().catch((err) => {
