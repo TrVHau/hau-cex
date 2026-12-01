@@ -116,6 +116,14 @@ Default endpoints:
 - **API Metrics**: http://localhost:3000/api/v1/metrics
 - **Engine Metrics**: http://localhost:9100/metrics
 
+Start the optional monitoring stack (**Prometheus** + **Grafana** with auto-provisioned `HAU-CEX Overview` dashboard):
+
+```bash
+docker compose --profile monitoring up -d
+# Prometheus: http://localhost:9090
+# Grafana:    http://localhost:3001 (admin / admin, or anonymous viewer)
+```
+
 ---
 
 ## Demo Accounts & Liquidity Bot
@@ -163,7 +171,16 @@ pnpm build:web && pnpm lint:web
 # 5. Backend End-to-End suite (requires running Postgres, Redis, Engine & Worker)
 pnpm test:e2e:backend
 
-# 6. Double-entry financial ledger reconciliation
+# 6. Matching engine micro-benchmarks & API load benchmark
+pnpm bench:engine
+pnpm bench:load --mode=read --vus=4 --duration=10
+pnpm bench:load --mode=mixed --vus=8 --duration=10
+# Stress rate-limit saturation test (pushes past 600 req/min/route/IP guard):
+# pnpm bench:load --mode=read --vus=10 --duration=8 --read-delay-ms=0
+# Or run k6 via Docker:
+# docker run --rm --network host -v "$PWD/tests/load:/scripts:ro" grafana/k6 run /scripts/k6-spot-load.js
+
+# 7. Double-entry financial ledger reconciliation
 cd apps/backend && NODE_PATH="$PWD/node_modules" ./node_modules/.bin/tsx ../../scripts/reconcile.ts --skip-chain
 ```
 

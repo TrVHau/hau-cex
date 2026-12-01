@@ -19,6 +19,8 @@
     "test:e2e:backend": "pnpm --filter @hau-cex/backend test:e2e",
     "dev:engine": "cd services/matching-engine && go run ./cmd/engine/main.go",
     "test:engine": "cd services/matching-engine && go test ./...",
+    "bench:engine": "cd services/matching-engine && go test -run=^$ -bench=. -benchmem ./internal/pair",
+    "bench:load": "pnpm --filter @hau-cex/backend exec tsx ../../scripts/benchmark-load.ts",
     "infra:up": "docker compose up -d",
     "infra:build": "docker compose up -d --build",
     "infra:down": "docker compose down",

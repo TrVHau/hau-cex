@@ -365,10 +365,12 @@ func (c *Customer) dispatch(
 	ctx context.Context,
 	msg redis.XMessage,
 ) error {
+	cmdStart := time.Now()
 	events, err := c.executeCommand(msg)
 	if err != nil {
 		return err
 	}
+	metrics.Global.ObserveCommandDuration(time.Since(cmdStart))
 
 	// Complete publish + ACK with a bounded detached context so SIGTERM does not split state & stream ACK
 	ioCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
