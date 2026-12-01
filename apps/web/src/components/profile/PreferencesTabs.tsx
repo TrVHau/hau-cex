@@ -1,4 +1,5 @@
 import { Bell, Settings } from 'lucide-react';
+import { useI18n } from '../../lib/i18nContext';
 import type { UserPreferences } from '../../types';
 
 interface PreferenceTabProps {
@@ -8,6 +9,7 @@ interface PreferenceTabProps {
 }
 
 export function NotificationsTab({ preferences, savedMsg, onSavePref }: PreferenceTabProps) {
+  const { t } = useI18n();
   const notifOrders = preferences?.notifOrders ?? true;
   const notifSecurity = preferences?.notifSecurity ?? true;
   const notifNewsletter = preferences?.notifNewsletter ?? false;
@@ -17,20 +19,20 @@ export function NotificationsTab({ preferences, savedMsg, onSavePref }: Preferen
       <div className="flex items-center justify-between border-b border-[#232933] pb-3">
         <div className="flex items-center gap-2 text-sm font-bold text-white">
           <Bell className="w-4 h-4 text-[#f5b642]" />
-          Notification Preferences
+          {t('profile.notifTitle')}
         </div>
         {savedMsg && <span className="text-xs text-[#0ecb81] font-semibold">{savedMsg}</span>}
       </div>
       <p className="text-xs text-[#848e9c]">
-        Cài đặt được lưu trực tiếp lên tài khoản của bạn.
+        {t('profile.notifSyncNote')}
       </p>
 
       <div className="space-y-3">
         <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
           <div>
-            <div className="text-xs font-semibold text-white">Order Executions</div>
+            <div className="text-xs font-semibold text-white">{t('profile.notifOrdersTitle')}</div>
             <div className="text-[11px] text-[#848e9c]">
-              Notify immediately when your limit orders fill or execute
+              {t('profile.notifOrdersDesc')}
             </div>
           </div>
           <input
@@ -43,9 +45,9 @@ export function NotificationsTab({ preferences, savedMsg, onSavePref }: Preferen
 
         <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
           <div>
-            <div className="text-xs font-semibold text-white">Security &amp; Password Changes</div>
+            <div className="text-xs font-semibold text-white">{t('profile.notifSecurityTitle')}</div>
             <div className="text-[11px] text-[#848e9c]">
-              Critical security alerts whenever passwords, 2FA, or API keys are modified
+              {t('profile.notifSecurityDesc')}
             </div>
           </div>
           <input
@@ -58,9 +60,9 @@ export function NotificationsTab({ preferences, savedMsg, onSavePref }: Preferen
 
         <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
           <div>
-            <div className="text-xs font-semibold text-white">System Announcements</div>
+            <div className="text-xs font-semibold text-white">{t('profile.notifSystemTitle')}</div>
             <div className="text-[11px] text-[#848e9c]">
-              Product releases, market listings, and platform maintenance updates
+              {t('profile.notifSystemDesc')}
             </div>
           </div>
           <input
@@ -80,8 +82,8 @@ export function SystemPreferencesTab({
   savedMsg,
   onSavePref,
 }: PreferenceTabProps) {
+  const { language, setLanguage, t } = useI18n();
   const prefCurrency = preferences?.baseCurrency ?? 'USDT';
-  const prefLang = preferences?.language ?? 'en';
   const prefConfirmOrder = preferences?.confirmOrder ?? true;
 
   return (
@@ -89,14 +91,16 @@ export function SystemPreferencesTab({
       <div className="flex items-center justify-between border-b border-[#232933] pb-3">
         <div className="flex items-center gap-2 text-sm font-bold text-white">
           <Settings className="w-4 h-4 text-[#f5b642]" />
-          System &amp; Trading Preferences
+          {t('profile.sysPrefTitle')}
         </div>
         {savedMsg && <span className="text-xs text-[#0ecb81] font-semibold">{savedMsg}</span>}
       </div>
 
       <div className="space-y-4 text-xs">
         <div>
-          <label className="block text-[#848e9c] mb-1.5 font-medium">Base Display Currency</label>
+          <label className="block text-[#848e9c] mb-1.5 font-medium">
+            {t('profile.baseCurrencyLabel')}
+          </label>
           <select
             value={prefCurrency}
             onChange={(e) =>
@@ -111,22 +115,29 @@ export function SystemPreferencesTab({
         </div>
 
         <div>
-          <label className="block text-[#848e9c] mb-1.5 font-medium">Interface Language</label>
+          <label className="block text-[#848e9c] mb-1.5 font-medium">
+            {t('profile.languageLabel')}
+          </label>
           <select
-            value={prefLang}
-            onChange={(e) => onSavePref({ language: e.target.value as 'en' | 'vi' })}
+            value={language}
+            onChange={(e) => {
+              const nextLang = e.target.value as 'en' | 'vi';
+              setLanguage(nextLang, { persist: false });
+              onSavePref({ language: nextLang });
+            }}
             className="bg-[#1b2028] border border-[#282f3c] text-white rounded-lg p-2.5 w-full outline-none"
           >
             <option value="en">English (US)</option>
             <option value="vi">Tiếng Việt (Vietnamese)</option>
           </select>
+          <p className="text-[11px] text-[#5e6673] mt-1">{t('profile.languageHint')}</p>
         </div>
 
         <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
           <div>
-            <div className="text-xs font-semibold text-white">Order Placement Confirmation</div>
+            <div className="text-xs font-semibold text-white">{t('profile.confirmOrderPrefTitle')}</div>
             <div className="text-[11px] text-[#848e9c]">
-              Save preference for explicit confirmation before order submission
+              {t('profile.confirmOrderPrefDesc')}
             </div>
           </div>
           <input

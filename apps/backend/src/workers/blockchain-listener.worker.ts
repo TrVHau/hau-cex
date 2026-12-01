@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ethers } from 'ethers';
 import { Redis } from 'ioredis';
+import { queryLogsChunked } from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -15,24 +16,52 @@ const VAULT_ABI = [
 ];
 
 const BLOCKCHAIN_EVENTS_STREAM = 'stream:blockchain:events';
+const DEFAULT_POLL_INTERVAL_MS = 5000;
+const DEFAULT_LOG_CHUNK_SIZE = 500;
+const REORG_LOOKBACK_BLOCKS = 12;
 const BACKFILL_LOOKBACK_BLOCKS = 50;
-const INITIAL_LOOKBACK_BLOCKS = 1000;
+const INITIAL_LOOKBACK_BLOCKS = 100;
+const MAX_SEEN_CACHE = 5000;
 
 @Injectable()
 export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BlockchainListenerWorker.name);
+  private readonly seenEvents = new Set<string>();
   private provider: ethers.JsonRpcProvider | null = null;
   private vault: ethers.Contract | null = null;
   private running = false;
+  private loopPromise: Promise<void> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
   ) {}
 
+  private get chainId(): bigint {
+    return BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
+  }
+
+  private get logChunkSize(): number {
+    return Math.max(
+      1,
+      Number(
+        process.env['BLOCKCHAIN_LOG_CHUNK_SIZE'] ?? DEFAULT_LOG_CHUNK_SIZE,
+      ) || DEFAULT_LOG_CHUNK_SIZE,
+    );
+  }
+
+  private get pollIntervalMs(): number {
+    return Math.max(
+      1000,
+      Number(
+        process.env['BLOCKCHAIN_POLL_INTERVAL_MS'] ?? DEFAULT_POLL_INTERVAL_MS,
+      ) || DEFAULT_POLL_INTERVAL_MS,
+    );
+  }
+
   onModuleInit(): void {
-    const rpcUrl = process.env['BLOCKCHAIN_RPC_URL'];
-    const vaultAddress = process.env['EXCHANGE_VAULT_ADDRESS'];
+    const rpcUrl = process.env['BLOCKCHAIN_RPC_URL']?.trim();
+    const vaultAddress = process.env['EXCHANGE_VAULT_ADDRESS']?.trim();
 
     if (!rpcUrl || !vaultAddress) {
       this.logger.warn(
@@ -45,22 +74,63 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
     this.provider = new ethers.JsonRpcProvider(rpcUrl);
     this.vault = new ethers.Contract(vaultAddress, VAULT_ABI, this.provider);
 
-    void this.vault.on(
-      'Deposited',
-      (...args: unknown[]) => void this.handleDeposited(...args),
-    );
-
-    void this.backfillMissedEvents();
+    // Cursor-based block polling works reliably on public HTTP RPCs without eth_newFilter expiry.
+    this.loopPromise = this.pollLoop();
 
     this.logger.log(
-      `Blockchain listener started, vault=${vaultAddress} rpc=${rpcUrl}`,
+      `Blockchain listener started, chainId=${this.chainId} vault=${vaultAddress} rpc=${rpcUrl}`,
     );
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     this.running = false;
-    void this.vault?.removeAllListeners();
+    await Promise.race([
+      this.loopPromise ?? Promise.resolve(),
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    ]);
     this.provider?.destroy();
+  }
+
+  private async pollLoop(): Promise<void> {
+    while (this.running) {
+      await this.backfillMissedEvents();
+      if (!this.running) break;
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, this.pollIntervalMs),
+      );
+    }
+  }
+
+  private async resolveStartBlock(latestBlock: number): Promise<number> {
+    const cursorKey = `blockchain:last_scanned_block:${this.chainId}`;
+    const storedCursor = await this.redis.get(cursorKey).catch(() => null);
+    if (storedCursor !== null) {
+      const parsed = Number(storedCursor);
+      if (Number.isInteger(parsed) && parsed >= 0) {
+        return Math.max(0, parsed - REORG_LOOKBACK_BLOCKS);
+      }
+    }
+
+    const maxBlockRow = await this.prisma.deposit.aggregate({
+      where: { chainId: this.chainId, blockNumber: { not: null } },
+      _max: { blockNumber: true },
+    });
+    if (maxBlockRow._max.blockNumber !== null) {
+      return Math.max(
+        0,
+        Number(maxBlockRow._max.blockNumber) - BACKFILL_LOOKBACK_BLOCKS,
+      );
+    }
+
+    const envStart = process.env['BLOCKCHAIN_START_BLOCK']?.trim();
+    if (envStart) {
+      const parsed = Number(envStart);
+      if (Number.isInteger(parsed) && parsed >= 0) {
+        return Math.min(latestBlock, parsed);
+      }
+    }
+
+    return Math.max(0, latestBlock - INITIAL_LOOKBACK_BLOCKS);
   }
 
   async backfillMissedEvents(): Promise<void> {
@@ -68,29 +138,20 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
 
     try {
       const latestBlock = await this.provider.getBlockNumber();
-      const maxBlockRow = await this.prisma.deposit.aggregate({
-        _max: { blockNumber: true },
-      });
-
-      const fromBlock =
-        maxBlockRow._max.blockNumber !== null
-          ? Math.max(
-              0,
-              Number(maxBlockRow._max.blockNumber) - BACKFILL_LOOKBACK_BLOCKS,
-            )
-          : Math.max(0, latestBlock - INITIAL_LOOKBACK_BLOCKS);
-
+      const fromBlock = await this.resolveStartBlock(latestBlock);
       if (fromBlock > latestBlock) return;
 
       const filter = this.vault.filters.Deposited();
-      const events = await this.vault.queryFilter(
+      const events = await queryLogsChunked(
+        this.vault,
         filter,
         fromBlock,
         latestBlock,
+        this.logChunkSize,
       );
       if (events.length > 0) {
         this.logger.log(
-          `Backfilling ${events.length} Deposited event(s) from block ${fromBlock} to ${latestBlock}`,
+          `Scanning ${events.length} Deposited event(s) from block ${fromBlock} to ${latestBlock}`,
         );
       }
 
@@ -111,34 +172,28 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
           },
         );
       }
+
+      const cursorKey = `blockchain:last_scanned_block:${this.chainId}`;
+      await this.redis
+        .set(cursorKey, String(latestBlock))
+        .catch(() => undefined);
     } catch (err) {
-      this.logger.error('Failed to backfill missed Deposited events', err);
+      this.logger.error('Failed to scan Deposited events', err);
     }
   }
 
-  private async handleDeposited(...args: unknown[]): Promise<void> {
-    if (!this.running) return;
-
-    // ethers v6: last arg is EventLog, before it are decoded params
-    const event = args[args.length - 1] as ethers.EventLog;
-    if (event.removed) return;
-    const accountReference = args[0] as string;
-    const depositor = args[1] as string;
-    const token = args[2] as string;
-    const amount = args[3] as bigint;
-
-    await this.processDepositedEvent(
-      accountReference,
-      depositor,
-      token,
-      amount,
-      {
-        transactionHash: event.transactionHash,
-        index: event.index,
-        blockNumber: event.blockNumber,
-        blockHash: event.blockHash,
-      },
-    );
+  private markAndCheckSeen(
+    txHash: string,
+    index: number,
+    blockHash: string,
+  ): boolean {
+    const dedupKey = `${txHash.toLowerCase()}:${index}:${blockHash.toLowerCase()}`;
+    if (this.seenEvents.has(dedupKey)) return true;
+    if (this.seenEvents.size >= MAX_SEEN_CACHE) {
+      this.seenEvents.clear();
+    }
+    this.seenEvents.add(dedupKey);
+    return false;
   }
 
   private async processDepositedEvent(
@@ -154,8 +209,17 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
     },
   ): Promise<void> {
     if (!this.running || amount <= 0n) return;
+    if (
+      this.markAndCheckSeen(
+        eventMeta.transactionHash,
+        eventMeta.index,
+        eventMeta.blockHash,
+      )
+    ) {
+      return;
+    }
 
-    const chainId = BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
+    const chainId = this.chainId;
 
     this.logger.log(
       `Deposited event: ref=${accountReference} depositor=${depositor} token=${token} amount=${amount}`,

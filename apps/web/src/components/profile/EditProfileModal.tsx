@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Edit3, CheckCircle2, X } from 'lucide-react';
 import { useUpdateProfile } from '../../hooks/useAuth';
 import { Button } from '../ui';
+import { useI18n } from '../../lib/i18nContext';
 
 interface EditProfileModalProps {
   currentFullName: string;
@@ -10,6 +11,7 @@ interface EditProfileModalProps {
 }
 
 export function EditProfileModal({ currentFullName, email, onClose }: EditProfileModalProps) {
+  const { t } = useI18n();
   const updateProfileMutation = useUpdateProfile();
   const [fullNameInput, setFullNameInput] = useState(currentFullName);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
@@ -18,7 +20,7 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
     e.preventDefault();
     try {
       await updateProfileMutation.mutateAsync({ fullName: fullNameInput });
-      setProfileSuccess('Profile updated successfully!');
+      setProfileSuccess(t('profile.editProfileSuccess'));
       setTimeout(() => {
         onClose();
       }, 1200);
@@ -36,8 +38,8 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
               <Edit3 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">Edit Profile</h3>
-              <p className="text-[11px] text-[#848e9c]">Update your display name</p>
+              <h3 className="text-base font-bold text-white">{t('profile.editProfile')}</h3>
+              <p className="text-[11px] text-[#848e9c]">{t('profile.editProfileSubtitle')}</p>
             </div>
           </div>
           <button
@@ -58,13 +60,13 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
 
           <div>
             <label className="block text-xs font-medium text-[#848e9c] mb-1.5">
-              Full Name / Display Name
+              {t('profile.fullNameLabel')}
             </label>
             <input
               type="text"
               value={fullNameInput}
               onChange={(e) => setFullNameInput(e.target.value)}
-              placeholder="e.g. Alice Nguyen"
+              placeholder={t('profile.namePlaceholder')}
               maxLength={100}
               className="w-full bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-2.5 px-3 text-xs text-white outline-none transition-colors"
             />
@@ -72,7 +74,7 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
 
           <div>
             <label className="block text-xs font-medium text-[#848e9c] mb-1.5">
-              Email Address
+              {t('profile.emailLabel')}
             </label>
             <input
               type="email"
@@ -81,7 +83,7 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
               className="w-full bg-[#171a21] border border-[#232933] rounded-lg py-2.5 px-3 text-xs text-[#5e6673] cursor-not-allowed outline-none"
             />
             <span className="text-[10px] text-[#5e6673] mt-1 block">
-              Email address cannot be changed directly for security compliance.
+              {t('profile.emailImmutableNote')}
             </span>
           </div>
 
@@ -93,7 +95,7 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
               onClick={onClose}
               className="cursor-pointer text-xs"
             >
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
@@ -102,7 +104,7 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
               disabled={updateProfileMutation.isPending}
               className="cursor-pointer text-xs font-bold"
             >
-              {updateProfileMutation.isPending ? 'Saving...' : 'Save Changes'}
+              {updateProfileMutation.isPending ? t('common.saving') : t('profile.saveChanges')}
             </Button>
           </div>
         </form>

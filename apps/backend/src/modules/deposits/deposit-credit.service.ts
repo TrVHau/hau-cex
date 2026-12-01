@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { Prisma } from '../../generated/prisma';
-import { v7 as uuidv7 } from 'uuid';
-import { MARKET_EVENTS_STREAM } from '../../common';
+import {
+  enqueuePrivateOutboxEvent,
+  enqueueWalletSnapshotById,
+} from '../../common';
 
 const CONSUMER_NAME = 'deposit-credit-v1';
 
@@ -117,28 +119,22 @@ export class DepositCreditService {
           WHERE id = ${depositId}::uuid
         `;
 
-        // 8. Outbox DepositUpdated event → published to MARKET_EVENTS_STREAM
-        // so MarketEventsConsumerService can forward it via WebSocket to the user.
-        // BUG-03 fix: use constant instead of hardcoded string to match actual consumer
-        await tx.outboxEvent.create({
-          data: {
-            messageId: uuidv7(),
-            version: 1,
-            correlationId: depositId,
-            streamName: MARKET_EVENTS_STREAM,
-            messageType: 'DepositUpdated',
-            partitionKey: dep.user_id,
-            occurredAt: new Date(),
-            payload: {
-              depositId,
-              userId: dep.user_id,
-              assetId: dep.asset_id,
-              amount: amount.toFixed(18),
-              status: 'CREDITED',
-              creditedAt: new Date().toISOString(),
-            },
+        // 8. Outbox DepositUpdated + WalletUpdated events → published to MARKET_EVENTS_STREAM
+        // so MarketEventsConsumerService can forward them via WebSocket to the user.
+        await enqueuePrivateOutboxEvent(tx, {
+          messageType: 'DepositUpdated',
+          userId: dep.user_id,
+          correlationId: depositId,
+          payload: {
+            depositId,
+            userId: dep.user_id,
+            assetId: dep.asset_id,
+            amount: amount.toFixed(18),
+            status: 'CREDITED',
+            creditedAt: new Date().toISOString(),
           },
         });
+        await enqueueWalletSnapshotById(tx, wallet.id);
 
         // 9. Mark processedEvent for idempotency
         await tx.processedEvent.create({

@@ -1,0 +1,481 @@
+package pair
+
+import (
+	"testing"
+
+	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
+	"github.com/TrVHau/hau-cex/services/matching-engine/internal/message"
+	"github.com/TrVHau/hau-cex/services/matching-engine/internal/orderbook"
+)
+
+func openReadyTestPair() *PairEngine {
+	eng := &PairEngine{
+		PairID: "pair-p4",
+		Market: "BTC_USDT",
+		State:  StateRecovering,
+	}
+	eng.HandleOpenMarket(message.OpenMarketCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		StepSize:      fixed.MustParse("0.00001"),
+	}, 1)
+	return eng
+}
+
+func TestOcoLimitFillCancelsPairedStopOrder(t *testing.T) {
+	eng := openReadyTestPair()
+
+	events := eng.HandlePlaceOco(message.PlaceOcoCommand{
+		TradingPairID:      "pair-p4",
+		Market:             "BTC_USDT",
+		OcoGroupID:         "oco-1",
+		UserID:             "seller-1",
+		Side:               orderbook.Sell,
+		Quantity:           fixed.MustParse("1.0"),
+		LimitOrderID:       "oco-limit-1",
+		LimitPrice:         fixed.MustParse("70000"),
+		LimitTimeInForce:   "GTC",
+		LimitOrderSequence: 1,
+		StopOrderID:        "oco-stop-1",
+		StopPrice:          fixed.MustParse("58000"),
+		StopLimitPrice:     fixed.MustParse("57500"),
+		StopOrderSequence:  2,
+	}, 2)
+
+	var hasOpened, hasTriggerPending bool
+	for _, ev := range events {
+		if ev.MessageType == "OrderOpened" {
+			hasOpened = true
+		}
+		if ev.MessageType == "OrderTriggerPending" {
+			hasTriggerPending = true
+		}
+	}
+	if !hasOpened || !hasTriggerPending {
+		t.Fatalf("expected OrderOpened + OrderTriggerPending, got %+v", events)
+	}
+
+	// Buyer fills oco-limit-1 completely @ 70000
+	fillEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "buyer-1",
+		UserID:        "buyer-u",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("70000"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 3,
+	}, 3)
+
+	var stopCancelled bool
+	for _, ev := range fillEvents {
+		if ev.MessageType == "OrderCancelled" {
+			p := ev.Payload.(OrderCancelledPayload)
+			if p.OrderID == "oco-stop-1" && p.ReasonCode == "OCO_PAIRED_FILLED" {
+				stopCancelled = true
+			}
+		}
+	}
+	if !stopCancelled || len(eng.StopOrders) != 0 {
+		t.Fatalf("expected paired stop order cancelled with OCO_PAIRED_FILLED; stopCancelled=%v remainingStopOrders=%d", stopCancelled, len(eng.StopOrders))
+	}
+}
+
+func TestOcoPartialFillSyncsAndTriggersStopLeg(t *testing.T) {
+	eng := openReadyTestPair()
+
+	eng.HandlePlaceOco(message.PlaceOcoCommand{
+		TradingPairID:      "pair-p4",
+		Market:             "BTC_USDT",
+		OcoGroupID:         "oco-2",
+		UserID:             "seller-1",
+		Side:               orderbook.Sell,
+		Quantity:           fixed.MustParse("1.0"),
+		LimitOrderID:       "oco-limit-2",
+		LimitPrice:         fixed.MustParse("70000"),
+		LimitTimeInForce:   "GTC",
+		LimitOrderSequence: 1,
+		StopOrderID:        "oco-stop-2",
+		StopPrice:          fixed.MustParse("58000"),
+		StopLimitPrice:     fixed.MustParse("57500"),
+		StopOrderSequence:  2,
+	}, 2)
+
+	// Buyer partially fills 0.4 BTC of oco-limit-2 @ 70000
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "partial-buy",
+		UserID:        "buyer-u",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("70000"),
+		Quantity:      fixed.MustParse("0.4"),
+		OrderSequence: 3,
+	}, 3)
+
+	if len(eng.StopOrders) != 1 || eng.StopOrders[0].RemainingQuantity.Cmp(fixed.MustParse("0.6")) != 0 {
+		t.Fatalf("expected synced stop order remaining qty 0.6, got %+v", eng.StopOrders)
+	}
+
+	// Maker puts resting bid @ 58000 and another user hits it, triggering oco-stop-2
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "bid-trigger-liq",
+		UserID:        "buyer-2",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("58000"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 4,
+	}, 4)
+
+	trigEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "market-push-down",
+		UserID:        "seller-2",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("58000"),
+		Quantity:      fixed.MustParse("0.2"),
+		OrderSequence: 5,
+	}, 5)
+
+	var limitCancelledIdx, stopTriggeredIdx int = -1, -1
+	var syncedTriggeredQty string
+	seenMatchIDs := make(map[string]struct{})
+	tradeCount := 0
+	for idx, ev := range trigEvents {
+		if ev.MessageType == "TradeCreated" {
+			p := ev.Payload.(TradeCreatedPayload)
+			if _, dup := seenMatchIDs[p.EngineMatchID]; dup {
+				t.Fatalf("duplicate EngineMatchID %s across cascaded trigger", p.EngineMatchID)
+			}
+			seenMatchIDs[p.EngineMatchID] = struct{}{}
+			tradeCount++
+		}
+		if ev.MessageType == "OrderCancelled" {
+			p := ev.Payload.(OrderCancelledPayload)
+			if p.OrderID == "oco-limit-2" && p.ReasonCode == "OCO_STOP_TRIGGERED" {
+				limitCancelledIdx = idx
+			}
+		}
+		if ev.MessageType == "OrderTriggered" {
+			p := ev.Payload.(OrderTriggeredPayload)
+			if p.OrderID == "oco-stop-2" {
+				stopTriggeredIdx = idx
+				syncedTriggeredQty = p.SynchronizedQuantity
+			}
+		}
+	}
+	if tradeCount != 2 {
+		t.Fatalf("expected 2 unique TradeCreated events (triggering trade + triggered stop fill), got %d", tradeCount)
+	}
+
+	if limitCancelledIdx < 0 || stopTriggeredIdx < 0 || limitCancelledIdx > stopTriggeredIdx {
+		t.Fatalf("expected limit cancelled before stop triggered, got limitIdx=%d stopIdx=%d", limitCancelledIdx, stopTriggeredIdx)
+	}
+	if syncedTriggeredQty != fixed.MustParse("0.6").String() {
+		t.Fatalf("expected synchronized qty 0.6, got %s", syncedTriggeredQty)
+	}
+	if _, stillOnBook := eng.Book.ActiveOrders["oco-limit-2"]; stillOnBook {
+		t.Fatalf("expected oco-limit-2 removed from book after stop triggered")
+	}
+}
+
+func TestOcoCancelViaStopLegCancelsLimitFirst(t *testing.T) {
+	eng := openReadyTestPair()
+
+	eng.HandlePlaceOco(message.PlaceOcoCommand{
+		TradingPairID:      "pair-p4",
+		Market:             "BTC_USDT",
+		OcoGroupID:         "oco-3",
+		UserID:             "seller-1",
+		Side:               orderbook.Sell,
+		Quantity:           fixed.MustParse("0.5"),
+		LimitOrderID:       "oco-limit-3",
+		LimitPrice:         fixed.MustParse("70000"),
+		LimitTimeInForce:   "GTC",
+		LimitOrderSequence: 1,
+		StopOrderID:        "oco-stop-3",
+		StopPrice:          fixed.MustParse("58000"),
+		StopLimitPrice:     fixed.MustParse("57500"),
+		StopOrderSequence:  2,
+	}, 2)
+
+	cancelEvents := eng.HandleCancelOrder(message.CancelOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "oco-stop-3",
+		UserID:        "seller-1",
+		RequestedBy:   "USER",
+	}, 3)
+
+	if len(cancelEvents) < 2 {
+		t.Fatalf("expected at least 2 cancellation events, got %+v", cancelEvents)
+	}
+	first := cancelEvents[0].Payload.(OrderCancelledPayload)
+	second := cancelEvents[1].Payload.(OrderCancelledPayload)
+	if first.OrderID != "oco-limit-3" || first.ReasonCode != "OCO_CANCELLED" {
+		t.Fatalf("expected oco-limit-3 cancelled first with OCO_CANCELLED, got %+v", first)
+	}
+	if second.OrderID != "oco-stop-3" {
+		t.Fatalf("expected oco-stop-3 cancelled second, got %+v", second)
+	}
+}
+
+func TestTrailingStopSellRatchetsPeakAndTriggersOnPullback(t *testing.T) {
+	eng := openReadyTestPair()
+
+	// Seed resting buy liquidity across price levels to trigger trades & absorb triggered market sell
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "bid-deep",
+		UserID:        "buyer-liq",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("62000"),
+		Quantity:      fixed.MustParse("2.0"),
+		OrderSequence: 1,
+	}, 2)
+
+	// Place SELL trailing stop: activationPrice=64000, callbackRate=5% (triggers at 5% below peak)
+	pending := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID:   "pair-p4",
+		Market:          "BTC_USDT",
+		OrderID:         "trail-sell-1",
+		UserID:          "seller-trail",
+		Side:            orderbook.Sell,
+		Type:            "TRAILING_STOP",
+		Quantity:        fixed.MustParse("0.5"),
+		CallbackRate:    fixed.MustParse("5"),
+		ActivationPrice: fixed.MustParse("64000"),
+		OrderSequence:   2,
+	}, 3)
+	if len(pending) != 1 || pending[0].MessageType != "OrderTriggerPending" {
+		t.Fatalf("expected OrderTriggerPending, got %+v", pending)
+	}
+
+	// Execute trade @ 66000 (activates trailing stop & sets peak = 66000, stop = 62700)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-66000",
+		UserID:        "maker-s",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("66000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 3,
+	}, 4)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "buy-66000",
+		UserID:        "taker-b",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("66000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 4,
+	}, 5)
+
+	if len(eng.StopOrders) != 1 || eng.StopOrders[0].TrailingExtremePrice.Cmp(fixed.MustParse("66000")) != 0 {
+		t.Fatalf("expected trailing peak 66000, got %+v", eng.StopOrders)
+	}
+
+	// Trade @ 63500 (3.78% pullback < 5%) -> should NOT trigger yet
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-63500",
+		UserID:        "maker-s",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("63500"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 5,
+	}, 6)
+	noTrig := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "buy-63500",
+		UserID:        "taker-b",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("63500"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 6,
+	}, 7)
+	for _, ev := range noTrig {
+		if ev.MessageType == "OrderTriggered" {
+			t.Fatalf("did not expect trigger at 63500 above 62700 threshold")
+		}
+	}
+
+	// Trade @ 62500 (< 62700) -> MUST trigger trail-sell-1 and match against bid-deep @ 62000
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-62500",
+		UserID:        "maker-s",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("62500"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 7,
+	}, 8)
+	trigEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "buy-62500",
+		UserID:        "taker-b",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("62500"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 8,
+	}, 9)
+
+	var triggered, trailMatched bool
+	for _, ev := range trigEvents {
+		if ev.MessageType == "OrderTriggered" {
+			p := ev.Payload.(OrderTriggeredPayload)
+			if p.OrderID == "trail-sell-1" && p.TrailingExtremePrice == fixed.MustParse("66000").String() {
+				triggered = true
+			}
+		}
+		if ev.MessageType == "TradeCreated" {
+			p := ev.Payload.(TradeCreatedPayload)
+			if p.SellOrderID == "trail-sell-1" {
+				trailMatched = true
+			}
+		}
+	}
+	if !triggered || !trailMatched || len(eng.StopOrders) != 0 {
+		t.Fatalf("expected trailing stop trigger + fill; triggered=%v matched=%v remaining=%d", triggered, trailMatched, len(eng.StopOrders))
+	}
+}
+
+func TestTrailingStopBuyReboundTriggersAndMatches(t *testing.T) {
+	eng := openReadyTestPair()
+
+	// Seed initial trade @ 62000 so market reference exists, and rest ask @ 60000 for later fill
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-62000",
+		UserID:        "maker-s",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("62000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 1,
+	}, 2)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "buy-62000",
+		UserID:        "taker-b",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("62000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 2,
+	}, 3)
+
+	// Place BUY TRAILING_STOP with 5% rebound (no ActivationPrice -> activates on next trade)
+	placeEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID:      "pair-p4",
+		Market:             "BTC_USDT",
+		OrderID:            "trail-buy-1",
+		UserID:             "trail-u",
+		Side:               orderbook.Buy,
+		Type:               "TRAILING_STOP",
+		Price:              fixed.MustParse("60000"),
+		Quantity:        fixed.MustParse("0.2"),
+		CallbackRate:    fixed.MustParse("5"),
+		OrderSequence:   3,
+	}, 4)
+	if len(placeEvents) != 1 || placeEvents[0].MessageType != "OrderTriggerPending" {
+		t.Fatalf("expected OrderTriggerPending, got %+v", placeEvents)
+	}
+
+	// Price falls to 50000 -> lowest=50000, stopPrice = 50000 * 1.05 = 52500
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-50000",
+		UserID:        "maker-s",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("50000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 4,
+	}, 5)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "buy-50000",
+		UserID:        "taker-b",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("50000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 5,
+	}, 6)
+
+	if len(eng.StopOrders) != 1 || eng.StopOrders[0].TrailingExtremePrice.Cmp(fixed.MustParse("50000")) != 0 {
+		t.Fatalf("expected lowest=50000, got %+v", eng.StopOrders)
+	}
+	if eng.StopOrders[0].StopPrice.Cmp(fixed.MustParse("52500")) != 0 {
+		t.Fatalf("expected stopPrice=52500, got %s", eng.StopOrders[0].StopPrice.String())
+	}
+
+	// Rest ask @ 53000 (1.0 BTC) -> rebound trade @ 53000 >= 52500 triggers trail-buy-1 and matches
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-53000",
+		UserID:        "maker-s",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("53000"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 6,
+	}, 7)
+	reboundEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "buy-53000",
+		UserID:        "taker-b",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("53000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 7,
+	}, 8)
+
+	var triggered, matched bool
+	for _, ev := range reboundEvents {
+		if ev.MessageType == "OrderTriggered" {
+			p := ev.Payload.(OrderTriggeredPayload)
+			if p.OrderID == "trail-buy-1" && p.TrailingExtremePrice == fixed.MustParse("50000").String() {
+				triggered = true
+			}
+		}
+		if ev.MessageType == "TradeCreated" {
+			p := ev.Payload.(TradeCreatedPayload)
+			if p.BuyOrderID == "trail-buy-1" {
+				matched = true
+			}
+		}
+	}
+	if !triggered || !matched || len(eng.StopOrders) != 0 {
+		t.Fatalf("expected BUY trailing stop trigger + fill; triggered=%v matched=%v remaining=%d", triggered, matched, len(eng.StopOrders))
+	}
+}

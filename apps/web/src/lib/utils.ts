@@ -128,3 +128,27 @@ export function getDepositStatusMeta(status: DepositStatus): { label: string; cl
       return { label: status, className: 'bg-[#848e9c]/15 text-[#848e9c] border-[#848e9c]/30' };
   }
 }
+
+const VND_RATE = new Decimal(import.meta.env.VITE_VND_RATE ?? '25400');
+
+/** Quy đổi và định dạng giá trị danh mục theo tiền tệ cơ sở (USDT / USD / VND) */
+export function formatDisplayCurrency(
+  usdtAmount: string | Decimal,
+  baseCurrency: 'USDT' | 'USD' | 'VND' = 'USDT',
+): string {
+  try {
+    const val = usdtAmount instanceof Decimal ? usdtAmount : new Decimal(usdtAmount || '0');
+    if (baseCurrency === 'VND') {
+      const vnd = val.mul(VND_RATE);
+      const formatted = Number(vnd.toFixed(0)).toLocaleString('en-US');
+      return `${formatted} VND`;
+    }
+    const formatted = Number(val.toFixed(2)).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return baseCurrency === 'USD' ? `$${formatted}` : `${formatted} USDT`;
+  } catch {
+    return baseCurrency === 'USD' ? '$0.00' : baseCurrency === 'VND' ? '0 VND' : '0.00 USDT';
+  }
+}

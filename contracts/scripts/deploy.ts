@@ -60,13 +60,25 @@ async function main(hre: HardhatRuntimeEnvironment): Promise<void> {
 
   const network    = conn.networkName;
   const deployerAddr = await deployer.getAddress();
-  const balance      = await ethers.provider.getBalance(deployerAddr);
+  const [balance, networkInfo, startBlock] = await Promise.all([
+    ethers.provider.getBalance(deployerAddr),
+    ethers.provider.getNetwork(),
+    ethers.provider.getBlockNumber(),
+  ]);
+  const nativeSymbol = network.toLowerCase().includes("bsc") ? "tBNB" : "ETH";
 
   console.log("\n══════════════════════════════════════════");
-  console.log(` Network  : ${network}`);
-  console.log(` Deployer : ${deployerAddr}`);
-  console.log(` Balance  : ${ethers.formatEther(balance)} ETH`);
+  console.log(` Network     : ${network} (chainId: ${networkInfo.chainId})`);
+  console.log(` Deployer    : ${deployerAddr}`);
+  console.log(` Balance     : ${ethers.formatEther(balance)} ${nativeSymbol}`);
+  console.log(` Start Block : ${startBlock}`);
   console.log("══════════════════════════════════════════\n");
+
+  if (balance === 0n && network !== "hardhat" && network !== "localhost") {
+    throw new Error(
+      `Deployer ${deployerAddr} has 0 ${nativeSymbol} on ${network}. Fund testnet gas before deploying.`,
+    );
+  }
 
   // ─── 1. Deploy MockERC20 tokens ───────────────────────────────────────────
   const MockERC20 = await ethers.getContractFactory("MockERC20", deployer);
@@ -133,6 +145,8 @@ async function main(hre: HardhatRuntimeEnvironment): Promise<void> {
   // ─── 6. Ghi deployment record ─────────────────────────────────────────────
   const record = {
     network,
+    chainId: Number(networkInfo.chainId),
+    startBlock,
     deployedAt: new Date().toISOString(),
     deployer: deployerAddr,
     contracts: {

@@ -1,6 +1,62 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TOTP_CIPHER_PREFIX = 'enc:v1:';
+
+function deriveAesKey(keyMaterial: string): Buffer {
+  return createHash('sha256').update(`hau-cex-totp-v1:${keyMaterial}`).digest();
+}
+
+/** Mã hóa TOTP secret bằng AES-256-GCM trước khi lưu DB */
+export function encryptTotpSecret(
+  plainSecret: string,
+  keyMaterial: string,
+): string {
+  const key = deriveAesKey(keyMaterial);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([
+    cipher.update(plainSecret, 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return `${TOTP_CIPHER_PREFIX}${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+/** Giải mã TOTP secret (hỗ trợ cả secret plaintext cũ trước P1-4) */
+export function decryptTotpSecret(
+  storedSecret: string,
+  keyMaterial: string,
+): string {
+  if (!storedSecret.startsWith(TOTP_CIPHER_PREFIX)) {
+    return storedSecret;
+  }
+  const rest = storedSecret.slice(TOTP_CIPHER_PREFIX.length);
+  const parts = rest.split(':');
+  if (parts.length !== 3) {
+    throw new Error('Malformed encrypted TOTP secret');
+  }
+  const [ivHex, tagHex, cipherHex] = parts;
+  const key = deriveAesKey(keyMaterial);
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    key,
+    Buffer.from(ivHex, 'hex'),
+  );
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(cipherHex, 'hex')),
+    decipher.final(),
+  ]);
+  return decrypted.toString('utf8');
+}
 
 /** Sinh secret ngẫu nhiên 20 bytes được encode chuẩn Base32 (RFC 4648) */
 export function generateBase32Secret(byteLength = 20): string {
@@ -65,37 +121,46 @@ function generateTotpAtCounter(secret: Buffer, counter: number): string {
   return otp.toString().padStart(6, '0');
 }
 
-/** Xác thực mã TOTP 6 chữ số với độ lệch cửa sổ ±windowSteps (mặc định ±30s) */
-export function verifyTotpCode(
+export function verifyTotpCodeWithStep(
   base32Secret: string,
   code: string,
   windowSteps = 1,
-): boolean {
+): { valid: boolean; matchedStep: number | null } {
   const trimmed = code.trim();
-  if (!/^\d{6}$/.test(trimmed)) return false;
+  if (!/^\d{6}$/.test(trimmed)) return { valid: false, matchedStep: null };
 
   let secretBuf: Buffer;
   try {
     secretBuf = decodeBase32(base32Secret);
   } catch {
-    return false;
+    return { valid: false, matchedStep: null };
   }
 
   const currentStep = Math.floor(Date.now() / 1000 / 30);
   const targetBuf = Buffer.from(trimmed, 'utf8');
 
   for (let offset = -windowSteps; offset <= windowSteps; offset++) {
-    const candidate = generateTotpAtCounter(secretBuf, currentStep + offset);
+    const step = currentStep + offset;
+    const candidate = generateTotpAtCounter(secretBuf, step);
     const candidateBuf = Buffer.from(candidate, 'utf8');
     if (
       candidateBuf.length === targetBuf.length &&
       timingSafeEqual(candidateBuf, targetBuf)
     ) {
-      return true;
+      return { valid: true, matchedStep: step };
     }
   }
 
-  return false;
+  return { valid: false, matchedStep: null };
+}
+
+/** Xác thực mã TOTP 6 chữ số với độ lệch cửa sổ ±windowSteps (mặc định ±30s) */
+export function verifyTotpCode(
+  base32Secret: string,
+  code: string,
+  windowSteps = 1,
+): boolean {
+  return verifyTotpCodeWithStep(base32Secret, code, windowSteps).valid;
 }
 
 /** Tạo otpauth:// URI tương thích Google Authenticator / Authy */

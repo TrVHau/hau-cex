@@ -9,22 +9,28 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { CurrentUser, type AuthenticatedUser } from '../../common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CurrentUser, RateLimit, type AuthenticatedUser } from '../../common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WalletWithdrawalsService } from './wallet-withdrawals.service';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 
+@ApiTags('Withdrawals')
+@ApiBearerAuth('bearer')
 @Controller('wallets/withdrawals')
 @UseGuards(JwtAuthGuard)
 export class WalletWithdrawalsController {
   constructor(private readonly withdrawalsService: WalletWithdrawalsService) {}
 
   @Get()
+  @ApiOperation({ summary: 'List user withdrawal requests' })
   getWithdrawals(@CurrentUser() user: AuthenticatedUser) {
     return this.withdrawalsService.getWithdrawals(user.userId);
   }
 
   @Post()
+  @RateLimit({ limit: 10, windowSeconds: 60, keyBy: 'user' })
+  @ApiOperation({ summary: 'Submit on-chain withdrawal request' })
   requestWithdrawal(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateWithdrawalDto,
@@ -34,6 +40,7 @@ export class WalletWithdrawalsController {
 
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cancel pending withdrawal request' })
   cancelWithdrawal(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,

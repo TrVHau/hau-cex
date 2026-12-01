@@ -7,9 +7,13 @@ import { OutboxPollerService } from './modules/outbox/outbox-poller.service';
 import { OpenMarketBootstrapService } from './modules/engine/open-market.bootstrap.service';
 import { EngineEventsModule } from './modules/engine-events/engine-events.module';
 import { DepositsModule } from './modules/deposits/deposits.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { NotificationDispatcherConsumer } from './modules/notifications/notification-dispatcher.consumer';
+import { WalletsModule } from './modules/wallets/wallets.module';
 import { BlockchainListenerWorker } from './workers/blockchain-listener.worker';
 import { BlockchainDepositConsumer } from './workers/blockchain-deposit.consumer';
 import { DepositConfirmationWorker } from './workers/deposit-confirmation.worker';
+import { WithdrawalExecutorWorker } from './workers/withdrawal-executor.worker';
 
 @Module({
   imports: [
@@ -25,6 +29,8 @@ import { DepositConfirmationWorker } from './workers/deposit-confirmation.worker
     RedisModule,
     EngineEventsModule,
     DepositsModule,
+    WalletsModule,
+    NotificationsModule,
   ],
   providers: [
     OutboxPollerService,
@@ -32,6 +38,8 @@ import { DepositConfirmationWorker } from './workers/deposit-confirmation.worker
     BlockchainListenerWorker,
     BlockchainDepositConsumer,
     DepositConfirmationWorker,
+    WithdrawalExecutorWorker,
+    NotificationDispatcherConsumer,
   ],
 })
 export class WorkerModule {}

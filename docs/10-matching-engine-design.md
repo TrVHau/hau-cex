@@ -20,13 +20,15 @@ Matching Engine chịu trách nhiệm:
 
 - Nhận command từ Redis Streams.
 - Quản lý Order Book in-memory cho từng Trading Pair.
-- Xử lý `PlaceOrder`.
+- Xử lý `PlaceOrder` (`LIMIT`, `MARKET`, `STOP_LIMIT`; `GTC`, `IOC`, `FOK`, `POST_ONLY`).
+- Xử lý `AmendOrder` (đổi giá / giảm hoặc tăng khối lượng).
 - Xử lý `CancelOrder`.
 - Xử lý `OpenMarket`.
 - Xử lý `SuspendMarket`.
-- Khớp Limit Buy và Limit Sell.
+- Self-Trade Prevention (`STP`: tự hủy lệnh maker cùng `userId` khi cross giá).
+- Trigger Engine cho `STOP_LIMIT` (kích hoạt khi `lastTradePrice` chạm ngưỡng `stopPrice`).
 - Áp dụng Price-Time Priority.
-- Sinh Engine Event.
+- Sinh Engine Event và Snapshot định kỳ (`engine:snapshot:v1`).
 - Publish Event Batch trước khi ACK command.
 - Duy trì Command Sequence, Trade Sequence và Order Book Sequence.
 
@@ -528,28 +530,15 @@ Public Order Book không chứa:
 
 ---
 
-## 13. Future Work — Engine Recovery
+## 13. Engine Recovery & Snapshot (Đã Triển Khai P3-1)
 
-Core MVP không bắt buộc tự động recovery Order Book sau khi Engine restart.
+Matching Engine hiện sử dụng **Snapshot + Delta Stream Recovery** trong [snapshot.go](file:///home/dau/code/blockchain/hau-cex/services/matching-engine/internal/transport/snapshot.go) và [redis_customer.go](file:///home/dau/code/blockchain/hau-cex/services/matching-engine/internal/transport/redis_customer.go):
 
-Trong môi trường demo, Engine restart có thể yêu cầu reset môi trường
-hoặc chạy lại seed data.
-
-Khôi phục từ Open Order trong PostgreSQL là chức năng mở rộng.
-
-Khi triển khai future recovery:
-
-1. Pair vào `RECOVERING`.
-2. Backend đọc Order `OPEN` và `PARTIALLY_FILLED` từ PostgreSQL.
-3. Backend gửi danh sách order hiện hành cho Engine.
-4. Engine sort theo:
-   - Side.
-   - Price.
-   - Order Sequence.
-5. Engine rebuild Order Book.
-6. Pair chuyển `READY`.
-
-Giới hạn Core MVP: process crash giữa mutation và publish chưa được tự động recovery.
+- Engine lưu trạng thái toàn bộ `PairEngine` (bids, asks, `StopOrders`, `LastProcessedCmdSeq`, `LastTradeSequence`, `LastBookSequence`, `LastTradePrice`, `SnapshotStreamID`) vào Redis key `engine:snapshot:v1` định kỳ mỗi `SnapshotCommandInterval = 500` commands và khi nhận tín hiệu shutdown (`SIGTERM`/`SIGINT`).
+- Khi khởi động lại:
+  1. Đọc `engine:snapshot:v1` để khôi phục ngay state in-memory.
+  2. Dùng `XRange` trên `stream:engine:commands` từ sau `SnapshotStreamID` tới `lastDeliveredID` của consumer group `matching-engine-v1` để replay chính xác phần delta chưa được snapshot, rồi mới xử lý các message PEL / mới.
+- **Lưu ý vận hành**: khi chạy `scripts/reset-demo.sh` hoặc `seed.ts` để reset trắng môi trường, cần xóa `engine:snapshot:v1` (đã tích hợp sẵn trong script) trước khi chạy lại engine.
 
 ---
 
@@ -608,16 +597,18 @@ Khi `EVENT_PUBLISH_FAILED`:
 
 ---
 
-## 16. Metrics Tối Thiểu
+## 16. Metrics Đang Expose (`:9100/metrics`)
+
+Matching Engine expose HTTP server Prometheus text format tại `ENGINE_METRICS_PORT` (mặc định `:9100/metrics`, định nghĩa trong [metrics.go](file:///home/dau/code/blockchain/hau-cex/services/matching-engine/internal/metrics/metrics.go)):
 
 ```text
-engine_command_processed_total
-engine_command_failed_total
-engine_event_publish_failed_total
-engine_sequence_gap_total
-engine_trade_created_total
-engine_orderbook_changed_total
-engine_pair_status
+hau_cex_engine_commands_total
+hau_cex_engine_trades_total
+hau_cex_engine_orders_rejected_total
+hau_cex_engine_snapshots_saved_total
+hau_cex_engine_snapshot_replayed_commands
+hau_cex_engine_active_pairs
+hau_cex_engine_resting_orders
 ```
 
 ---
@@ -673,3 +664,13 @@ Integration:
 - [ ] Duplicate command không mutate lại.
 - [ ] Sequence gap phát `EngineFailed(COMMAND_SEQUENCE_GAP)`.
 - [ ] Unit test matching đủ các case chính.
+
+---
+
+## 19. OCO & Trailing Stop Rules (P4-7)
+
+- **OCO**: Hai leg được gắn `OcoGroupID` + `LinkedOrderID`. Partial fill trên Limit leg tự động đồng bộ `RemainingQuantity` cho Stop leg đang chờ (`SynchronizedQuantity` trên `TradeCreated` hoặc event sync). Khi Limit leg khớp hết -> hủy Stop leg (`OCO_PAIRED_FILLED`). Khi Stop leg kích hoạt -> Engine gỡ Limit leg khỏi book trước (`OCO_STOP_TRIGGERED`), nhờ đó Backend chuyển lock nội bộ sang Stop leg mà không cần nhân đôi ký quỹ.
+- **Trailing Stop (`TypeTrailingStop`)**:
+  - `SELL`: theo dõi đỉnh cao nhất `TrailingExtremePrice`; sau khi qua `ActivationPrice` (nếu có), mỗi trade mới cao hơn sẽ nâng đỉnh và đẩy `StopPrice = peak * (1 - callbackRate / 100)`. Nếu `lastPrice <= StopPrice`, lệnh kích hoạt.
+  - `BUY`: theo dõi đáy thấp nhất `TrailingExtremePrice`; nếu `lastPrice >= lowest * (1 + callbackRate / 100)`, lệnh kích hoạt.
+- **Snapshot JSON Recovery**: Các trường `ocoGroupId`, `linkedOrderId`, `callbackRate`, `activationPrice`, `trailingExtremePrice`, `triggerMarketOrder` được serialize cùng `StopOrders` và `ActiveOrders` trong `engine:snapshot:v1`.

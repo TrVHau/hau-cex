@@ -43,12 +43,14 @@ if [ "${SKIP_REDIS}" = false ]; then
   echo ""
   echo "[2/3] Flushing Redis streams and caches..."
 
-  # Delete known stream keys
+  # Delete known stream & engine snapshot keys
   redis-cli -u "${REDIS_URL}" DEL \
     stream:engine:commands \
     stream:engine:events \
     stream:market:events \
+    stream:blockchain:events \
     stream:dead-letter \
+    engine:snapshot:v1 \
     > /dev/null
 
   # Delete orderbook cache keys (pattern-based)
@@ -56,6 +58,12 @@ if [ "${SKIP_REDIS}" = false ]; then
   if [ -n "${OB_KEYS}" ]; then
     echo "${OB_KEYS}" | xargs redis-cli -u "${REDIS_URL}" DEL > /dev/null
     echo "      Deleted orderbook cache keys"
+  fi
+
+  # Delete rate-limit keys
+  RL_KEYS=$(redis-cli -u "${REDIS_URL}" --scan --pattern "rl:*" 2>/dev/null || true)
+  if [ -n "${RL_KEYS}" ]; then
+    echo "${RL_KEYS}" | xargs redis-cli -u "${REDIS_URL}" DEL > /dev/null
   fi
 
   # Delete engine sequence keys

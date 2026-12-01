@@ -4,6 +4,7 @@ import { Search, Filter } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { Spinner, CoinIcon } from '../ui';
 import { formatDecimal } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { Market, WalletBalance } from '../../types';
 
 interface WalletAssetsTableProps {
@@ -19,6 +20,7 @@ export function WalletAssetsTable({
   isLoading,
   onDeposit,
 }: WalletAssetsTableProps) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'ALL' | 'AVAILABLE' | 'LOCKED'>('ALL');
   const [sortBy, setSortBy] = useState<'ASSET' | 'TOTAL'>('ASSET');
@@ -48,9 +50,9 @@ export function WalletAssetsTable({
       <div className="p-4 border-b border-[#232933] space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="text-sm font-bold text-white">Spot Assets</div>
+            <div className="text-sm font-bold text-white">{t('wallet.assetsTitle')}</div>
             <div className="text-[11px] text-[#848e9c]">
-              DETAILED BREAKDOWN OF YOUR CRYPTOCURRENCY POSITIONS.
+              {t('wallet.assetsSubtitle')}
             </div>
           </div>
 
@@ -59,7 +61,7 @@ export function WalletAssetsTable({
               <Search className="w-3.5 h-3.5 text-[#5e6673] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search assets..."
+                placeholder={t('wallet.searchAssets')}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-1.5 pl-8 pr-3 text-xs text-[#eaecef] placeholder-[#5e6673] outline-none"
@@ -73,17 +75,19 @@ export function WalletAssetsTable({
                 onChange={(e) => setHideSmall(e.target.checked)}
                 className="accent-[#f5b642] rounded"
               />
-              <span>Hide small assets</span>
+              <span>{t('wallet.hideSmall')}</span>
             </label>
 
             <button
               type="button"
               onClick={() => setSortBy((prev) => (prev === 'ASSET' ? 'TOTAL' : 'ASSET'))}
-              title={`Sắp xếp theo: ${sortBy === 'ASSET' ? 'Tên Asset' : 'Số dư giảm dần'}`}
+              title={t('wallet.sortByTitle', {
+                mode: sortBy === 'ASSET' ? t('wallet.sortModeName') : t('wallet.sortModeBal'),
+              })}
               className="px-2.5 py-1.5 rounded-lg bg-[#1b2028] border border-[#282f3c] text-xs text-[#848e9c] hover:text-[#eaecef] cursor-pointer inline-flex items-center gap-1.5"
             >
               <Filter className="w-3.5 h-3.5" />
-              <span>{sortBy === 'ASSET' ? 'A-Z' : 'Balance'}</span>
+              <span>{sortBy === 'ASSET' ? 'A-Z' : t('wallet.sortLabelBal')}</span>
             </button>
           </div>
         </div>
@@ -92,9 +96,9 @@ export function WalletAssetsTable({
         <div className="flex items-center gap-5 text-xs font-semibold pt-1">
           {(
             [
-              { key: 'ALL', label: 'ALL ASSETS' },
-              { key: 'AVAILABLE', label: 'AVAILABLE > 0' },
-              { key: 'LOCKED', label: 'IN ORDERS (LOCKED)' },
+              { key: 'ALL', label: t('wallet.tabAllAssets') },
+              { key: 'AVAILABLE', label: t('wallet.tabAvailPos') },
+              { key: 'LOCKED', label: t('wallet.tabLocked') },
             ] as const
           ).map((tab) => (
             <button
@@ -122,20 +126,20 @@ export function WalletAssetsTable({
           <table className="w-full text-xs">
             <thead>
               <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
-                <th className="py-3 px-4 font-medium">ASSET</th>
-                <th className="py-3 px-4 font-medium text-right">TOTAL BALANCE</th>
-                <th className="py-3 px-4 font-medium text-right">AVAILABLE</th>
-                <th className="py-3 px-4 font-medium text-right">LOCKED</th>
-                <th className="py-3 px-4 font-medium text-right">VALUE (USD)</th>
-                <th className="py-3 px-4 font-medium text-right">24H CHANGE</th>
-                <th className="py-3 px-4 font-medium text-right">ACTION</th>
+                <th className="py-3 px-4 font-medium">{t('wallet.colAsset')}</th>
+                <th className="py-3 px-4 font-medium text-right">{t('wallet.colTotalBal')}</th>
+                <th className="py-3 px-4 font-medium text-right">{t('wallet.colAvail')}</th>
+                <th className="py-3 px-4 font-medium text-right">{t('wallet.colLocked')}</th>
+                <th className="py-3 px-4 font-medium text-right">{t('wallet.colValueUsd')}</th>
+                <th className="py-3 px-4 font-medium text-right">{t('wallet.colChange24h')}</th>
+                <th className="py-3 px-4 font-medium text-right">{t('wallet.colAction')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1c212a] font-numeric">
               {filteredBalances.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-[#5e6673] font-sans">
-                    No assets found.
+                    {t('wallet.noAssetsFound')}
                   </td>
                 </tr>
               ) : (
@@ -202,7 +206,7 @@ export function WalletAssetsTable({
                             onClick={() => onDeposit(b.asset)}
                             className="text-xs font-semibold text-[#0ecb81] hover:underline cursor-pointer"
                           >
-                            Deposit
+                            {t('wallet.actionDeposit')}
                           </button>
                           <span className="text-[#2b3240]">|</span>
                           <button
@@ -211,14 +215,14 @@ export function WalletAssetsTable({
                             }
                             className="text-xs font-semibold text-[#f5b642] hover:underline cursor-pointer"
                           >
-                            Trade
+                            {t('wallet.actionTrade')}
                           </button>
                           <span className="text-[#2b3240]">|</span>
                           <button
                             onClick={() => navigate('/ledger')}
                             className="text-xs text-[#848e9c] hover:text-[#eaecef] cursor-pointer"
                           >
-                            Ledger
+                            {t('wallet.actionLedger')}
                           </button>
                         </div>
                       </td>

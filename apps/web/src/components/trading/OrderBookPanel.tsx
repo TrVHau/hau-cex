@@ -1,5 +1,6 @@
 import { useOrderBook } from '../../hooks/useApi';
 import { Spinner } from '../ui';
+import { useI18n } from '../../lib/i18nContext';
 import { formatPrice, formatQty } from '../../lib/utils';
 import Decimal from 'decimal.js';
 
@@ -54,6 +55,7 @@ function calculateTotal(price: string, qty: string): string {
 
 export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice }: Props) {
   const { data: orderBook, isLoading } = useOrderBook(symbol);
+  const { t } = useI18n();
 
   if (isLoading && !orderBook) {
     return (
@@ -104,23 +106,23 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
   return (
     <div className="bg-[#14171d] border border-[#232933] rounded-xl p-3 flex flex-col justify-between text-xs font-numeric select-none">
       <div className="flex items-center justify-between font-sans text-xs font-bold text-white mb-2 px-1">
-        <span>ORDER BOOK</span>
+        <span>{t('trade.orderbookTitle').toUpperCase()}</span>
         <div className="flex items-center gap-1.5 text-[11px] text-[#5e6673]">
           <span className="w-2 h-2 rounded-full bg-[#0ecb81] animate-pulse" />
-          <span>Real-time</span>
+          <span>{t('trade.obRealtime')}</span>
         </div>
       </div>
 
       {/* Header labels */}
       <div className="grid grid-cols-3 text-[10px] text-[#5e6673] px-1 py-1 border-b border-[#1c212a] uppercase font-sans">
-        <span>PRICE (USDT)</span>
-        <span className="text-right">AMOUNT</span>
-        <span className="text-right">TOTAL</span>
+        <span>{t('trade.colPrice')}</span>
+        <span className="text-right">{t('trade.colAmount')}</span>
+        <span className="text-right">{t('trade.colTotal')}</span>
       </div>
 
       {!hasOrders ? (
         <div className="py-12 text-center text-[#5e6673] text-[11px] font-sans">
-          No active orders in book. Waiting for market depth...
+          {t('trade.obEmpty')}
         </div>
       ) : (
         <>
@@ -133,7 +135,7 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
                 <div
                   key={`ask-${idx}`}
                   onClick={() => onSelectPrice?.(level.price)}
-                  title="Click để chọn mức giá này"
+                  title={t('trade.obSelectPrice')}
                   className="relative grid grid-cols-3 px-1 py-0.5 hover:bg-[#1e232d] transition-colors rounded-sm cursor-pointer"
                 >
                   <div
@@ -163,7 +165,7 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
               {midPrice && <span className="text-[11px] text-[#0ecb81]">↗</span>}
             </div>
             <div className="text-[10px] text-[#848e9c]">
-              Spread {spread} ({spreadPct})
+              {t('trade.obSpread')} {spread} ({spreadPct})
             </div>
           </div>
 
@@ -176,7 +178,7 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
                 <div
                   key={`bid-${idx}`}
                   onClick={() => onSelectPrice?.(level.price)}
-                  title="Click để chọn mức giá này"
+                  title={t('trade.obSelectPrice')}
                   className="relative grid grid-cols-3 px-1 py-0.5 hover:bg-[#1e232d] transition-colors rounded-sm cursor-pointer"
                 >
                   <div

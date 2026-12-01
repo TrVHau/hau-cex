@@ -3,6 +3,7 @@ import { X, ShieldCheck, Copy, CheckCircle2, KeyRound } from 'lucide-react';
 import { Button, Input, Alert, Spinner } from '../ui';
 import { useSetup2fa, useVerify2fa, useDisable2fa } from '../../hooks/useAuth';
 import { parseApiError } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { TwoFactorSetupResponse } from '../../types';
 
 interface TwoFactorModalProps {
@@ -11,6 +12,7 @@ interface TwoFactorModalProps {
 }
 
 export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
+  const { t } = useI18n();
   const setup2fa = useSetup2fa();
   const verify2fa = useVerify2fa();
   const disable2fa = useDisable2fa();
@@ -18,7 +20,6 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
   const [setupData, setSetupData] = useState<TwoFactorSetupResponse | null>(null);
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
-  const [disableMode, setDisableMode] = useState<'CODE' | 'PASSWORD'>('CODE');
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -44,7 +45,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
     e.preventDefault();
     verify2fa.mutate(code.trim(), {
       onSuccess: () => {
-        setSuccessMsg('Đã bật xác thực 2 bước (2FA) thành công!');
+        setSuccessMsg(t('profile.twoFaEnabledSuccess'));
         window.setTimeout(() => onClose(), 1000);
       },
     });
@@ -53,10 +54,10 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
   const handleDisable = (e: FormEvent) => {
     e.preventDefault();
     disable2fa.mutate(
-      disableMode === 'CODE' ? { code: code.trim() } : { password },
+      { password, code: code.trim() },
       {
         onSuccess: () => {
-          setSuccessMsg('Đã tắt xác thực 2 bước (2FA).');
+          setSuccessMsg(t('profile.twoFaDisabledSuccess'));
           window.setTimeout(() => onClose(), 1000);
         },
       },
@@ -73,9 +74,9 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
             </div>
             <div>
               <h3 className="text-base font-bold text-white">
-                {enabled ? 'Quản lý Google Authenticator (2FA)' : 'Cài đặt Google Authenticator (2FA)'}
+                {enabled ? t('profile.twoFaManageTitle') : t('profile.twoFaSetupTitle')}
               </h3>
-              <p className="text-[11px] text-[#848e9c]">Chuẩn TOTP RFC 6238 (6 chữ số / 30 giây)</p>
+              <p className="text-[11px] text-[#848e9c]">{t('profile.twoFaRfcSub')}</p>
             </div>
           </div>
           <button
@@ -95,12 +96,12 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
               {!setupData ? (
                 <div className="space-y-4">
                   <p className="text-xs text-[#848e9c] leading-relaxed">
-                    Hệ thống sẽ tạo khóa bí mật (Base32 Secret Key) để bạn thêm thủ công vào Google Authenticator, Authy hoặc 1Password. Khi đăng nhập sau này, hệ thống sẽ yêu cầu mã OTP 6 chữ số.
+                    {t('profile.twoFaIntro')}
                   </p>
                   {setup2fa.isError && <Alert type="error" message={parseApiError(setup2fa.error)} />}
                   <div className="flex justify-end gap-2">
                     <Button type="button" variant="secondary" size="sm" onClick={onClose}>
-                      Huỷ
+                      {t('common.cancel')}
                     </Button>
                     <Button
                       type="button"
@@ -109,7 +110,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                       isLoading={setup2fa.isPending}
                       onClick={handleInitSetup}
                     >
-                      Tạo Secret Key 2FA
+                      {t('profile.generate2faSecret')}
                     </Button>
                   </div>
                 </div>
@@ -117,7 +118,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                 <form onSubmit={handleVerify} className="space-y-4">
                   <div className="bg-[#1b2028] border border-[#282f3c] rounded-xl p-3.5 space-y-2">
                     <div className="text-[11px] font-semibold text-[#848e9c] uppercase">
-                      Bước 1: Nhập khóa này vào Google Authenticator
+                      {t('profile.twoFaStep1')}
                     </div>
                     <div className="flex items-center justify-between gap-2 bg-[#0e1116] border border-[#232933] rounded-lg px-3 py-2">
                       <span className="font-mono text-xs text-[#f5b642] break-all">
@@ -141,7 +142,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                   </div>
 
                   <Input
-                    label="Bước 2: Nhập mã OTP 6 chữ số từ ứng dụng"
+                    label={t('profile.twoFaStep2Label')}
                     type="text"
                     inputMode="numeric"
                     maxLength={6}
@@ -155,7 +156,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
 
                   <div className="flex justify-end gap-2">
                     <Button type="button" variant="secondary" size="sm" onClick={onClose}>
-                      Đóng
+                      {t('common.close')}
                     </Button>
                     <Button
                       type="submit"
@@ -164,7 +165,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                       isLoading={verify2fa.isPending}
                       disabled={code.length !== 6}
                     >
-                      Xác nhận &amp; Bật 2FA
+                      {t('profile.confirmEnable2fa')}
                     </Button>
                   </div>
                 </form>
@@ -174,69 +175,43 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
             <form onSubmit={handleDisable} className="space-y-4">
               <div className="p-3 bg-[#f5b642]/10 border border-[#f5b642]/30 rounded-lg text-xs text-[#f5b642] flex items-center gap-2">
                 <KeyRound className="w-4 h-4 shrink-0" />
-                <span>2FA đang BẬT. Xác minh bằng mã OTP hoặc mật khẩu để tắt.</span>
+                <span>{t('profile.disable2faWarn')}</span>
               </div>
 
-              <div className="flex gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setDisableMode('CODE')}
-                  className={`flex-1 py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                    disableMode === 'CODE'
-                      ? 'bg-[#1e232d] border-[#f5b642] text-[#f5b642]'
-                      : 'bg-[#1b2028] border-[#282f3c] text-[#848e9c]'
-                  }`}
-                >
-                  Dùng mã 2FA
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisableMode('PASSWORD')}
-                  className={`flex-1 py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                    disableMode === 'PASSWORD'
-                      ? 'bg-[#1e232d] border-[#f5b642] text-[#f5b642]'
-                      : 'bg-[#1b2028] border-[#282f3c] text-[#848e9c]'
-                  }`}
-                >
-                  Dùng mật khẩu
-                </button>
-              </div>
+              <Input
+                label={t('profile.accountPwdLabel')}
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
 
-              {disableMode === 'CODE' ? (
-                <Input
-                  label="Mã 2FA hiện tại (6 chữ số)"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="123456"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                  required
-                />
-              ) : (
-                <Input
-                  label="Mật khẩu tài khoản"
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              )}
+              <Input
+                label={t('profile.current2faCodeLabel')}
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="123456"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                required
+              />
 
               {disable2fa.isError && <Alert type="error" message={parseApiError(disable2fa.error)} />}
 
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="secondary" size="sm" onClick={onClose}>
-                  Đóng
+                  {t('common.close')}
                 </Button>
                 <Button
                   type="submit"
                   variant="danger"
                   size="sm"
                   isLoading={disable2fa.isPending}
+                  disabled={!password || code.length !== 6}
                 >
-                  {disable2fa.isPending ? <Spinner className="w-4 h-4" /> : 'Tắt 2FA'}
+                  {disable2fa.isPending ? <Spinner className="w-4 h-4" /> : t('profile.disable2faBtn')}
                 </Button>
               </div>
             </form>

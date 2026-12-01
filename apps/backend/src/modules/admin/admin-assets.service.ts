@@ -1,20 +1,46 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { AssetStatus } from '../../generated/prisma';
+import { Asset, AssetStatus, Prisma } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
   buildCursorWhere,
   buildPaginatedResult,
+  formatDecimal,
   PaginatedResponseDto,
 } from '../../common';
+import { AdminAuditService } from './admin-audit.service';
+import { CreateAssetDto, UpdateAssetDto } from './dto/admin-asset.dto';
 import { AdminAssetItem } from './types';
 
 @Injectable()
 export class AdminAssetsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly audit?: AdminAuditService,
+  ) {}
+
+  private toAssetItem(a: Asset): AdminAssetItem {
+    return {
+      id: a.id,
+      symbol: a.symbol,
+      name: a.name,
+      decimals: a.decimals,
+      contractAddress: a.contractAddress ?? null,
+      status: a.status,
+      depositEnabled: a.depositEnabled,
+      tradingEnabled: a.tradingEnabled,
+      withdrawalEnabled: a.withdrawalEnabled,
+      withdrawalFee: formatDecimal(a.withdrawalFee),
+      minWithdrawal: formatDecimal(a.minWithdrawal),
+      dailyWithdrawalLimit: formatDecimal(a.dailyWithdrawalLimit),
+      createdAt: a.createdAt.toISOString(),
+    };
+  }
 
   /** Liệt kê tất cả assets theo cursor pagination */
   async listAssets(
@@ -30,54 +56,164 @@ export class AdminAssetsService {
       take,
     });
 
-    return buildPaginatedResult(rows, limit, (a) => ({
-      id: a.id,
-      symbol: a.symbol,
-      name: a.name,
-      decimals: a.decimals,
-      contractAddress: a.contractAddress ?? null,
-      status: a.status,
-      depositEnabled: a.depositEnabled,
-      tradingEnabled: a.tradingEnabled,
-      createdAt: a.createdAt.toISOString(),
-    }));
+    return buildPaginatedResult(rows, limit, (a) => this.toAssetItem(a));
+  }
+
+  /** Thêm mới một Asset */
+  async createAsset(
+    dto: CreateAssetDto,
+    adminUserId?: string,
+  ): Promise<AdminAssetItem> {
+    const symbol = dto.symbol.trim().toUpperCase();
+    const existing = await this.prisma.asset.findUnique({ where: { symbol } });
+    if (existing) {
+      throw new ConflictException(`Asset ${symbol} already exists`);
+    }
+
+    const withdrawalFee = new Prisma.Decimal(dto.withdrawalFee ?? '0');
+    const minWithdrawal = new Prisma.Decimal(dto.minWithdrawal ?? '0');
+    const dailyLimit =
+      dto.dailyWithdrawalLimit !== undefined &&
+      dto.dailyWithdrawalLimit !== null
+        ? new Prisma.Decimal(dto.dailyWithdrawalLimit)
+        : null;
+    if (withdrawalFee.lt(0) || minWithdrawal.lt(0) || dailyLimit?.lt(0)) {
+      throw new BadRequestException(
+        'Fee and limit amounts must be non-negative',
+      );
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.asset.create({
+        data: {
+          symbol,
+          name: dto.name.trim(),
+          decimals: dto.decimals ?? 8,
+          contractAddress: dto.contractAddress?.trim().toLowerCase() ?? null,
+          status: AssetStatus.ACTIVE,
+          depositEnabled: dto.depositEnabled ?? true,
+          tradingEnabled: dto.tradingEnabled ?? true,
+          withdrawalEnabled: dto.withdrawalEnabled ?? true,
+          withdrawalFee,
+          minWithdrawal,
+          dailyWithdrawalLimit: dailyLimit,
+        },
+      });
+      await this.audit?.record(tx, {
+        adminUserId,
+        action: 'ASSET_CREATED',
+        targetType: 'ASSET',
+        targetId: row.id,
+        after: this.toAssetItem(row) as unknown as Record<string, unknown>,
+      });
+      return row;
+    });
+
+    return this.toAssetItem(created);
+  }
+
+  /** Cập nhật cấu hình Asset (contractAddress, flags, phí/hạn mức rút) */
+  async updateAsset(
+    assetId: string,
+    dto: UpdateAssetDto,
+    adminUserId?: string,
+  ): Promise<AdminAssetItem> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.asset.findUnique({ where: { id: assetId } });
+      if (!existing) {
+        throw new NotFoundException(`Asset ${assetId} not found`);
+      }
+
+      const data: Prisma.AssetUpdateInput = {};
+      if (dto.name !== undefined) data.name = dto.name.trim();
+      if (dto.contractAddress !== undefined) {
+        data.contractAddress = dto.contractAddress
+          ? dto.contractAddress.trim().toLowerCase()
+          : null;
+      }
+      if (dto.depositEnabled !== undefined)
+        data.depositEnabled = dto.depositEnabled;
+      if (dto.tradingEnabled !== undefined)
+        data.tradingEnabled = dto.tradingEnabled;
+      if (dto.withdrawalEnabled !== undefined) {
+        data.withdrawalEnabled = dto.withdrawalEnabled;
+      }
+      if (dto.withdrawalFee !== undefined) {
+        data.withdrawalFee = new Prisma.Decimal(dto.withdrawalFee);
+      }
+      if (dto.minWithdrawal !== undefined) {
+        data.minWithdrawal = new Prisma.Decimal(dto.minWithdrawal);
+      }
+      if (dto.dailyWithdrawalLimit !== undefined) {
+        data.dailyWithdrawalLimit = dto.dailyWithdrawalLimit
+          ? new Prisma.Decimal(dto.dailyWithdrawalLimit)
+          : null;
+      }
+
+      const saved = await tx.asset.update({
+        where: { id: assetId },
+        data,
+      });
+
+      await this.audit?.record(tx, {
+        adminUserId,
+        action: 'ASSET_UPDATED',
+        targetType: 'ASSET',
+        targetId: saved.id,
+        before: this.toAssetItem(existing) as unknown as Record<
+          string,
+          unknown
+        >,
+        after: this.toAssetItem(saved) as unknown as Record<string, unknown>,
+      });
+      return saved;
+    });
+
+    return this.toAssetItem(updated);
+  }
+
+  private async setAssetStatus(
+    assetId: string,
+    nextStatus: AssetStatus,
+    adminUserId?: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const asset = await tx.asset.findUnique({ where: { id: assetId } });
+      if (!asset) {
+        throw new NotFoundException(`Asset ${assetId} not found`);
+      }
+      if (asset.status === nextStatus) {
+        throw new ConflictException(
+          `Asset is already ${nextStatus.toLowerCase()}`,
+        );
+      }
+
+      await tx.asset.update({
+        where: { id: assetId },
+        data: { status: nextStatus },
+      });
+
+      await this.audit?.record(tx, {
+        adminUserId,
+        action:
+          nextStatus === AssetStatus.ACTIVE
+            ? 'ASSET_ACTIVATED'
+            : 'ASSET_DEACTIVATED',
+        targetType: 'ASSET',
+        targetId: assetId,
+        before: { status: asset.status },
+        after: { status: nextStatus },
+      });
+    });
   }
 
   /** Kích hoạt asset (ACTIVE) */
-  async activateAsset(assetId: string): Promise<void> {
-    const asset = await this.prisma.asset.findUnique({
-      where: { id: assetId },
-    });
-
-    if (!asset) {
-      throw new NotFoundException(`Asset ${assetId} not found`);
-    }
-    if (asset.status === AssetStatus.ACTIVE) {
-      throw new ConflictException('Asset is already active');
-    }
-
-    await this.prisma.asset.update({
-      where: { id: assetId },
-      data: { status: AssetStatus.ACTIVE },
-    });
+  async activateAsset(assetId: string, adminUserId?: string): Promise<void> {
+    await this.setAssetStatus(assetId, AssetStatus.ACTIVE, adminUserId);
   }
 
   /** Vô hiệu hóa asset (INACTIVE) */
-  async deactivateAsset(assetId: string): Promise<void> {
-    const asset = await this.prisma.asset.findUnique({
-      where: { id: assetId },
-    });
-
-    if (!asset) {
-      throw new NotFoundException(`Asset ${assetId} not found`);
-    }
-    if (asset.status === AssetStatus.INACTIVE) {
-      throw new ConflictException('Asset is already inactive');
-    }
-
-    await this.prisma.asset.update({
-      where: { id: assetId },
-      data: { status: AssetStatus.INACTIVE },
-    });
+  async deactivateAsset(assetId: string, adminUserId?: string): Promise<void> {
+    await this.setAssetStatus(assetId, AssetStatus.INACTIVE, adminUserId);
   }
 }

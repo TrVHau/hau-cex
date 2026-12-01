@@ -6,6 +6,7 @@ import {
   Inject,
 } from '@nestjs/common';
 import { Redis } from 'ioredis';
+import { closeBlockingStreamClient, getBlockingStreamClient } from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { Prisma } from '../generated/prisma';
 import { DepositCreditService } from '../modules/deposits/deposit-credit.service';
@@ -38,12 +39,22 @@ export class BlockchainDepositConsumer
   private readonly logger = new Logger(BlockchainDepositConsumer.name);
   private running = false;
   private loopPromise: Promise<void> | null = null;
+  private streamReader?: Redis;
 
   constructor(
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly prisma: PrismaService,
     private readonly depositCredit: DepositCreditService,
   ) {}
+
+  private getStreamReader(): Redis {
+    this.streamReader = getBlockingStreamClient(
+      this.redis,
+      this.logger,
+      this.streamReader,
+    );
+    return this.streamReader;
+  }
 
   async onModuleInit(): Promise<void> {
     if (!process.env['BLOCKCHAIN_RPC_URL']) {
@@ -72,9 +83,10 @@ export class BlockchainDepositConsumer
   // by the BLOCK 2000ms window in xreadgroup
   async onModuleDestroy(): Promise<void> {
     this.running = false;
+    closeBlockingStreamClient(this.streamReader, this.redis);
     await Promise.race([
       this.loopPromise,
-      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+      new Promise<void>((resolve) => setTimeout(resolve, 1000)),
     ]);
   }
 
@@ -84,7 +96,7 @@ export class BlockchainDepositConsumer
   // double-credit.
   private async drainPending(): Promise<void> {
     while (this.running) {
-      const results = (await this.redis.xreadgroup(
+      const results = (await this.getStreamReader().xreadgroup(
         'GROUP',
         GROUP,
         CONSUMER,
@@ -110,12 +122,14 @@ export class BlockchainDepositConsumer
     try {
       await this.drainPending();
     } catch (err) {
-      this.logger.error('Failed to drain PEL, continuing anyway', err);
+      if (this.running) {
+        this.logger.error('Failed to drain PEL, continuing anyway', err);
+      }
     }
 
     while (this.running) {
       try {
-        const results = (await this.redis.xreadgroup(
+        const results = (await this.getStreamReader().xreadgroup(
           'GROUP',
           GROUP,
           CONSUMER,

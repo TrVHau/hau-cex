@@ -10,7 +10,13 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { Roles, RolesGuard } from '../../common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  CurrentUser,
+  Roles,
+  RolesGuard,
+  type AuthenticatedUser,
+} from '../../common';
 import { UserRole } from '../../generated/prisma';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AdminWithdrawalsService } from './admin-withdrawals.service';
@@ -20,6 +26,8 @@ import {
   RejectWithdrawalDto,
 } from './dto/process-withdrawal.dto';
 
+@ApiTags('Admin Withdrawals')
+@ApiBearerAuth('bearer')
 @Controller('admin/withdrawals')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
@@ -38,8 +46,13 @@ export class AdminWithdrawalsController {
   completeWithdrawal(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CompleteWithdrawalDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.adminWithdrawalsService.completeWithdrawal(id, dto);
+    return this.adminWithdrawalsService.completeWithdrawal(
+      id,
+      dto,
+      user.userId,
+    );
   }
 
   @Post(':id/reject')
@@ -47,7 +60,8 @@ export class AdminWithdrawalsController {
   rejectWithdrawal(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RejectWithdrawalDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.adminWithdrawalsService.rejectWithdrawal(id, dto);
+    return this.adminWithdrawalsService.rejectWithdrawal(id, dto, user.userId);
   }
 }

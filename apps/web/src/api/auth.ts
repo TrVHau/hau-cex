@@ -118,7 +118,7 @@ export const authApi = {
     return res.data;
   },
 
-  async disable2fa(payload: { password?: string; code?: string }): Promise<{ twoFactorEnabled: boolean }> {
+  async disable2fa(payload: { password: string; code: string }): Promise<{ twoFactorEnabled: boolean }> {
     const res = await apiClient.post<{ twoFactorEnabled: boolean }>('/auth/2fa/disable', payload);
     return res.data;
   },

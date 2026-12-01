@@ -2,12 +2,16 @@ import { useState } from 'react';
 import { Key, Eye, EyeOff, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { useChangePassword } from '../../hooks/useAuth';
 import { Button } from '../ui';
+import { PasswordRequirements } from '../ui/PasswordRequirements';
+import { validateStrongPassword } from '../../lib/passwordPolicy';
+import { useI18n } from '../../lib/i18nContext';
 
 interface ChangePasswordModalProps {
   onClose: () => void;
 }
 
 export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
+  const { t } = useI18n();
   const changePasswordMutation = useChangePassword();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -23,16 +27,17 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
     setPasswordError(null);
     setPasswordSuccess(null);
 
-    if (newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters.');
+    const pwdError = validateStrongPassword(newPassword);
+    if (pwdError) {
+      setPasswordError(pwdError);
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPasswordError('New password and confirm password do not match.');
+      setPasswordError(t('profile.pwdMismatch'));
       return;
     }
     if (newPassword === currentPassword) {
-      setPasswordError('New password must be different from current password.');
+      setPasswordError(t('profile.pwdSameAsCurrent'));
       return;
     }
 
@@ -42,7 +47,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
         newPassword,
         confirmPassword,
       });
-      setPasswordSuccess('Password changed successfully!');
+      setPasswordSuccess(t('profile.pwdChangedSuccess'));
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -52,8 +57,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: { message?: string } } };
       setPasswordError(
-        axiosErr.response?.data?.message ||
-          'Failed to change password. Please check your current password.',
+        axiosErr.response?.data?.message || t('profile.pwdChangeFailed'),
       );
     }
   };
@@ -67,8 +71,8 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
               <Key className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">Change Password</h3>
-              <p className="text-[11px] text-[#848e9c]">Enter your current and new credentials</p>
+              <h3 className="text-base font-bold text-white">{t('profile.changePassword')}</h3>
+              <p className="text-[11px] text-[#848e9c]">{t('profile.pwdModalSubtitle')}</p>
             </div>
           </div>
           <button
@@ -96,7 +100,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
 
           <div>
             <label className="block text-xs font-medium text-[#848e9c] mb-1.5">
-              Current Password
+              {t('profile.currentPwdLabel')}
             </label>
             <div className="relative">
               <input
@@ -104,7 +108,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 required
-                placeholder="Enter current password"
+                placeholder={t('profile.currentPwdPlaceholder')}
                 className="w-full bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-2.5 pl-3 pr-10 text-xs text-white outline-none transition-colors"
               />
               <button
@@ -119,7 +123,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
 
           <div>
             <label className="block text-xs font-medium text-[#848e9c] mb-1.5">
-              New Password (min 6 characters)
+              {t('profile.newPwdLabel')}
             </label>
             <div className="relative">
               <input
@@ -127,8 +131,8 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
-                minLength={6}
-                placeholder="Enter new strong password"
+                minLength={8}
+                placeholder={t('profile.newPwdPlaceholder')}
                 className="w-full bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-2.5 pl-3 pr-10 text-xs text-white outline-none transition-colors"
               />
               <button
@@ -139,11 +143,14 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
                 {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+            <div className="mt-2">
+              <PasswordRequirements password={newPassword} />
+            </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-[#848e9c] mb-1.5">
-              Confirm New Password
+              {t('profile.confirmNewPwdLabel')}
             </label>
             <div className="relative">
               <input
@@ -151,8 +158,8 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 required
-                minLength={6}
-                placeholder="Re-type new password"
+                minLength={8}
+                placeholder={t('profile.confirmNewPwdPlaceholder')}
                 className="w-full bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-2.5 pl-3 pr-10 text-xs text-white outline-none transition-colors"
               />
               <button
@@ -173,7 +180,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
               onClick={onClose}
               className="cursor-pointer text-xs"
             >
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
@@ -182,7 +189,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
               disabled={changePasswordMutation.isPending}
               className="cursor-pointer text-xs font-bold"
             >
-              {changePasswordMutation.isPending ? 'Updating...' : 'Save Password'}
+              {changePasswordMutation.isPending ? t('profile.updating') : t('profile.savePwd')}
             </Button>
           </div>
         </form>

@@ -2,11 +2,13 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { createHash } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
 import { NotificationType, UserStatus } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -22,12 +24,14 @@ import { RegisterDto } from './dto/register.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { AuthSettingsService } from './auth-settings.service';
-import { verifyTotpCode } from './totp.helper';
+import { Auth2faService } from './auth-2fa.service';
+import { SessionSecurityService } from './session-security.service';
 import ms, { type StringValue } from 'ms';
 import { v7 as uuidv7 } from 'uuid';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private readonly accessTokenExpiresIn: StringValue;
   private readonly refreshTokenExpiresIn: StringValue;
   private readonly bcryptSaltRounds: number;
@@ -39,6 +43,8 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly settingsService: AuthSettingsService,
+    private readonly sessionSecurity: SessionSecurityService,
+    private readonly auth2faService: Auth2faService,
   ) {
     this.accessTokenExpiresIn = this.config.getOrThrow<StringValue>(
       'JWT_ACCESS_EXPIRES_IN',
@@ -52,6 +58,20 @@ export class AuthService {
     this.jwtAccessSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
     this.jwtRefreshSecret =
       this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
+
+    const isProd = this.config.get<string>('NODE_ENV') === 'production';
+    if (
+      this.jwtAccessSecret === this.jwtRefreshSecret ||
+      this.jwtAccessSecret === 'change-me' ||
+      this.jwtRefreshSecret === 'change-me'
+    ) {
+      const msg =
+        'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct and non-default values';
+      if (isProd) {
+        throw new Error(msg);
+      }
+      this.logger.warn(msg);
+    }
   }
 
   async register(dto: RegisterDto): Promise<TokensResponse> {
@@ -110,9 +130,11 @@ export class AuthService {
           message: 'Two-factor authentication code is required',
         });
       }
-      if (!verifyTotpCode(user.twoFactorSecret, dto.totpCode)) {
-        throw new UnauthorizedException('Invalid 2FA verification code');
-      }
+      await this.auth2faService.verifyUserTotpOrThrow(
+        user.id,
+        user.twoFactorSecret,
+        dto.totpCode,
+      );
     }
 
     await this.prisma.user.update({
@@ -139,6 +161,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
+    if (payload.type !== 'refresh') {
+      throw new UnauthorizedException('Invalid refresh token type');
+    }
+
     const session = await this.prisma.session.findUnique({
       where: { id: payload.sessionId },
     });
@@ -148,7 +174,7 @@ export class AuthService {
     if (session.expiresAt < new Date())
       throw new UnauthorizedException('Session expired');
 
-    const isTokenValid = await bcrypt.compare(
+    const isTokenValid = await this.verifyRefreshToken(
       dto.refreshToken,
       session.refreshTokenHash,
     );
@@ -158,6 +184,7 @@ export class AuthService {
         where: { id: session.id },
         data: { revokedAt: new Date() },
       });
+      await this.sessionSecurity.markSessionRevoked(session.id);
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -194,6 +221,8 @@ export class AuthService {
       });
     });
 
+    await this.sessionSecurity.markSessionRevoked(session.id);
+
     return {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
@@ -212,6 +241,7 @@ export class AuthService {
       where: { id: sessionId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    await this.sessionSecurity.markSessionRevoked(sessionId);
     return { message: 'Logged out successfully' };
   }
 
@@ -245,6 +275,7 @@ export class AuthService {
   async changePassword(
     userId: string,
     dto: ChangePasswordDto,
+    currentSessionId?: string,
   ): Promise<{ message: string }> {
     if (dto.confirmPassword && dto.newPassword !== dto.confirmPassword) {
       throw new UnprocessableEntityException('New passwords do not match');
@@ -277,6 +308,11 @@ export class AuthService {
       where: { id: userId },
       data: { passwordHash },
     });
+
+    await this.sessionSecurity.revokeOtherUserSessions(
+      userId,
+      currentSessionId,
+    );
 
     await this.settingsService.recordNotification(
       userId,
@@ -369,10 +405,7 @@ export class AuthService {
       ),
     ]);
 
-    const refreshTokenHash = await bcrypt.hash(
-      refreshToken,
-      this.bcryptSaltRounds,
-    );
+    const refreshTokenHash = await this.hashRefreshToken(refreshToken);
 
     return {
       accessToken,
@@ -381,5 +414,23 @@ export class AuthService {
       sessionId,
       expiresAt,
     };
+  }
+
+  private async hashRefreshToken(token: string): Promise<string> {
+    // Pre-hash with SHA-256 (64 hex chars < 72-byte bcrypt limit) so full token signature is verified
+    const digest = createHash('sha256').update(token).digest('hex');
+    return bcrypt.hash(digest, this.bcryptSaltRounds);
+  }
+
+  private async verifyRefreshToken(
+    token: string,
+    storedHash: string,
+  ): Promise<boolean> {
+    const digest = createHash('sha256').update(token).digest('hex');
+    if (await bcrypt.compare(digest, storedHash)) {
+      return true;
+    }
+    // Fallback once for legacy raw-hashed refresh tokens created prior to P1-3
+    return bcrypt.compare(token, storedHash);
   }
 }

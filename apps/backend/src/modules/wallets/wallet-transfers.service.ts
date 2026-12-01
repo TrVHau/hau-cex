@@ -11,12 +11,14 @@ import {
   UserStatus,
 } from '../../generated/prisma';
 import {
+  enqueueWalletSnapshotById,
   formatDecimal,
   InvalidAmountException,
   ReferenceType,
   WalletNotFoundException,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { Auth2faService } from '../auth/auth-2fa.service';
 import { WalletBalanceService } from './wallet-balance.service';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { v7 as uuidv7 } from 'uuid';
@@ -26,6 +28,7 @@ export class WalletTransfersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly walletBalanceService: WalletBalanceService,
+    private readonly auth2faService: Auth2faService,
   ) {}
 
   async getTransfers(userId: string) {
@@ -89,6 +92,11 @@ export class WalletTransfersService {
     if (recipient.status !== UserStatus.ACTIVE) {
       throw new BadRequestException('Recipient account is locked');
     }
+
+    await this.auth2faService.assertUser2faIfEnabled(
+      senderUserId,
+      dto.totpCode,
+    );
 
     const transferId = uuidv7();
     const operationId = uuidv7();
@@ -178,6 +186,11 @@ export class WalletTransfersService {
           },
         ],
       });
+
+      await Promise.all([
+        enqueueWalletSnapshotById(tx, senderWallet.id),
+        enqueueWalletSnapshotById(tx, recipientWallet.id),
+      ]);
 
       return row;
     });

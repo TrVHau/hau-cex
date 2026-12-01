@@ -1,19 +1,22 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { marketsApi } from '../api/markets';
 import { ordersApi } from '../api/orders';
 import { walletsApi } from '../api/wallets';
 import { depositsApi } from '../api/deposits';
+import { webhooksApi } from '../api/webhooks';
 import { authStore } from '../store/authStore';
 import { generateIdempotencyKey } from '../lib/utils';
 import type {
+  AmendOrderRequest,
   CreateDepositIntentRequest,
   CreateTransferRequest,
   CreateWithdrawalRequest,
   LedgerBalanceType,
   LedgerEntryType,
-  Order,
+  PlaceOcoOrderRequest,
   PlaceOrderRequest,
+  WebhookEventType,
 } from '../types';
 
 // ─── Markets ───────────────────────────────────────────────────────────────
@@ -76,7 +79,7 @@ export function useActiveOrders() {
     queryKey: ['orders', 'active'],
     queryFn: () => ordersApi.getActiveOrders(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 5_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -88,17 +91,35 @@ export function useOrders() {
   });
 }
 
-export function useMyTrades(orders: Order[]) {
-  const filledSignature = orders
-    .filter((o) => o.status === 'FILLED' || o.status === 'PARTIALLY_FILLED')
-    .slice(0, 20)
-    .map((o) => `${o.id}:${o.status}:${o.filledQty}`)
-    .join('|');
+export function useInfiniteOrders(symbol?: string) {
+  return useInfiniteQuery({
+    queryKey: ['orders', 'paginated', symbol ?? 'ALL'],
+    queryFn: ({ pageParam }) =>
+      ordersApi.getOrdersPaginated({ symbol, limit: 20, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
+    enabled: authStore.isLoggedIn(),
+  });
+}
 
+export function useMyTrades(symbol?: string) {
   return useQuery({
-    queryKey: ['orders', 'my-trades', filledSignature],
-    queryFn: () => ordersApi.getMyExecutedTrades(orders),
-    enabled: authStore.isLoggedIn() && filledSignature.length > 0,
+    queryKey: ['orders', 'my-trades', symbol ?? 'ALL'],
+    queryFn: () => ordersApi.getMyExecutedTrades(symbol),
+    enabled: authStore.isLoggedIn(),
+  });
+}
+
+export function useInfiniteUserTrades(symbol?: string) {
+  return useInfiniteQuery({
+    queryKey: ['orders', 'my-trades', 'paginated', symbol ?? 'ALL'],
+    queryFn: ({ pageParam }) =>
+      ordersApi.getUserTradesPaginated({ symbol, limit: 25, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
+    enabled: authStore.isLoggedIn(),
   });
 }
 
@@ -107,6 +128,18 @@ export function usePlaceOrder() {
   return useMutation({
     mutationFn: (data: PlaceOrderRequest) =>
       ordersApi.placeOrder(data, generateIdempotencyKey()),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+    },
+  });
+}
+
+export function usePlaceOcoOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: PlaceOcoOrderRequest) =>
+      ordersApi.placeOcoOrder(data, generateIdempotencyKey()),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
@@ -125,13 +158,36 @@ export function useCancelOrder() {
   });
 }
 
+export function useCancelAllOrders() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (symbol?: string) => ordersApi.cancelAllOrders(symbol),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+    },
+  });
+}
+
+export function useAmendOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ orderId, data }: { orderId: string; data: AmendOrderRequest }) =>
+      ordersApi.amendOrder(orderId, data),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+    },
+  });
+}
+
 // ─── Wallets ───────────────────────────────────────────────────────────────
 export function useWallets() {
   return useQuery({
     queryKey: ['wallets'],
     queryFn: () => walletsApi.getBalances(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -147,13 +203,29 @@ export function useLedger(params?: {
   });
 }
 
+export function useInfiniteLedger(params?: {
+  asset?: string;
+  entryType?: LedgerEntryType;
+  balanceType?: LedgerBalanceType;
+}) {
+  return useInfiniteQuery({
+    queryKey: ['ledger', 'paginated', params?.asset, params?.entryType, params?.balanceType],
+    queryFn: ({ pageParam }) =>
+      walletsApi.getLedgerPaginated({ ...params, limit: 25, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
+    enabled: authStore.isLoggedIn(),
+  });
+}
+
 // ─── Deposits ──────────────────────────────────────────────────────────────
 export function useDeposits(asset?: string) {
   return useQuery({
     queryKey: ['deposits', asset],
     queryFn: () => depositsApi.getDeposits(asset),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -182,7 +254,7 @@ export function useWithdrawals() {
     queryKey: ['wallets', 'withdrawals'],
     queryFn: () => walletsApi.getWithdrawals(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -215,7 +287,7 @@ export function useTransfers() {
     queryKey: ['wallets', 'transfers'],
     queryFn: () => walletsApi.getTransfers(),
     enabled: authStore.isLoggedIn(),
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -276,4 +348,60 @@ export function useFavoriteMarkets() {
   }, []);
 
   return { favorites, toggleFavorite };
+}
+
+// ─── Webhooks ──────────────────────────────────────────────────────────────
+export function useWebhooks() {
+  return useQuery({
+    queryKey: ['webhooks'],
+    queryFn: () => webhooksApi.list(),
+    enabled: authStore.isLoggedIn(),
+  });
+}
+
+export function useCreateWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { url: string; events: WebhookEventType[]; secret?: string }) =>
+      webhooksApi.create(data),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
+}
+
+export function useUpdateWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: { url?: string; events?: WebhookEventType[]; isActive?: boolean };
+    }) => webhooksApi.update(id, data),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
+}
+
+export function useDeleteWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => webhooksApi.remove(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
+}
+
+export function useTestWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => webhooksApi.testPing(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
 }

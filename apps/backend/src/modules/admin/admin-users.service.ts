@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { UserRole, UserStatus } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -11,11 +12,17 @@ import {
   buildPaginatedResult,
   PaginatedResponseDto,
 } from '../../common';
+import { SessionSecurityService } from '../auth/session-security.service';
+import { AdminAuditService } from './admin-audit.service';
 import { AdminUserItem } from './types';
 
 @Injectable()
 export class AdminUsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sessionSecurity: SessionSecurityService,
+    @Optional() private readonly audit?: AdminAuditService,
+  ) {}
 
   /** Liệt kê tất cả users (loại trừ SYSTEM) theo cursor pagination */
   async listUsers(
@@ -58,9 +65,13 @@ export class AdminUsersService {
     }));
   }
 
-  /** Lock user và revoke toàn bộ session đang hoạt động trong cùng transaction */
-  async lockUser(userId: string, reason?: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  /** Lock user và revoke toàn bộ session đang hoạt động trong cùng transaction + Redis */
+  async lockUser(
+    userId: string,
+    reason?: string,
+    adminUserId?: string,
+  ): Promise<void> {
+    const revokedIds = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
 
       if (!user) {
@@ -84,31 +95,63 @@ export class AdminUsersService {
         },
       });
 
+      const activeSessions = await tx.session.findMany({
+        where: { userId, revokedAt: null },
+        select: { id: true },
+      });
+
       await tx.session.updateMany({
         where: { userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+
+      await this.audit?.record(tx, {
+        adminUserId,
+        action: 'USER_LOCKED',
+        targetType: 'USER',
+        targetId: userId,
+        before: { status: user.status },
+        after: { status: UserStatus.LOCKED },
+        reason: reason ?? null,
+      });
+
+      return activeSessions.map((s) => s.id);
     });
+
+    await this.sessionSecurity.markUserLocked(userId, revokedIds);
   }
 
   /** Unlock tài khoản user đang bị khóa */
-  async unlockUser(userId: string): Promise<void> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+  async unlockUser(userId: string, adminUserId?: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId } });
 
-    if (!user) {
-      throw new NotFoundException(`User ${userId} not found`);
-    }
-    if (user.status !== UserStatus.LOCKED) {
-      throw new ConflictException('User is not locked');
-    }
+      if (!user) {
+        throw new NotFoundException(`User ${userId} not found`);
+      }
+      if (user.status !== UserStatus.LOCKED) {
+        throw new ConflictException('User is not locked');
+      }
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        status: UserStatus.ACTIVE,
-        lockedAt: null,
-        lockedReason: null,
-      },
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          status: UserStatus.ACTIVE,
+          lockedAt: null,
+          lockedReason: null,
+        },
+      });
+
+      await this.audit?.record(tx, {
+        adminUserId,
+        action: 'USER_UNLOCKED',
+        targetType: 'USER',
+        targetId: userId,
+        before: { status: user.status },
+        after: { status: UserStatus.ACTIVE },
+      });
     });
+
+    await this.sessionSecurity.clearUserLocked(userId);
   }
 }

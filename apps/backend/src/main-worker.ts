@@ -1,9 +1,14 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { StructuredLoggerService } from './common';
 import { WorkerModule } from './worker.module';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.createApplicationContext(WorkerModule);
+  const structuredLogger = new StructuredLoggerService({ service: 'worker' });
+  const app = await NestFactory.createApplicationContext(WorkerModule, {
+    bufferLogs: true,
+  });
+  app.useLogger(structuredLogger);
   const logger = new Logger('BackendWorker');
   logger.log('Worker started');
 

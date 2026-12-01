@@ -1252,5 +1252,17 @@ User claim Mock USDT
 - [ ] Wallet credit và Ledger nằm cùng transaction.
 - [ ] Consumer ghi processed_events.
 - [ ] Deposit không credit lần hai.
-- [ ] Domain Event chỉ phát sau PostgreSQL commit.
+- [x] Domain Event chỉ phát sau PostgreSQL commit.
 - [ ] Withdrawal không thuộc phạm vi.
+
+---
+
+## 28. Public Testnet Hardening & Reorg Behavior (P4-6)
+
+- **Hardhat Networks**: Cấu hình sẵn `sepolia` (`chainId: 11155111`) và `bscTestnet` (`chainId: 97`) trong `contracts/hardhat.config.ts` với nạp tự động `.env` ở workspace root.
+- **Deploy Record**: `contracts/scripts/deploy.ts` lưu `chainId` và `startBlock` vào `contracts/deployments/<network>.json`.
+- **Chunked Block Polling Listener**: `BlockchainListenerWorker` dùng cursor polling theo `chainId` (`blockchain:last_scanned_block:<chainId>`) kết hợp `queryLogsChunked` (`BLOCKCHAIN_LOG_CHUNK_SIZE`, tự động chia nhỏ chunk khi RPC giới hạn range `eth_getLogs` như Alchemy Free 10 blocks) để không phụ thuộc `eth_newFilter`.
+- **Shallow Reorg Recovery**: `DepositConfirmationWorker` kiểm tra `receipt.blockHash`:
+  - Nếu TX bị reorg nhưng được đưa lại vào block canonical hợp lệ (`receipt.status === 1` với `blockHash` mới), cập nhật lại `blockNumber`, `blockHash`, `confirmationCount` và tiếp tục chờ đủ `BLOCKCHAIN_CONFIRMATIONS` rồi mới credit.
+  - Chỉ đánh `FAILED` khi TX reverted (`status === 0`) hoặc mất receipt quá ngưỡng `requiredConfirmations + REORG_MISS_THRESHOLD`.
+- **Withdrawal Relayer Bounded Lookback**: Khi kiểm tra `processedWithdrawals` trước khi gửi TX, `WithdrawalRelayerService` giới hạn khoảng quét sự kiện `Withdrawn` bằng `BLOCKCHAIN_START_BLOCK` hoặc lookback window chunked gần `latestBlock` thay vì truy vấn từ block `0`.

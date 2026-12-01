@@ -6,6 +6,7 @@ import { adminApi } from '../../api/admin';
 import { useMarkets } from '../../hooks/useApi';
 import { Card, Badge, Button, Spinner, CoinIcon } from '../ui';
 import { formatDateTime, formatDecimal } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 
 function estimateUsdValue(
   amountStr: string,
@@ -24,6 +25,7 @@ function estimateUsdValue(
 }
 
 export function AdminTreasuryTab() {
+  const { t } = useI18n();
   const [assetFilter, setAssetFilter] = useState<string>('');
   const { data: publicMarkets = [] } = useMarkets();
 
@@ -86,13 +88,13 @@ export function AdminTreasuryTab() {
           <div className="flex items-start justify-between">
             <div>
               <div className="text-xs font-medium text-[#848e9c] uppercase tracking-wider">
-                Tổng doanh thu phí (Ước tính)
+                {t('admin.treasuryEstTotalFees')}
               </div>
               <div className="text-2xl font-bold text-[#f5b642] font-numeric mt-2">
                 ${formatDecimal(totalFeesUsd.toFixed(), 2)}
               </div>
               <div className="text-xs text-[#848e9c] mt-1">
-                Số dư khả dụng hiện tại:{' '}
+                {t('admin.treasuryCurrAvail')}{' '}
                 <span className="text-[#eaecef] font-numeric font-medium">
                   ${formatDecimal(totalBalanceUsd.toFixed(), 2)}
                 </span>
@@ -108,17 +110,17 @@ export function AdminTreasuryTab() {
           <div className="flex items-start justify-between">
             <div>
               <div className="text-xs font-medium text-[#848e9c] uppercase tracking-wider">
-                Tổng lượt thu phí
+                {t('admin.treasuryFeeEntries')}
               </div>
               <div className="text-2xl font-bold text-white font-numeric mt-2">
                 {treasuryOverview?.totalFeeEntries ?? 0}
               </div>
               <div className="text-xs text-[#848e9c] mt-1">
-                Thu lần cuối:{' '}
+                {t('admin.treasuryLastCollected')}{' '}
                 <span className="text-[#eaecef]">
                   {treasuryOverview?.lastCollectedAt
                     ? formatDateTime(treasuryOverview.lastCollectedAt)
-                    : 'Chưa có giao dịch'}
+                    : t('admin.treasuryNoTxYet')}
                 </span>
               </div>
             </div>
@@ -132,7 +134,7 @@ export function AdminTreasuryTab() {
           <div className="flex items-start justify-between">
             <div className="min-w-0">
               <div className="text-xs font-medium text-[#848e9c] uppercase tracking-wider">
-                Tài khoản Treasury
+                {t('admin.treasuryAccountTitle')}
               </div>
               <div className="text-sm font-semibold text-white mt-2 truncate">
                 {treasuryOverview?.account.email ?? '—'}
@@ -154,7 +156,7 @@ export function AdminTreasuryTab() {
       </div>
 
       {/* Treasury Wallets by Asset */}
-      <Card title="Ví Treasury & Doanh thu phí theo Tài sản" noPadding>
+      <Card title={t('admin.treasuryWalletsTitle')} noPadding>
         {loadingTreasury ? (
           <div className="p-8 flex justify-center">
             <Spinner />
@@ -164,19 +166,19 @@ export function AdminTreasuryTab() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
-                  <th className="py-3 px-4 font-medium">TÀI SẢN</th>
-                  <th className="py-3 px-4 font-medium text-right">SỐ DƯ HIỆN TẠI</th>
-                  <th className="py-3 px-4 font-medium text-right">TỔNG PHÍ ĐÃ THU</th>
-                  <th className="py-3 px-4 font-medium text-right">ƯỚC TÍNH USD</th>
-                  <th className="py-3 px-4 font-medium text-right">SỐ LƯỢT THU PHÍ</th>
-                  <th className="py-3 px-4 font-medium text-right">CẬP NHẬT LẦN CUỐI</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.colAsset')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.colCurrBal')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.colTotalFees')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.colEstUsd')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.colFeeEntriesCount')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.colLastUpdated')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {treasuryWallets.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-[#5e6673]">
-                      Chưa có tài sản nào trong hệ thống.
+                      {t('admin.noSystemAssets')}
                     </td>
                   </tr>
                 ) : (
@@ -233,16 +235,16 @@ export function AdminTreasuryTab() {
 
       {/* Treasury Ledger History */}
       <Card
-        title="Lịch sử dòng tiền phí Treasury"
+        title={t('admin.treasuryLedgerTitle')}
         action={
           <div className="flex items-center gap-2">
             <select
-              aria-label="Lọc theo tài sản"
+              aria-label={t('admin.filterByAssetAria')}
               value={assetFilter}
               onChange={(e) => setAssetFilter(e.target.value)}
               className="bg-[#0b0e11] border border-[#2b3240] rounded-md px-2.5 py-1 text-xs text-[#eaecef] outline-none focus:border-[#f5b642]"
             >
-              <option value="">Tất cả tài sản</option>
+              <option value="">{t('admin.allAssets')}</option>
               {treasuryWallets.map((w) => (
                 <option key={w.assetId} value={w.assetSymbol}>
                   {w.assetSymbol}
@@ -263,20 +265,20 @@ export function AdminTreasuryTab() {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
-                    <th className="py-3 px-4 font-medium">THỜI GIAN</th>
-                    <th className="py-3 px-4 font-medium">TÀI SẢN</th>
-                    <th className="py-3 px-4 font-medium">THỊ TRƯỜNG</th>
-                    <th className="py-3 px-4 font-medium">LOẠI</th>
-                    <th className="py-3 px-4 font-medium text-right">SỐ TIỀN</th>
-                    <th className="py-3 px-4 font-medium text-right">TRƯỚC → SAU</th>
-                    <th className="py-3 px-4 font-medium text-right">THAM CHIẾU</th>
+                    <th className="py-3 px-4 font-medium">{t('admin.colTime')}</th>
+                    <th className="py-3 px-4 font-medium">{t('admin.colAsset')}</th>
+                    <th className="py-3 px-4 font-medium">{t('admin.colMarket')}</th>
+                    <th className="py-3 px-4 font-medium">{t('admin.colType')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('admin.colAmount')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('admin.colBeforeAfter')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('admin.colRef')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1c212a]">
                   {treasuryLedgerItems.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-[#5e6673]">
-                        Chưa có biến động phí nào trong sổ cái Treasury.
+                        {t('admin.treasuryNoLedger')}
                       </td>
                     </tr>
                   ) : (
@@ -350,7 +352,7 @@ export function AdminTreasuryTab() {
                   onClick={() => void fetchNextLedger()}
                   isLoading={fetchingNextLedger}
                 >
-                  Tải thêm bản ghi
+                  {t('admin.loadMoreEntries')}
                 </Button>
               </div>
             )}

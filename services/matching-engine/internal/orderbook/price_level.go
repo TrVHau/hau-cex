@@ -70,3 +70,17 @@ func (pl *PriceLevel) Count() int {
 	}
 	return pl.orders.Len()
 }
+
+// SnapshotOrders returns orders in exact FIFO order from front to back.
+func (pl *PriceLevel) SnapshotOrders() []*Order {
+	if pl.orders == nil || pl.orders.Len() == 0 {
+		return nil
+	}
+	out := make([]*Order, 0, pl.orders.Len())
+	for e := pl.orders.Front(); e != nil; e = e.Next() {
+		if ord, ok := e.Value.(*Order); ok {
+			out = append(out, ord)
+		}
+	}
+	return out
+}

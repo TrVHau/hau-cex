@@ -8,14 +8,23 @@ import {
   OnGatewayDisconnect,
   OnGatewayInit,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { Logger } from '@nestjs/common';
+import { Server, Socket } from 'socket.io';
+import { corsOriginValidator, type AuthenticatedUser } from '../../common';
+import { SessionSecurityService } from '../auth/session-security.service';
+import type { JwtAccessPayload } from '../auth/types';
 import type { MarketSubscribePayload, MarketSubscribeResponse } from './types';
+
+interface SocketUserData {
+  user?: AuthenticatedUser;
+}
 
 @WebSocketGateway({
   namespace: '/ws',
   cors: {
-    origin: '*',
+    origin: corsOriginValidator,
     credentials: true,
   },
 })
@@ -26,17 +35,79 @@ export class MarketGateway
   server!: Server;
 
   private readonly logger = new Logger(MarketGateway.name);
+  private readonly jwtAccessSecret: string;
+  private readonly authInFlight = new Map<string, Promise<void>>();
+
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly sessionSecurity: SessionSecurityService,
+    config: ConfigService,
+  ) {
+    this.jwtAccessSecret = config.getOrThrow<string>('JWT_ACCESS_SECRET');
+  }
 
   afterInit() {
     this.logger.log('Market WebSocket Gateway initialized on namespace /ws');
   }
 
-  handleConnection(client: Socket) {
+  async handleConnection(client: Socket) {
+    const authTask = this.authenticateSocket(client);
+    this.authInFlight.set(client.id, authTask);
+    try {
+      await authTask;
+    } finally {
+      this.authInFlight.delete(client.id);
+    }
     this.logger.log(`Client connected: ${client.id}`);
   }
 
   handleDisconnect(client: Socket) {
+    this.authInFlight.delete(client.id);
     this.logger.log(`Client disconnected: ${client.id}`);
+  }
+
+  private async authenticateSocket(client: Socket): Promise<void> {
+    const token = this.extractBearerToken(client);
+    if (!token) return;
+
+    try {
+      const payload = this.jwtService.verify<JwtAccessPayload>(token, {
+        secret: this.jwtAccessSecret,
+      });
+      if (payload.type !== 'access') return;
+
+      const allowed = await this.sessionSecurity.isAccessAllowed(
+        payload.sub,
+        payload.sessionId,
+      );
+      if (!allowed) return;
+
+      (client.data as SocketUserData).user = {
+        userId: payload.sub,
+        email: payload.email,
+        role: payload.role,
+        sessionId: payload.sessionId,
+      };
+    } catch {
+      // Leave client unauthenticated for private rooms; public market rooms still work
+    }
+  }
+
+  private extractBearerToken(client: Socket): string | null {
+    const authPayload = client.handshake.auth as
+      Record<string, unknown> | undefined;
+    const authToken = authPayload?.token;
+    if (typeof authToken === 'string' && authToken.trim()) {
+      return authToken.replace(/^Bearer\s+/i, '').trim();
+    }
+    const header = client.handshake.headers?.authorization;
+    if (
+      typeof header === 'string' &&
+      header.toLowerCase().startsWith('bearer ')
+    ) {
+      return header.slice(7).trim();
+    }
+    return null;
   }
 
   @SubscribeMessage('market.subscribe')
@@ -104,24 +175,65 @@ export class MarketGateway
   }
 
   /**
-   * Broadcast deposit.credited event to the specific user room.
-   * Client must join `user:<userId>` room to receive this.
+   * Broadcast private event to a specific user room (`user:<userId>`).
    */
+  private broadcastToUser(
+    userId: string,
+    event: string,
+    payload: unknown,
+  ): void {
+    if (!this.server || !userId) return;
+    this.server.to(`user:${userId}`).emit(event, payload);
+  }
+
   broadcastDepositUpdated(userId: string, payload: unknown): void {
-    if (!this.server) return;
-    this.server.to(`user:${userId}`).emit('deposit.updated', payload);
+    this.broadcastToUser(userId, 'deposit.updated', payload);
+  }
+
+  broadcastOrderUpdated(userId: string, payload: unknown): void {
+    this.broadcastToUser(userId, 'order.updated', payload);
+  }
+
+  broadcastWalletUpdated(userId: string, payload: unknown): void {
+    this.broadcastToUser(userId, 'wallet.updated', payload);
+  }
+
+  broadcastWithdrawalUpdated(userId: string, payload: unknown): void {
+    this.broadcastToUser(userId, 'withdrawal.updated', payload);
   }
 
   @SubscribeMessage('user.subscribe')
   async handleUserSubscribe(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { userId: string },
+    @MessageBody() data: { userId?: string },
   ): Promise<{ event: string; data: unknown }> {
-    if (!data?.userId) {
-      return { event: 'error', data: { message: 'userId is required' } };
+    const pendingAuth = this.authInFlight.get(client.id);
+    if (pendingAuth) {
+      await pendingAuth;
     }
-    await client.join(`user:${data.userId}`);
-    this.logger.log(`Client ${client.id} subscribed to user:${data.userId}`);
-    return { event: 'user.subscribed', data: { userId: data.userId } };
+
+    const authUser = (client.data as SocketUserData).user;
+    if (!authUser) {
+      return {
+        event: 'error',
+        data: { message: 'Authentication required for user room' },
+      };
+    }
+
+    if (data?.userId && data.userId !== authUser.userId) {
+      this.logger.warn(
+        `Rejected cross-user subscription from user=${authUser.userId} target=${data.userId}`,
+      );
+      return {
+        event: 'error',
+        data: { message: 'Forbidden: cannot subscribe to another user room' },
+      };
+    }
+
+    await client.join(`user:${authUser.userId}`);
+    this.logger.log(
+      `Client ${client.id} subscribed to user:${authUser.userId}`,
+    );
+    return { event: 'user.subscribed', data: { userId: authUser.userId } };
   }
 }

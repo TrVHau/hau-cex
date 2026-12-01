@@ -10,12 +10,20 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { TradeSettlementService } from './trade-settlement.service';
 import { OrderCancellationService } from './order-cancellation.service';
 import {
-  TradeCreatedPayload,
+  AmendOrderRejectedPayload,
+  CancelOrderRejectedPayload,
+  OrderAmendedPayload,
   OrderCancelledPayload,
   OrderRejectedPayload,
-  CancelOrderRejectedPayload,
+  OrderTriggeredPayload,
+  OrderTriggerPendingPayload,
+  TradeCreatedPayload,
 } from './types';
 import {
+  buildOrderUpdatedPayload,
+  buildWalletUpdatedPayload,
+  closeBlockingStreamClient,
+  getBlockingStreamClient,
   ENGINE_EVENTS_STREAM,
   MARKET_EVENTS_STREAM,
   ENGINE_EVENTS_CONSUMER_GROUP,
@@ -31,6 +39,7 @@ export class EngineEventConsumerService
 {
   private readonly logger = new Logger(EngineEventConsumerService.name);
   private running = false;
+  private streamReader?: Redis;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -39,6 +48,15 @@ export class EngineEventConsumerService
     private readonly orderCancellationService: OrderCancellationService,
   ) {}
 
+  private getStreamReader(): Redis {
+    this.streamReader = getBlockingStreamClient(
+      this.redis,
+      this.logger,
+      this.streamReader,
+    );
+    return this.streamReader;
+  }
+
   onApplicationBootstrap(): void {
     this.running = true;
     void this.consumeLoop();
@@ -46,6 +64,7 @@ export class EngineEventConsumerService
 
   onApplicationShutdown(): void {
     this.running = false;
+    closeBlockingStreamClient(this.streamReader, this.redis);
   }
 
   private async consumeLoop(): Promise<void> {
@@ -78,16 +97,18 @@ export class EngineEventConsumerService
       try {
         await this.processBatch();
       } catch (error) {
-        this.logger.error('Engine event consumer error', error);
+        if (this.running) {
+          this.logger.error('Engine event consumer error', error);
+        }
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
 
   private async drainPending(): Promise<void> {
     while (this.running) {
-      const result = (await this.redis.xreadgroup(
+      const result = (await this.getStreamReader().xreadgroup(
         'GROUP',
         CONSUMER_GROUP,
         CONSUMER_NAME,
@@ -116,7 +137,7 @@ export class EngineEventConsumerService
   }
 
   private async processBatch(): Promise<void> {
-    const result = (await this.redis.xreadgroup(
+    const result = (await this.getStreamReader().xreadgroup(
       'GROUP',
       CONSUMER_GROUP,
       CONSUMER_NAME,
@@ -297,9 +318,114 @@ export class EngineEventConsumerService
           jsonStr,
         );
       }
+
+      await this.publishPrivateEngineUpdates(messageType, payload);
     } catch (error) {
       this.logger.error('Failed to post-process market event', error);
     }
+  }
+
+  private extractPrivateUpdateTarget(
+    messageType: string,
+    payload: Record<string, unknown>,
+  ): { orderIds: string[]; emitWallets: boolean } {
+    switch (messageType) {
+      case 'TradeCreated':
+        return {
+          orderIds: [
+            payload.buyOrderId as string,
+            payload.sellOrderId as string,
+          ].filter(Boolean),
+          emitWallets: true,
+        };
+      case 'OrderOpened':
+      case 'OrderTriggerPending':
+      case 'OrderTriggered':
+      case 'CancelOrderRejected':
+        return {
+          orderIds: [payload.orderId as string].filter(Boolean),
+          emitWallets: false,
+        };
+      case 'OrderAmended':
+      case 'AmendOrderRejected':
+      case 'OrderCancelled':
+      case 'OrderRejected':
+        return {
+          orderIds: [payload.orderId as string].filter(Boolean),
+          emitWallets: true,
+        };
+      default:
+        return { orderIds: [], emitWallets: false };
+    }
+  }
+
+  private async publishPrivateEngineUpdates(
+    messageType: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const { orderIds, emitWallets } = this.extractPrivateUpdateTarget(
+      messageType,
+      payload,
+    );
+    const uniqueOrderIds = Array.from(new Set(orderIds));
+    if (uniqueOrderIds.length === 0) return;
+
+    const orders = await this.prisma.order.findMany({
+      where: { id: { in: uniqueOrderIds } },
+      include: {
+        tradingPair: {
+          select: { symbol: true, baseAssetId: true, quoteAssetId: true },
+        },
+      },
+    });
+    if (orders.length === 0) return;
+
+    const pipeline = this.redis.pipeline();
+    for (const order of orders) {
+      pipeline.xadd(
+        MARKET_EVENTS_STREAM,
+        '*',
+        'messageType',
+        'OrderUpdated',
+        'partitionKey',
+        order.userId,
+        'payload',
+        JSON.stringify(buildOrderUpdatedPayload(order)),
+      );
+    }
+
+    if (emitWallets) {
+      const userIds = Array.from(new Set(orders.map((o) => o.userId)));
+      const assetIds = Array.from(
+        new Set(
+          orders.flatMap((o) => [
+            o.tradingPair.baseAssetId,
+            o.tradingPair.quoteAssetId,
+          ]),
+        ),
+      );
+      const wallets = await this.prisma.wallet.findMany({
+        where: {
+          userId: { in: userIds },
+          assetId: { in: assetIds },
+        },
+        include: { asset: { select: { symbol: true } } },
+      });
+      for (const w of wallets) {
+        pipeline.xadd(
+          MARKET_EVENTS_STREAM,
+          '*',
+          'messageType',
+          'WalletUpdated',
+          'partitionKey',
+          w.userId,
+          'payload',
+          JSON.stringify(buildWalletUpdatedPayload(w)),
+        );
+      }
+    }
+
+    await pipeline.exec();
   }
 
   private async dispatch(
@@ -328,10 +454,38 @@ export class EngineEventConsumerService
         await tx.order.updateMany({
           where: {
             id: payload.orderId as string,
-            status: 'PENDING',
+            status: { in: ['PENDING', 'TRIGGER_PENDING'] },
           },
           data: { status: 'OPEN' },
         });
+        break;
+
+      case 'OrderTriggerPending':
+        await this.orderCancellationService.handleOrderTriggerPending(
+          payload as unknown as OrderTriggerPendingPayload,
+          tx,
+        );
+        break;
+
+      case 'OrderTriggered':
+        await this.orderCancellationService.handleOrderTriggered(
+          payload as unknown as OrderTriggeredPayload,
+          tx,
+        );
+        break;
+
+      case 'OrderAmended':
+        await this.orderCancellationService.handleOrderAmended(
+          payload as unknown as OrderAmendedPayload,
+          tx,
+        );
+        break;
+
+      case 'AmendOrderRejected':
+        await this.orderCancellationService.handleAmendOrderRejected(
+          payload as unknown as AmendOrderRejectedPayload,
+          tx,
+        );
         break;
 
       case 'OrderRejected':

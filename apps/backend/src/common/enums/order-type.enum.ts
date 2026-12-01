@@ -1,7 +1,6 @@
 export enum OrderType {
   LIMIT = 'LIMIT',
-  // not used yet
-  //   MARKET = 'MARKET',
-  //   STOP_LIMIT = 'STOP_LIMIT',
-  //   STOP_MARKET = 'STOP_MARKET',
+  MARKET = 'MARKET',
+  STOP_LIMIT = 'STOP_LIMIT',
+  TRAILING_STOP = 'TRAILING_STOP',
 }

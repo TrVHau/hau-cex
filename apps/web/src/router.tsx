@@ -1,17 +1,25 @@
+import { Suspense, type ReactNode } from 'react';
 import { createBrowserRouter } from 'react-router-dom';
-import { LoginPage } from './pages/LoginPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { MarketListPage } from './pages/MarketListPage';
-import { TradingPage } from './pages/TradingPage';
-import { WalletPage } from './pages/WalletPage';
-import { OrdersPage } from './pages/OrdersPage';
-import { TradesPage } from './pages/TradesPage';
-import { LedgerPage } from './pages/LedgerPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { AdminPage } from './pages/AdminPage';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { RootLayout } from './components/layout/RootLayout';
+import { LoadingPage } from './components/ui';
+import {
+  AdminPage,
+  DashboardPage,
+  LedgerPage,
+  LoginPage,
+  MarketListPage,
+  OrdersPage,
+  ProfilePage,
+  RegisterPage,
+  TradesPage,
+  TradingPage,
+  WalletPage,
+} from './lazyPages';
+
+function withSuspense(node: ReactNode) {
+  return <Suspense fallback={<LoadingPage />}>{node}</Suspense>;
+}
 
 export const router = createBrowserRouter([
   {
@@ -20,87 +28,51 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: (
-          <ProtectedRoute>
-            <DashboardPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<DashboardPage />)}</ProtectedRoute>,
       },
       {
         path: 'dashboard',
-        element: (
-          <ProtectedRoute>
-            <DashboardPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<DashboardPage />)}</ProtectedRoute>,
       },
       {
         path: 'login',
-        element: <LoginPage />,
+        element: withSuspense(<LoginPage />),
       },
       {
         path: 'register',
-        element: <RegisterPage />,
+        element: withSuspense(<RegisterPage />),
       },
       {
         path: 'markets',
-        element: <MarketListPage />,
+        element: withSuspense(<MarketListPage />),
       },
       {
         path: 'trade/:symbol',
-        element: (
-          <ProtectedRoute>
-            <TradingPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<TradingPage />)}</ProtectedRoute>,
       },
       {
         path: 'wallet',
-        element: (
-          <ProtectedRoute>
-            <WalletPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<WalletPage />)}</ProtectedRoute>,
       },
       {
         path: 'orders',
-        element: (
-          <ProtectedRoute>
-            <OrdersPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<OrdersPage />)}</ProtectedRoute>,
       },
       {
         path: 'trades',
-        element: (
-          <ProtectedRoute>
-            <TradesPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<TradesPage />)}</ProtectedRoute>,
       },
       {
         path: 'ledger',
-        element: (
-          <ProtectedRoute>
-            <LedgerPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<LedgerPage />)}</ProtectedRoute>,
       },
       {
         path: 'profile',
-        element: (
-          <ProtectedRoute>
-            <ProfilePage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute>{withSuspense(<ProfilePage />)}</ProtectedRoute>,
       },
       {
         path: 'admin',
-        element: (
-          <ProtectedRoute adminOnly>
-            <AdminPage />
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute adminOnly>{withSuspense(<AdminPage />)}</ProtectedRoute>,
       },
     ],
   },

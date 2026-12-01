@@ -1,3 +1,14 @@
+import type {
+  OrderSide as SharedOrderSide,
+  OrderType as SharedOrderType,
+  TimeInForce as SharedTimeInForce,
+  OrderStatus as SharedOrderStatus,
+  DepositStatus as SharedDepositStatus,
+  WithdrawalStatus as SharedWithdrawalStatus,
+  NotificationType as SharedNotificationType,
+  ApiKeyPermission as SharedApiKeyPermission,
+} from '@hau-cex/shared-types';
+
 // ─── Auth ──────────────────────────────────────────────────────────────────
 export interface AuthTokens {
   accessToken: string;
@@ -127,24 +138,26 @@ export interface OrderTrade {
 }
 
 // ─── Order ─────────────────────────────────────────────────────────────────
-export type OrderSide = 'BUY' | 'SELL';
-export type OrderType = 'LIMIT' | 'MARKET';
-export type OrderStatus =
-  | 'PENDING'
-  | 'OPEN'
-  | 'PARTIALLY_FILLED'
-  | 'FILLED'
-  | 'CANCEL_PENDING'
-  | 'CANCELLED'
-  | 'REJECTED';
+export type OrderSide = SharedOrderSide;
+export type OrderType = SharedOrderType;
+export type TimeInForce = SharedTimeInForce;
+export type OrderStatus = SharedOrderStatus;
 
 export interface Order {
   id: string;
   symbol: string;
   side: OrderSide;
   type: OrderType;
+  timeInForce?: TimeInForce;
   status: OrderStatus;
-  price: string;
+  price: string | null;
+  stopPrice?: string | null;
+  quoteBudget?: string | null;
+  ocoGroupId?: string | null;
+  linkedOrderId?: string | null;
+  callbackRate?: string | null;
+  activationPrice?: string | null;
+  trailingExtremePrice?: string | null;
   quantity: string;
   filledQty: string;
   remainingQty: string;
@@ -156,8 +169,63 @@ export interface PlaceOrderRequest {
   symbol: string;
   side: OrderSide;
   type: OrderType;
-  price: string;
+  timeInForce?: TimeInForce;
+  price?: string;
+  stopPrice?: string;
+  quantity?: string;
+  quoteAmount?: string;
+  callbackRate?: string;
+  activationPrice?: string;
+}
+
+export interface PlaceOcoOrderRequest {
+  symbol: string;
+  side: OrderSide;
   quantity: string;
+  limitPrice: string;
+  stopPrice: string;
+  stopLimitPrice: string;
+  timeInForce?: 'GTC' | 'POST_ONLY';
+}
+
+export interface OcoOrderResponse {
+  ocoGroupId: string;
+  limitOrderId: string;
+  stopOrderId: string;
+  status: OrderStatus;
+}
+
+export type WebhookEventType =
+  | 'ORDER_FILLED'
+  | 'ORDER_CANCELLED'
+  | 'DEPOSIT_CREDITED'
+  | 'WITHDRAWAL_COMPLETED'
+  | 'WITHDRAWAL_FAILED';
+
+export interface WebhookDelivery {
+  id: string;
+  eventType: string;
+  statusCode: number | null;
+  attemptCount: number;
+  lastError: string | null;
+  deliveredAt: string;
+}
+
+export interface WebhookSubscription {
+  id: string;
+  url: string;
+  secretMasked: string;
+  secret?: string;
+  events: WebhookEventType[];
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  recentDeliveries?: WebhookDelivery[];
+}
+
+export interface AmendOrderRequest {
+  price?: string;
+  quantity?: string;
 }
 
 // ─── Wallet & Ledger ───────────────────────────────────────────────────────
@@ -196,13 +264,7 @@ export interface LedgerEntry {
 }
 
 // ─── Deposit ───────────────────────────────────────────────────────────────
-export type DepositStatus =
-  | 'PENDING'
-  | 'DETECTED'
-  | 'CONFIRMING'
-  | 'CREDITED'
-  | 'FAILED'
-  | 'EXPIRED';
+export type DepositStatus = SharedDepositStatus;
 
 export interface DepositIntent {
   depositId: string;
@@ -210,6 +272,8 @@ export interface DepositIntent {
   chainId: string;
   tokenAddress: string;
   vaultAddress: string;
+  faucetAddress?: string;
+  decimals?: number;
   accountReference: string;
   status: DepositStatus;
   amount: string | null;
@@ -226,6 +290,8 @@ export interface DepositConfig {
   chainId: string;
   tokenAddress: string;
   vaultAddress: string;
+  faucetAddress?: string;
+  decimals?: number;
   requiredConfirmations: number;
 }
 
@@ -235,7 +301,7 @@ export interface CreateDepositIntentRequest {
 }
 
 // ─── Withdrawals, Transfers, Security & Preferences ────────────────────────
-export type WithdrawalStatus = 'PENDING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+export type WithdrawalStatus = SharedWithdrawalStatus;
 
 export interface WithdrawalItem {
   id: string;
@@ -243,6 +309,7 @@ export interface WithdrawalItem {
   toAddress: string;
   amount: string;
   fee: string;
+  netAmount?: string;
   status: WithdrawalStatus;
   txHash?: string | null;
   failureReason?: string | null;
@@ -254,6 +321,7 @@ export interface CreateWithdrawalRequest {
   assetSymbol: string;
   toAddress: string;
   amount: string;
+  totpCode?: string;
 }
 
 export interface InternalTransferItem {
@@ -272,9 +340,10 @@ export interface CreateTransferRequest {
   recipientEmail: string;
   amount: string;
   note?: string;
+  totpCode?: string;
 }
 
-export type NotificationType = 'SECURITY' | 'WALLET' | 'ORDER' | 'SYSTEM';
+export type NotificationType = SharedNotificationType;
 
 export interface UserNotification {
   id: string;
@@ -301,7 +370,7 @@ export interface UserPreferences {
   updatedAt?: string;
 }
 
-export type ApiKeyPermission = 'READ' | 'TRADE';
+export type ApiKeyPermission = SharedApiKeyPermission;
 
 export interface ApiKeyItem {
   id: string;
@@ -365,6 +434,69 @@ export interface AdminAsset {
   status: 'ACTIVE' | 'INACTIVE';
   depositEnabled: boolean;
   tradingEnabled: boolean;
+  withdrawalEnabled?: boolean;
+  withdrawalFee?: string;
+  minWithdrawal?: string;
+  dailyWithdrawalLimit?: string | null;
+  createdAt: string;
+}
+
+export interface CreateAdminAssetRequest {
+  symbol: string;
+  name: string;
+  decimals?: number;
+  contractAddress?: string | null;
+  depositEnabled?: boolean;
+  tradingEnabled?: boolean;
+  withdrawalEnabled?: boolean;
+  withdrawalFee?: string;
+  minWithdrawal?: string;
+  dailyWithdrawalLimit?: string | null;
+}
+
+export interface UpdateAdminAssetRequest {
+  name?: string;
+  contractAddress?: string | null;
+  depositEnabled?: boolean;
+  tradingEnabled?: boolean;
+  withdrawalEnabled?: boolean;
+  withdrawalFee?: string;
+  minWithdrawal?: string;
+  dailyWithdrawalLimit?: string | null;
+}
+
+export interface CreateAdminMarketRequest {
+  baseAssetSymbol: string;
+  quoteAssetSymbol: string;
+  pricePrecision?: number;
+  quantityPrecision?: number;
+  tickSize: string;
+  stepSize: string;
+  minQuantity: string;
+  minNotional?: string;
+  makerFeeRate?: string;
+  takerFeeRate?: string;
+}
+
+export interface UpdateAdminMarketRequest {
+  pricePrecision?: number;
+  quantityPrecision?: number;
+  minQuantity?: string;
+  minNotional?: string;
+  makerFeeRate?: string;
+  takerFeeRate?: string;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  adminUserId: string;
+  adminEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  reason: string | null;
   createdAt: string;
 }
 
@@ -470,4 +602,43 @@ export interface WsDepositUpdated {
   status: DepositStatus;
   amount: string | null;
   txHash: string | null;
+}
+
+export interface WsOrderUpdated {
+  orderId: string;
+  userId: string;
+  symbol: string;
+  side: OrderSide;
+  type: OrderType;
+  timeInForce: TimeInForce;
+  status: OrderStatus;
+  price: string | null;
+  stopPrice?: string | null;
+  quantity: string;
+  filledQuantity: string;
+  remainingQuantity: string;
+  updatedAt: string;
+}
+
+export interface WsWalletUpdated {
+  userId: string;
+  assetId: string;
+  assetSymbol: string;
+  availableBalance: string;
+  lockedBalance: string;
+  totalBalance: string;
+  updatedAt: string;
+}
+
+export interface WsWithdrawalUpdated {
+  withdrawalId: string;
+  userId: string;
+  assetId: string;
+  assetSymbol: string;
+  amount: string;
+  netAmount: string;
+  status: string;
+  txHash: string | null;
+  failureReason: string | null;
+  updatedAt: string;
 }

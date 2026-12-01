@@ -1,9 +1,13 @@
 import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { SessionSecurityService } from './session-security.service';
 
 @Injectable()
 export class AuthSessionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sessionSecurity: SessionSecurityService,
+  ) {}
 
   async getActiveSessions(userId: string, currentSessionId?: string) {
     const sessions = await this.prisma.session.findMany({
@@ -45,6 +49,7 @@ export class AuthSessionsService {
       where: { id: sessionId },
       data: { revokedAt: new Date() },
     });
+    await this.sessionSecurity.markSessionRevoked(sessionId);
 
     return { message: 'Session revoked successfully' };
   }
@@ -53,18 +58,14 @@ export class AuthSessionsService {
     userId: string,
     currentSessionId: string,
   ): Promise<{ message: string; count: number }> {
-    const result = await this.prisma.session.updateMany({
-      where: {
-        userId,
-        id: { not: currentSessionId },
-        revokedAt: null,
-      },
-      data: { revokedAt: new Date() },
-    });
+    const count = await this.sessionSecurity.revokeOtherUserSessions(
+      userId,
+      currentSessionId,
+    );
 
     return {
       message: 'All other sessions revoked successfully',
-      count: result.count,
+      count,
     };
   }
 }

@@ -4,6 +4,7 @@ import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { v7 as uuidv7 } from 'uuid';
 import { ApiResponse } from '../dto/api-response.dto';
+import { getRequestId } from '../logging/request-context';
 
 @Injectable()
 export class ResponseInterceptor<T> implements NestInterceptor<
@@ -21,7 +22,7 @@ export class ResponseInterceptor<T> implements NestInterceptor<
         }
         return {
           data: (data ?? {}) as T,
-          requestId: uuidv7(),
+          requestId: getRequestId() ?? uuidv7(),
         };
       }),
     );

@@ -1,4 +1,4 @@
-import { IsOptional, IsString, Matches } from 'class-validator';
+import { IsNotEmpty, IsString, Matches } from 'class-validator';
 
 export class Verify2faDto {
   @IsString()
@@ -7,12 +7,11 @@ export class Verify2faDto {
 }
 
 export class Disable2faDto {
-  @IsOptional()
   @IsString()
-  password?: string;
+  @IsNotEmpty({ message: 'Password is required to disable 2FA' })
+  password!: string;
 
-  @IsOptional()
   @IsString()
   @Matches(/^\d{6}$/, { message: 'TOTP code must be exactly 6 digits' })
-  code?: string;
+  code!: string;
 }

@@ -8,6 +8,8 @@ import {
   RefreshCw,
   Shield,
   ArrowUpRight,
+  FileText,
+  ExternalLink,
 } from 'lucide-react';
 import { Badge, Button, Alert } from '../components/ui';
 import { AdminTreasuryTab } from '../components/admin/AdminTreasuryTab';
@@ -15,10 +17,18 @@ import { AdminWithdrawalsTab } from '../components/admin/AdminWithdrawalsTab';
 import { AdminMarketsTab } from '../components/admin/AdminMarketsTab';
 import { AdminAssetsTab } from '../components/admin/AdminAssetsTab';
 import { AdminUsersTab } from '../components/admin/AdminUsersTab';
+import { AdminAuditTab } from '../components/admin/AdminAuditTab';
+import { useI18n } from '../lib/i18nContext';
 
-type AdminTab = 'treasury' | 'markets' | 'assets' | 'users' | 'withdrawals';
+type AdminTab = 'treasury' | 'markets' | 'assets' | 'users' | 'withdrawals' | 'audit';
+
+const API_DOCS_URL = (() => {
+  const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000/api/v1';
+  return `${apiUrl.replace(/\/api\/v1\/?$/, '')}/api/docs`;
+})();
 
 export function AdminPage() {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<AdminTab>('treasury');
   const [actionError, setActionError] = useState<string | null>(null);
@@ -38,11 +48,12 @@ export function AdminPage() {
   };
 
   const tabs: Array<{ key: AdminTab; label: string; icon: typeof Landmark }> = [
-    { key: 'treasury', label: 'Treasury & Phí sàn', icon: Landmark },
-    { key: 'withdrawals', label: 'Duyệt Rút tiền', icon: ArrowUpRight },
-    { key: 'markets', label: 'Thị trường', icon: BarChart2 },
-    { key: 'assets', label: 'Tài sản', icon: Coins },
-    { key: 'users', label: 'Người dùng', icon: Users },
+    { key: 'treasury', label: t('admin.tabTreasury'), icon: Landmark },
+    { key: 'withdrawals', label: t('admin.tabWithdrawals'), icon: ArrowUpRight },
+    { key: 'markets', label: t('admin.tabMarkets'), icon: BarChart2 },
+    { key: 'assets', label: t('admin.tabAssets'), icon: Coins },
+    { key: 'users', label: t('admin.tabUsers'), icon: Users },
+    { key: 'audit', label: t('admin.tabAudit'), icon: FileText },
   ];
 
   return (
@@ -52,27 +63,38 @@ export function AdminPage() {
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
             <Shield className="w-6 h-6 text-[#f5b642]" />
-            <span>Admin Control Panel</span>
+            <span>{t('admin.title')}</span>
             <Badge variant="yellow">ADMIN</Badge>
           </h1>
           <p className="text-xs text-[#848e9c] mt-1">
-            Giám sát doanh thu phí Treasury, điều hành thị trường, tài sản và quản trị người dùng.
+            {t('admin.subtitle')}
           </p>
         </div>
 
-        {activeTab === 'treasury' && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
-            }}
-            isLoading={isFetchingTreasury}
+        <div className="flex items-center gap-2">
+          <a
+            href={API_DOCS_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#1e232d] hover:bg-[#282f3c] text-[#eaecef] border border-[#2b3240] transition-colors"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Làm mới dữ liệu
-          </Button>
-        )}
+            <ExternalLink className="w-3.5 h-3.5 text-[#f5b642]" />
+            {t('admin.openApiDocs')}
+          </a>
+          {activeTab === 'treasury' && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
+              }}
+              isLoading={isFetchingTreasury}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {t('admin.refreshData')}
+            </Button>
+          )}
+        </div>
       </div>
 
       {actionError && (
@@ -125,6 +147,7 @@ export function AdminPage() {
       {activeTab === 'users' && (
         <AdminUsersTab onSuccess={handleSuccess} onError={handleError} />
       )}
+      {activeTab === 'audit' && <AdminAuditTab />}
     </div>
   );
 }

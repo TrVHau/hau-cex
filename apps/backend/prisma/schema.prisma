@@ -48,8 +48,27 @@ enum OrderSide {
   @@map("order_side")
 }
 
+enum OrderType {
+  LIMIT
+  MARKET
+  STOP_LIMIT
+  TRAILING_STOP
+
+  @@map("order_type")
+}
+
+enum TimeInForce {
+  GTC
+  IOC
+  FOK
+  POST_ONLY
+
+  @@map("time_in_force")
+}
+
 enum OrderStatus {
   PENDING
+  TRIGGER_PENDING
   OPEN
   PARTIALLY_FILLED
   FILLED
@@ -102,6 +121,7 @@ enum DepositStatus {
 
 enum WithdrawalStatus {
   PENDING
+  PROCESSING
   COMPLETED
   FAILED
   CANCELLED
@@ -153,8 +173,10 @@ model User {
   preference        UserPreference?
   notifications     Notification[]
   apiKeys           ApiKey[]
-  buyerTrades       Trade[]            @relation("BuyerUser")
-  sellerTrades      Trade[]            @relation("SellerUser")
+  buyerTrades          Trade[]               @relation("BuyerUser")
+  sellerTrades         Trade[]               @relation("SellerUser")
+  adminAuditLogs       AdminAuditLog[]       @relation("AdminAuditActor")
+  webhookSubscriptions WebhookSubscription[]
 
   @@map("users")
 }
@@ -179,9 +201,13 @@ model Asset {
   name            String      @db.VarChar(100)
   decimals        Int
   contractAddress String?     @map("contract_address")
-  status          AssetStatus
-  depositEnabled  Boolean     @map("deposit_enabled")
-  tradingEnabled  Boolean     @map("trading_enabled")
+  status               AssetStatus
+  depositEnabled       Boolean     @map("deposit_enabled")
+  tradingEnabled       Boolean     @map("trading_enabled")
+  withdrawalEnabled    Boolean     @default(true) @map("withdrawal_enabled")
+  withdrawalFee        Decimal     @default(0) @map("withdrawal_fee") @db.Decimal(38, 18)
+  minWithdrawal        Decimal     @default(0) @map("min_withdrawal") @db.Decimal(38, 18)
+  dailyWithdrawalLimit Decimal?    @map("daily_withdrawal_limit") @db.Decimal(38, 18)
   createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -294,8 +320,17 @@ model Order {
   userId                 String      @map("user_id") @db.Uuid
   tradingPairId          String      @map("trading_pair_id") @db.Uuid
   side                   OrderSide
+  type                   OrderType   @default(LIMIT)
+  timeInForce            TimeInForce @default(GTC) @map("time_in_force")
   status                 OrderStatus @default(PENDING)
-  price                  Decimal     @db.Decimal(38, 18)
+  price                  Decimal?    @db.Decimal(38, 18)
+  stopPrice              Decimal?    @map("stop_price") @db.Decimal(38, 18)
+  quoteBudget            Decimal?    @map("quote_budget") @db.Decimal(38, 18)
+  ocoGroupId             String?     @map("oco_group_id") @db.Uuid
+  linkedOrderId          String?     @map("linked_order_id") @db.Uuid
+  callbackRate           Decimal?    @map("callback_rate") @db.Decimal(10, 4)
+  activationPrice        Decimal?    @map("activation_price") @db.Decimal(38, 18)
+  trailingExtremePrice   Decimal?    @map("trailing_extreme_price") @db.Decimal(38, 18)
   quantity               Decimal     @db.Decimal(38, 18)
   filledQuantity         Decimal     @default(0) @map("filled_quantity") @db.Decimal(38, 18)
   remainingQuantity      Decimal     @map("remaining_quantity") @db.Decimal(38, 18)
@@ -321,6 +356,7 @@ model Order {
   @@index([userId, createdAt(sort: Desc)], map: "idx_orders_user_created")
   @@index([tradingPairId, status], map: "idx_orders_pair_status")
   @@index([lockedAssetId], map: "idx_orders_locked_asset_id")
+  @@index([ocoGroupId], map: "idx_orders_oco_group_id")
   @@map("orders")
 }
 
@@ -447,6 +483,7 @@ model Withdrawal {
   status        WithdrawalStatus @default(PENDING)
   txHash        String?          @map("tx_hash") @db.VarChar(66)
   failureReason String?          @map("failure_reason")
+  approvedAt    DateTime?        @map("approved_at") @db.Timestamptz(6)
   processedAt   DateTime?        @map("processed_at") @db.Timestamptz(6)
   createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -523,4 +560,55 @@ model ApiKey {
 
   @@index([userId, createdAt(sort: Desc)], map: "idx_api_keys_user_created")
   @@map("api_keys")
+}
+
+model AdminAuditLog {
+  id          String   @id(map: "pk_admin_audit_logs") @default(uuid(7)) @db.Uuid
+  adminUserId String   @map("admin_user_id") @db.Uuid
+  action      String   @db.VarChar(60)
+  targetType  String   @map("target_type") @db.VarChar(40)
+  targetId    String   @map("target_id") @db.VarChar(80)
+  before      Json?
+  after       Json?
+  reason      String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  admin User @relation("AdminAuditActor", fields: [adminUserId], references: [id], onDelete: Restrict, map: "fk_admin_audit_logs_admin")
+
+  @@index([createdAt(sort: Desc)], map: "idx_admin_audit_created")
+  @@index([adminUserId, createdAt(sort: Desc)], map: "idx_admin_audit_admin")
+  @@map("admin_audit_logs")
+}
+
+model WebhookSubscription {
+  id        String   @id(map: "pk_webhook_subscriptions") @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  url       String   @db.VarChar(500)
+  secret    String   @db.VarChar(128)
+  events    String[]
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_webhook_subscriptions_user")
+  deliveries WebhookDelivery[]
+
+  @@index([userId, isActive], map: "idx_webhook_subscriptions_user_active")
+  @@map("webhook_subscriptions")
+}
+
+model WebhookDelivery {
+  id             String   @id(map: "pk_webhook_deliveries") @default(uuid(7)) @db.Uuid
+  subscriptionId String   @map("subscription_id") @db.Uuid
+  eventType      String   @map("event_type") @db.VarChar(60)
+  payload        Json     @db.JsonB
+  statusCode     Int?     @map("status_code")
+  attemptCount   Int      @default(1) @map("attempt_count")
+  lastError      String?  @map("last_error")
+  deliveredAt    DateTime @default(now()) @map("delivered_at") @db.Timestamptz(6)
+
+  subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade, map: "fk_webhook_deliveries_sub")
+
+  @@index([subscriptionId, deliveredAt(sort: Desc)], map: "idx_webhook_deliveries_sub_delivered")
+  @@map("webhook_deliveries")
 }

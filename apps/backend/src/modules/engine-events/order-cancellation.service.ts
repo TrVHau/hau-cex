@@ -1,10 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { OrderStatus, Prisma } from '../../generated/prisma';
+import { OrderSide, OrderStatus, Prisma } from '../../generated/prisma';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import {
+  AmendOrderRejectedPayload,
+  CancelOrderRejectedPayload,
+  OrderAmendedPayload,
   OrderCancelledPayload,
   OrderRejectedPayload,
-  CancelOrderRejectedPayload,
+  OrderTriggeredPayload,
+  OrderTriggerPendingPayload,
 } from './types';
 import { PrismaTx, ReferenceType } from '../../common';
 import { v7 as uuidv7 } from 'uuid';
@@ -15,11 +19,149 @@ export class OrderCancellationService {
 
   constructor(private readonly walletBalance: WalletBalanceService) {}
 
+  async handleOrderTriggerPending(
+    payload: OrderTriggerPendingPayload,
+    tx: PrismaTx,
+  ): Promise<void> {
+    await tx.order.updateMany({
+      where: {
+        id: payload.orderId,
+        status: OrderStatus.PENDING,
+      },
+      data: {
+        status: OrderStatus.TRIGGER_PENDING,
+        ...(payload.trailingExtremePrice
+          ? {
+              ...(payload.stopPrice
+                ? { stopPrice: new Prisma.Decimal(payload.stopPrice) }
+                : {}),
+              trailingExtremePrice: new Prisma.Decimal(
+                payload.trailingExtremePrice,
+              ),
+            }
+          : {}),
+      },
+    });
+  }
+
+  async handleOrderTriggered(
+    payload: OrderTriggeredPayload,
+    tx: PrismaTx,
+  ): Promise<void> {
+    await tx.order.updateMany({
+      where: {
+        id: payload.orderId,
+        status: { in: [OrderStatus.PENDING, OrderStatus.TRIGGER_PENDING] },
+      },
+      data: {
+        status: OrderStatus.OPEN,
+        ...(payload.trailingExtremePrice
+          ? {
+              ...(payload.triggerPrice
+                ? { stopPrice: new Prisma.Decimal(payload.triggerPrice) }
+                : {}),
+              trailingExtremePrice: new Prisma.Decimal(
+                payload.trailingExtremePrice,
+              ),
+            }
+          : {}),
+        ...(payload.ocoGroupId && payload.synchronizedQuantity
+          ? {
+              remainingQuantity: new Prisma.Decimal(
+                payload.synchronizedQuantity,
+              ),
+            }
+          : {}),
+      },
+    });
+  }
+
   async handleOrderCancelled(
     payload: OrderCancelledPayload,
     tx: PrismaTx,
   ): Promise<void> {
-    await this.unlockAndCloseOrder(payload.orderId, OrderStatus.CANCELLED, tx);
+    if (payload.reasonCode === 'OCO_STOP_TRIGGERED') {
+      await this.transferOcoLockOnTrigger(payload.orderId, tx);
+      return;
+    }
+    const terminalStatus =
+      payload.reasonCode === 'MARKET_BUDGET_SPENT'
+        ? OrderStatus.FILLED
+        : OrderStatus.CANCELLED;
+    await this.unlockAndCloseOrder(
+      payload.orderId,
+      terminalStatus,
+      tx,
+      payload.reasonCode,
+    );
+  }
+
+  private async transferOcoLockOnTrigger(
+    limitOrderId: string,
+    tx: PrismaTx,
+  ): Promise<void> {
+    const target = await tx.order.findUnique({
+      where: { id: limitOrderId },
+      select: { id: true, linkedOrderId: true },
+    });
+    if (!target?.linkedOrderId) {
+      await this.unlockAndCloseOrder(
+        limitOrderId,
+        OrderStatus.CANCELLED,
+        tx,
+        'OCO_STOP_TRIGGERED',
+      );
+      return;
+    }
+
+    const idsToLock = [target.id, target.linkedOrderId].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    await tx.$queryRaw`
+      SELECT id FROM orders
+      WHERE id IN (${Prisma.join(idsToLock.map((id) => Prisma.sql`${id}::uuid`))})
+      ORDER BY id ASC
+      FOR UPDATE
+    `;
+
+    const limitOrder = await tx.order.findUniqueOrThrow({
+      where: { id: limitOrderId },
+      select: {
+        id: true,
+        status: true,
+        remainingLockedAmount: true,
+      },
+    });
+    if (
+      limitOrder.status === OrderStatus.FILLED ||
+      limitOrder.status === OrderStatus.CANCELLED ||
+      limitOrder.status === OrderStatus.REJECTED
+    ) {
+      return;
+    }
+
+    const transferAmount = limitOrder.remainingLockedAmount;
+    await tx.order.update({
+      where: { id: limitOrder.id },
+      data: {
+        status: OrderStatus.CANCELLED,
+        remainingLockedAmount: new Prisma.Decimal(0),
+      },
+    });
+
+    if (transferAmount.greaterThan(0)) {
+      await tx.order.update({
+        where: { id: target.linkedOrderId },
+        data: {
+          lockedAmount: { increment: transferAmount },
+          remainingLockedAmount: { increment: transferAmount },
+        },
+      });
+    }
+
+    this.logger.log(
+      `OCO stop triggered: cancelled limit=${limitOrder.id} and transferred lock ${transferAmount.toString()} -> stop=${target.linkedOrderId}`,
+    );
   }
 
   async handleOrderRejected(
@@ -34,20 +176,153 @@ export class OrderCancellationService {
     );
   }
 
+  async handleOrderAmended(
+    payload: OrderAmendedPayload,
+    tx: PrismaTx,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT id FROM orders
+      WHERE id = ${payload.orderId}::uuid
+      FOR UPDATE
+    `;
+
+    const order = await tx.order.findUniqueOrThrow({
+      where: { id: payload.orderId },
+      select: {
+        id: true,
+        userId: true,
+        side: true,
+        status: true,
+        lockedAmount: true,
+        remainingLockedAmount: true,
+        lockedAssetId: true,
+      },
+    });
+
+    if (
+      order.status === OrderStatus.FILLED ||
+      order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.REJECTED
+    ) {
+      this.logger.warn(
+        `OrderAmended ignored for terminal order ${order.id} (status=${order.status})`,
+      );
+      return;
+    }
+
+    const newPrice = new Prisma.Decimal(payload.newPrice);
+    const newQuantity = new Prisma.Decimal(payload.newQuantity);
+    const newRemaining = new Prisma.Decimal(payload.newRemainingQuantity);
+    const targetRemainingLock =
+      order.side === OrderSide.BUY ? newPrice.mul(newRemaining) : newRemaining;
+
+    const refund = order.remainingLockedAmount.minus(targetRemainingLock);
+    let nextLockedAmount = order.lockedAmount;
+    let nextRemainingLocked = order.remainingLockedAmount;
+
+    if (refund.greaterThan(0)) {
+      await this.unlockOrderLockedAmount(
+        tx,
+        order.userId,
+        order.lockedAssetId,
+        order.id,
+        refund,
+      );
+      nextRemainingLocked = targetRemainingLock;
+      nextLockedAmount = Prisma.Decimal.max(
+        new Prisma.Decimal(0),
+        order.lockedAmount.minus(refund),
+      );
+    }
+
+    await tx.order.update({
+      where: { id: order.id },
+      data: {
+        price: newPrice,
+        quantity: newQuantity,
+        remainingQuantity: newRemaining,
+        lockedAmount: nextLockedAmount,
+        remainingLockedAmount: nextRemainingLocked,
+      },
+    });
+
+    this.logger.log(
+      `Order ${order.id} amended to price=${newPrice.toString()} qty=${newQuantity.toString()} remaining=${newRemaining.toString()}`,
+    );
+  }
+
+  async handleAmendOrderRejected(
+    payload: AmendOrderRejectedPayload,
+    tx: PrismaTx,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT id FROM orders
+      WHERE id = ${payload.orderId}::uuid
+      FOR UPDATE
+    `;
+
+    const order = await tx.order.findUniqueOrThrow({
+      where: { id: payload.orderId },
+      select: {
+        id: true,
+        userId: true,
+        status: true,
+        lockedAmount: true,
+        remainingLockedAmount: true,
+        lockedAssetId: true,
+      },
+    });
+
+    if (
+      order.status === OrderStatus.FILLED ||
+      order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.REJECTED
+    ) {
+      this.logger.warn(
+        `AmendOrderRejected ignored for terminal order ${order.id} (status=${order.status})`,
+      );
+      return;
+    }
+
+    const preLocked = new Prisma.Decimal(payload.preLockedDelta || '0');
+    const refund = Prisma.Decimal.min(preLocked, order.remainingLockedAmount);
+    if (refund.greaterThan(0)) {
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          lockedAmount: Prisma.Decimal.max(
+            new Prisma.Decimal(0),
+            order.lockedAmount.minus(refund),
+          ),
+          remainingLockedAmount: { decrement: refund },
+        },
+      });
+      await this.unlockOrderLockedAmount(
+        tx,
+        order.userId,
+        order.lockedAssetId,
+        order.id,
+        refund,
+      );
+    }
+
+    this.logger.warn(
+      `AmendOrderRejected for order ${order.id} (reason=${payload.reasonCode}), refunded=${refund.toString()}`,
+    );
+  }
+
   private async unlockAndCloseOrder(
     orderId: string,
     terminalStatus: OrderStatus,
     tx: PrismaTx,
     reasonCode?: string,
   ): Promise<void> {
-    // 1. Lock the order row to prevent race conditions with concurrent trade settlements
     await tx.$queryRaw`
       SELECT id FROM orders
       WHERE id = ${orderId}::uuid
       FOR UPDATE
     `;
 
-    // Fetch order state after acquiring lock
     const order = await tx.order.findUniqueOrThrow({
       where: { id: orderId },
       select: {
@@ -81,7 +356,6 @@ export class OrderCancellationService {
       return;
     }
 
-    // 2. Update order status
     await tx.order.update({
       where: { id: order.id },
       data: {
@@ -90,25 +364,14 @@ export class OrderCancellationService {
       },
     });
 
-    // 3. Unlock remaining locked amount → move locked back to available
     if (order.remainingLockedAmount.greaterThan(0)) {
-      const wallet = await tx.wallet.findUniqueOrThrow({
-        where: {
-          userId_assetId: {
-            userId: order.userId,
-            assetId: order.lockedAssetId,
-          },
-        },
-        select: { id: true },
-      });
-
-      await this.walletBalance.moveLockedToAvailable(tx, {
-        walletId: wallet.id,
-        amount: order.remainingLockedAmount,
-        operationId: uuidv7(),
-        referenceType: ReferenceType.ORDER,
-        referenceId: order.id,
-      });
+      await this.unlockOrderLockedAmount(
+        tx,
+        order.userId,
+        order.lockedAssetId,
+        order.id,
+        order.remainingLockedAmount,
+      );
     }
 
     const suffix = reasonCode ? ` (reason: ${reasonCode})` : '';
@@ -117,18 +380,42 @@ export class OrderCancellationService {
     );
   }
 
+  private async unlockOrderLockedAmount(
+    tx: PrismaTx,
+    userId: string,
+    lockedAssetId: string,
+    orderId: string,
+    amount: Prisma.Decimal,
+  ): Promise<void> {
+    const wallet = await tx.wallet.findUniqueOrThrow({
+      where: {
+        userId_assetId: {
+          userId,
+          assetId: lockedAssetId,
+        },
+      },
+      select: { id: true },
+    });
+
+    await this.walletBalance.moveLockedToAvailable(tx, {
+      walletId: wallet.id,
+      amount,
+      operationId: uuidv7(),
+      referenceType: ReferenceType.ORDER,
+      referenceId: orderId,
+    });
+  }
+
   async handleCancelOrderRejected(
     payload: CancelOrderRejectedPayload,
     tx: PrismaTx,
   ): Promise<void> {
-    // 1. Lock the order row
     await tx.$queryRaw`
       SELECT id FROM orders
       WHERE id = ${payload.orderId}::uuid
       FOR UPDATE
     `;
 
-    // Fetch the order after lock
     const order = await tx.order.findUniqueOrThrow({
       where: { id: payload.orderId },
       select: {
@@ -145,12 +432,10 @@ export class OrderCancellationService {
       return;
     }
 
-    // 2. Determine new status based on filled quantity
     const newStatus = order.filledQuantity.greaterThan(0)
       ? OrderStatus.PARTIALLY_FILLED
       : OrderStatus.OPEN;
 
-    // 3. Update order status — revert back from CANCEL_PENDING
     await tx.order.update({
       where: { id: order.id },
       data: { status: newStatus },

@@ -255,5 +255,72 @@ describe("ExchangeVault", () => {
       const receipt = await (await vault.connect(admin).setSupportedToken(usdtAddr, false)).wait();
       assertEmitted(receipt, vault, "TokenSupportUpdated", [usdtAddr, false]);
     });
+
+    it("constructor(address(0)) → ZeroAddress", async () => {
+      const Vault = await getFactory("ExchangeVault");
+      await assertReverts(Vault.deploy(ethersLib.ZeroAddress), "ZeroAddress");
+    });
+
+    it("setSupportedToken(address(0)) → ZeroAddress", async () => {
+      const { vault, admin } = await deploy();
+      await assertReverts(
+        vault.connect(admin).setSupportedToken(ethersLib.ZeroAddress, true),
+        "ZeroAddress",
+      );
+    });
+  });
+
+  // ─── withdraw() (RELAYER_ROLE) ─────────────────────────────────────────────
+  describe("withdraw() — RELAYER_ROLE", () => {
+    const WITHDRAW_ID_1 = ethersLib.encodeBytes32String("withdraw-001");
+
+    it("relayer rút tiền on-chain thành công và emit Withdrawn", async () => {
+      const { vault, usdt, user1, user2, vaultAddr, usdtAddr } = await deploy();
+      await (await usdt.connect(user1).approve(vaultAddr, DEPOSIT_AMOUNT)).wait();
+      await (await vault.connect(user1).deposit(usdtAddr, DEPOSIT_AMOUNT, REF_1)).wait();
+
+      const withdrawAmt = 200n * 10n ** 6n;
+      const beforeUser2 = await usdt.balanceOf(user2.address);
+      const receipt = await (
+        await vault.withdraw(usdtAddr, user2.address, withdrawAmt, WITHDRAW_ID_1)
+      ).wait();
+
+      assertEmitted(receipt, vault, "Withdrawn", [
+        WITHDRAW_ID_1,
+        user2.address,
+        usdtAddr,
+        withdrawAmt,
+      ]);
+      expect(await usdt.balanceOf(user2.address)).to.equal(beforeUser2 + withdrawAmt);
+      expect(await usdt.balanceOf(vaultAddr)).to.equal(DEPOSIT_AMOUNT - withdrawAmt);
+    });
+
+    it("replay cùng withdrawalId → WithdrawalAlreadyProcessed", async () => {
+      const { vault, usdt, user1, user2, vaultAddr, usdtAddr } = await deploy();
+      await (await usdt.connect(user1).approve(vaultAddr, DEPOSIT_AMOUNT)).wait();
+      await (await vault.connect(user1).deposit(usdtAddr, DEPOSIT_AMOUNT, REF_1)).wait();
+
+      await (await vault.withdraw(usdtAddr, user2.address, 100n, WITHDRAW_ID_1)).wait();
+      await assertReverts(
+        vault.withdraw(usdtAddr, user2.address, 100n, WITHDRAW_ID_1),
+        "WithdrawalAlreadyProcessed",
+      );
+    });
+
+    it("non-relayer gọi withdraw → AccessControlUnauthorizedAccount", async () => {
+      const { vault, attacker, user2, usdtAddr } = await deploy();
+      await assertReverts(
+        vault.connect(attacker).withdraw(usdtAddr, user2.address, 100n, WITHDRAW_ID_1),
+        "AccessControlUnauthorizedAccount",
+      );
+    });
+
+    it("vượt số dư Vault → InsufficientVaultBalance", async () => {
+      const { vault, user2, usdtAddr } = await deploy();
+      await assertReverts(
+        vault.withdraw(usdtAddr, user2.address, 100n, WITHDRAW_ID_1),
+        "InsufficientVaultBalance",
+      );
+    });
   });
 });

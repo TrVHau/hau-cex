@@ -12,12 +12,16 @@ import {
   WithdrawalStatus,
 } from '../../generated/prisma';
 import {
+  buildWithdrawalUpdatedPayload,
+  enqueuePrivateOutboxEvent,
+  enqueueWalletSnapshotById,
   formatDecimal,
   InvalidAmountException,
   ReferenceType,
   WalletNotFoundException,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { Auth2faService } from '../auth/auth-2fa.service';
 import { WalletBalanceService } from './wallet-balance.service';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 import { v7 as uuidv7 } from 'uuid';
@@ -31,6 +35,7 @@ export class WalletWithdrawalsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly walletBalanceService: WalletBalanceService,
+    private readonly auth2faService: Auth2faService,
   ) {}
 
   async getWithdrawals(userId: string) {
@@ -52,7 +57,11 @@ export class WalletWithdrawalsService {
     }
 
     const asset = await this.prisma.asset.findUnique({ where: { symbol } });
-    if (!asset || asset.status !== AssetStatus.ACTIVE) {
+    if (
+      !asset ||
+      asset.status !== AssetStatus.ACTIVE ||
+      !asset.withdrawalEnabled
+    ) {
       throw new BadRequestException(
         `Asset ${symbol} is not available for withdrawal`,
       );
@@ -62,6 +71,41 @@ export class WalletWithdrawalsService {
         `Amount exceeds max ${asset.decimals} decimals for ${symbol}`,
       );
     }
+    if (asset.minWithdrawal.gt(0) && amount.lt(asset.minWithdrawal)) {
+      throw new BadRequestException(
+        `Minimum withdrawal amount for ${symbol} is ${formatDecimal(asset.minWithdrawal)}`,
+      );
+    }
+
+    const fee = asset.withdrawalFee;
+    if (amount.lte(fee)) {
+      throw new BadRequestException(
+        `Withdrawal amount must exceed fee (${formatDecimal(fee)} ${symbol})`,
+      );
+    }
+
+    if (asset.dailyWithdrawalLimit && asset.dailyWithdrawalLimit.gt(0)) {
+      const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const dailyAgg = await this.prisma.withdrawal.aggregate({
+        where: {
+          userId,
+          assetId: asset.id,
+          createdAt: { gte: since24h },
+          status: {
+            notIn: [WithdrawalStatus.FAILED, WithdrawalStatus.CANCELLED],
+          },
+        },
+        _sum: { amount: true },
+      });
+      const used24h = dailyAgg._sum.amount ?? new Prisma.Decimal(0);
+      if (used24h.plus(amount).gt(asset.dailyWithdrawalLimit)) {
+        throw new BadRequestException(
+          `Exceeds 24h withdrawal limit of ${formatDecimal(asset.dailyWithdrawalLimit)} ${symbol}`,
+        );
+      }
+    }
+
+    await this.auth2faService.assertUser2faIfEnabled(userId, dto.totpCode);
 
     const withdrawalId = uuidv7();
     const operationId = uuidv7();
@@ -90,6 +134,7 @@ export class WalletWithdrawalsService {
           assetId: asset.id,
           toAddress: dto.toAddress,
           amount,
+          fee,
           status: WithdrawalStatus.PENDING,
         },
         include: { asset: { select: { symbol: true } } },
@@ -103,6 +148,14 @@ export class WalletWithdrawalsService {
           message: `Lệnh rút ${formatDecimal(amount)} ${symbol} tới ví ${dto.toAddress} đang chờ xử lý.`,
         },
       });
+
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId,
+        correlationId: row.id,
+        payload: buildWithdrawalUpdatedPayload(row),
+      });
+      await enqueueWalletSnapshotById(tx, wallet.id);
 
       return row;
     });
@@ -175,6 +228,14 @@ export class WalletWithdrawalsService {
         },
       });
 
+      await enqueuePrivateOutboxEvent(tx, {
+        messageType: 'WithdrawalUpdated',
+        userId,
+        correlationId: saved.id,
+        payload: buildWithdrawalUpdatedPayload(saved),
+      });
+      await enqueueWalletSnapshotById(tx, wallet.id);
+
       return saved;
     });
 
@@ -188,6 +249,7 @@ export class WalletWithdrawalsService {
       toAddress: w.toAddress,
       amount: formatDecimal(w.amount),
       fee: formatDecimal(w.fee),
+      netAmount: formatDecimal(w.amount.minus(w.fee)),
       status: w.status,
       txHash: w.txHash,
       failureReason: w.failureReason,

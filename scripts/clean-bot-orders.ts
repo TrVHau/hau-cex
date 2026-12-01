@@ -7,47 +7,53 @@ if (existsSync(rootEnvPath)) {
 }
 
 const API_BASE_URL = process.env.API_URL || 'http://localhost:3000/api/v1';
+const SYMBOL = process.env.BOT_SYMBOL?.trim().toUpperCase();
 
-async function cancelForBot(email: string) {
+async function cancelAllForBot(email: string, password: string) {
   console.log(`Logging in ${email} to cancel active orders...`);
   const res = await fetch(`${API_BASE_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: '123456' }),
+    body: JSON.stringify({ email, password }),
   });
 
-  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(`Login failed for ${email} (${res.status}): ${await res.text()}`);
+  }
+
+  const json = (await res.json()) as { data?: { accessToken: string }; accessToken?: string };
   const token = (json.data ?? json).accessToken;
 
-  const ordersRes = await fetch(`${API_BASE_URL}/orders/active?symbol=BTC_USDT`, {
+  const query = SYMBOL ? `?symbol=${encodeURIComponent(SYMBOL)}` : '';
+  const cancelRes = await fetch(`${API_BASE_URL}/orders${query}`, {
+    method: 'DELETE',
     headers: { Authorization: `Bearer ${token}` },
   });
-  const ordersJson = await ordersRes.json();
-  const activeOrders = ordersJson.data ?? ordersJson;
 
-  console.log(`[${email}] Found ${activeOrders.length} active orders to cancel.`);
-
-  // Cancel in parallel chunks of 15
-  const chunkSize = 15;
-  for (let i = 0; i < activeOrders.length; i += chunkSize) {
-    const chunk = activeOrders.slice(i, i + chunkSize);
-    await Promise.all(
-      chunk.map((o: any) =>
-        fetch(`${API_BASE_URL}/orders/${o.orderId}/cancel`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        })
-      )
-    );
-    process.stdout.write(`.`);
+  if (!cancelRes.ok) {
+    throw new Error(`CancelAll failed for ${email} (${cancelRes.status}): ${await cancelRes.text()}`);
   }
-  console.log(`\n[${email}] Cancelled ${activeOrders.length} orders.`);
+
+  const cancelJson = (await cancelRes.json()) as {
+    data?: { cancelledCount?: number };
+    cancelledCount?: number;
+  };
+  const count = (cancelJson.data ?? cancelJson).cancelledCount ?? 0;
+  console.log(`[${email}] Cancelled ${count} active order(s)${SYMBOL ? ` on ${SYMBOL}` : ''}.`);
 }
 
 async function main() {
-  await cancelForBot('mm-bot@haucex.com');
-  await cancelForBot('taker-bot@haucex.com');
+  const mmEmail = process.env.BOT_MM_EMAIL || 'mm-bot@haucex.com';
+  const mmPassword = process.env.BOT_MM_PASSWORD || '123456';
+  const takerEmail = process.env.BOT_TAKER_EMAIL || 'taker-bot@haucex.com';
+  const takerPassword = process.env.BOT_TAKER_PASSWORD || '123456';
+
+  await cancelAllForBot(mmEmail, mmPassword);
+  await cancelAllForBot(takerEmail, takerPassword);
   console.log('Done cleaning active bot orders.');
 }
 
-main().catch(console.error);
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -24,12 +24,15 @@ import { ApiKeysPanel } from '../components/profile/ApiKeysPanel';
 import { SecurityTab } from '../components/profile/SecurityTab';
 import { AccountInfoTab } from '../components/profile/AccountInfoTab';
 import { NotificationsTab, SystemPreferencesTab } from '../components/profile/PreferencesTabs';
+import { WebhooksPanel } from '../components/profile/WebhooksPanel';
 import { ChangePasswordModal } from '../components/profile/ChangePasswordModal';
 import { EditProfileModal } from '../components/profile/EditProfileModal';
 import type { UserPreferences } from '../types';
 import { Button, Badge } from '../components/ui';
+import { useI18n } from '../lib/i18nContext';
 
 export function ProfilePage() {
+  const { t } = useI18n();
   const { data: user } = useCurrentUser();
   const logout = useLogout();
   const { data: sessions = [] } = useSessions();
@@ -47,7 +50,7 @@ export function ProfilePage() {
   const savePrefPatch = (patch: Partial<UserPreferences>) => {
     updatePreferences.mutate(patch, {
       onSuccess: () => {
-        setPrefsSavedMsg('Đã lưu cài đặt!');
+        setPrefsSavedMsg(t('profile.prefSaved'));
         window.setTimeout(() => setPrefsSavedMsg(null), 1800);
       },
     });
@@ -86,7 +89,7 @@ export function ProfilePage() {
                 <h1 className="text-2xl font-bold text-white tracking-tight">{displayName}</h1>
                 <Badge variant="yellow" size="sm">
                   <ShieldCheck className="w-3 h-3 text-[#f5b642]" />
-                  Verified
+                  {t('profile.verified')}
                 </Badge>
               </div>
               <div className="text-xs text-[#848e9c] mt-1 flex items-center gap-2">
@@ -95,7 +98,7 @@ export function ProfilePage() {
                 <button
                   onClick={copyUserId}
                   className="hover:text-white flex items-center gap-1 font-mono text-[11px] cursor-pointer"
-                  title="Click to copy UID"
+                  title={t('profile.copyUidTitle')}
                 >
                   UID: {userId.slice(0, 8)}...
                   {copiedUserId ? (
@@ -106,7 +109,7 @@ export function ProfilePage() {
                 </button>
               </div>
               <div className="text-[11px] text-[#5e6673] mt-1 tracking-wider uppercase font-semibold">
-                MEMBER SINCE {memberSince} • PRO TRADER ({role})
+                {t('profile.memberSince', { date: memberSince, role })}
               </div>
             </div>
           </div>
@@ -119,7 +122,7 @@ export function ProfilePage() {
               className="text-xs cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Sign Out
+              {t('nav.signOut')}
             </Button>
             <Button
               variant="primary"
@@ -128,7 +131,7 @@ export function ProfilePage() {
               className="text-xs font-bold cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5" />
-              Edit Profile
+              {t('profile.editProfile')}
             </Button>
           </div>
         </div>
@@ -142,10 +145,10 @@ export function ProfilePage() {
           <div className="flex items-center gap-2 bg-[#14171d] p-1.5 rounded-xl border border-[#232933] w-fit text-xs font-semibold">
             {(
               [
-                { key: 'SECURITY', label: 'Security', icon: Lock },
-                { key: 'INFO', label: 'Account Info', icon: UserIcon },
-                { key: 'NOTIF', label: 'Notifications', icon: Bell },
-                { key: 'PREF', label: 'Preferences', icon: Settings },
+                { key: 'SECURITY', label: t('profile.tabSecurity'), icon: Lock },
+                { key: 'INFO', label: t('profile.tabInfo'), icon: UserIcon },
+                { key: 'NOTIF', label: t('profile.tabNotif'), icon: Bell },
+                { key: 'PREF', label: t('profile.tabPref'), icon: Settings },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -192,11 +195,14 @@ export function ProfilePage() {
           )}
 
           {activeTab === 'NOTIF' && (
-            <NotificationsTab
-              preferences={preferences}
-              savedMsg={prefsSavedMsg}
-              onSavePref={savePrefPatch}
-            />
+            <div className="space-y-5">
+              <NotificationsTab
+                preferences={preferences}
+                savedMsg={prefsSavedMsg}
+                onSavePref={savePrefPatch}
+              />
+              <WebhooksPanel />
+            </div>
           )}
 
           {activeTab === 'PREF' && (
@@ -212,7 +218,7 @@ export function ProfilePage() {
         <div className="lg:col-span-4 space-y-5">
           <div className="bg-[#14171d] border border-[#232933] rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
-              <div className="text-sm font-bold text-white">Account Status</div>
+              <div className="text-sm font-bold text-white">{t('profile.accountStatusCard')}</div>
               <Badge variant={user?.status === 'LOCKED' ? 'red' : 'green'} size="sm">
                 {user?.status ?? 'ACTIVE'}
               </Badge>
@@ -220,19 +226,19 @@ export function ProfilePage() {
 
             <div className="space-y-3">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#848e9c]">2FA Protection</span>
+                <span className="text-[#848e9c]">{t('profile.twoFaProtection')}</span>
                 <span
                   className={`font-semibold flex items-center gap-1 ${
                     user?.twoFactorEnabled ? 'text-[#0ecb81]' : 'text-[#848e9c]'
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  {user?.twoFactorEnabled ? 'ENABLED' : 'DISABLED'}
+                  {user?.twoFactorEnabled ? t('profile.enabled') : t('profile.disabled')}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#848e9c]">Active Sessions</span>
+                <span className="text-[#848e9c]">{t('profile.activeSessions')}</span>
                 <span className="text-white font-numeric font-bold">{sessions.length}</span>
               </div>
 
@@ -241,14 +247,14 @@ export function ProfilePage() {
                   onClick={() => setActiveTab('SECURITY')}
                   className="w-full flex items-center justify-between text-[#848e9c] hover:text-[#eaecef] py-1 cursor-pointer"
                 >
-                  <span>Security Center</span>
+                  <span>{t('profile.securityCenter')}</span>
                   <span>→</span>
                 </button>
                 <button
                   onClick={() => setActiveTab('INFO')}
                   className="w-full flex items-center justify-between text-[#848e9c] hover:text-[#eaecef] py-1 cursor-pointer"
                 >
-                  <span>Account Details</span>
+                  <span>{t('profile.accountDetails')}</span>
                   <span>→</span>
                 </button>
               </div>
@@ -259,17 +265,17 @@ export function ProfilePage() {
 
           <div className="bg-gradient-to-br from-[#1b2028] to-[#14171d] border border-[#f5b642]/30 rounded-xl p-5">
             <div className="flex items-center justify-between mb-1">
-              <div className="text-sm font-bold text-[#f5b642]">Referral Program</div>
-              <Badge variant="gray" size="sm">COMING SOON</Badge>
+              <div className="text-sm font-bold text-[#f5b642]">{t('profile.referralTitle')}</div>
+              <Badge variant="gray" size="sm">{t('profile.comingSoon')}</Badge>
             </div>
             <p className="text-xs text-[#848e9c]">
-              Chương trình giới thiệu hoa hồng đang trong lộ trình phát triển tiếp theo.
+              {t('profile.referralDesc')}
             </p>
           </div>
 
           <div className="text-center text-[10px] text-[#5e6673] flex items-center justify-center gap-1.5">
             <Shield className="w-3.5 h-3.5" />
-            PROTECTED BY JWT + TOTP 2FA SECURITY
+            {t('profile.securityFooter')}
           </div>
         </div>
       </div>

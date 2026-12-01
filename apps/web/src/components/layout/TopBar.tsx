@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Search, Bell, ChevronDown, User, LogOut, Shield, CheckCheck } from 'lucide-react';
+import { Search, Bell, ChevronDown, User, LogOut, Shield, CheckCheck, Languages } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   useCurrentUser,
@@ -9,12 +9,14 @@ import {
   useMarkAllNotificationsRead,
 } from '../../hooks/useAuth';
 import { useMarkets, useWallets, useOrders } from '../../hooks/useApi';
+import { useI18n } from '../../lib/i18nContext';
 import { formatDateTime, formatPrice } from '../../lib/utils';
 
 export function TopBar() {
   const { data: user } = useCurrentUser();
   const logout = useLogout();
   const navigate = useNavigate();
+  const { language, setLanguage, t } = useI18n();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -100,19 +102,21 @@ export function TopBar() {
             setSearchQuery(e.target.value);
             setSearchFocused(true);
           }}
-          placeholder="Search markets, assets, or orders..."
+          placeholder={t('topbar.searchPlaceholder')}
           className="w-full bg-[#14171d] border border-[#232933] focus:border-[#f5b642] rounded-lg py-2 pl-10 pr-4 text-xs text-[#eaecef] placeholder-[#5e6673] outline-none transition-colors"
         />
 
         {searchFocused && q.length > 0 && (
           <div className="absolute left-0 right-0 mt-2 bg-[#14171d] border border-[#232933] rounded-xl shadow-2xl py-2 text-xs z-50 max-h-80 overflow-y-auto">
             {!hasSearchResults ? (
-              <div className="px-4 py-3 text-[#5e6673]">Không tìm thấy kết quả cho &quot;{searchQuery}&quot;</div>
+              <div className="px-4 py-3 text-[#5e6673]">
+                {t('topbar.noSearchResults', { query: searchQuery })}
+              </div>
             ) : (
               <>
                 {matchingMarkets.length > 0 && (
                   <div className="px-2 pb-1">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-[#5e6673] uppercase">Markets</div>
+                    <div className="px-2 py-1 text-[10px] font-semibold text-[#5e6673] uppercase">{t('topbar.searchMarkets')}</div>
                     {matchingMarkets.map((m) => (
                       <button
                         key={m.id}
@@ -135,7 +139,7 @@ export function TopBar() {
 
                 {matchingAssets.length > 0 && (
                   <div className="px-2 pb-1 border-t border-[#1c212a] pt-1">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-[#5e6673] uppercase">Wallet Assets</div>
+                    <div className="px-2 py-1 text-[10px] font-semibold text-[#5e6673] uppercase">{t('topbar.searchWallets')}</div>
                     {matchingAssets.map((b) => (
                       <button
                         key={b.asset}
@@ -148,7 +152,7 @@ export function TopBar() {
                         className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between hover:bg-[#1e232d] cursor-pointer text-left"
                       >
                         <span className="font-semibold text-white">{b.asset}</span>
-                        <span className="font-mono text-[#848e9c]">Avail: {b.available}</span>
+                        <span className="font-mono text-[#848e9c]">{t('topbar.avail')}: {b.available}</span>
                       </button>
                     ))}
                   </div>
@@ -156,7 +160,7 @@ export function TopBar() {
 
                 {matchingOrders.length > 0 && (
                   <div className="px-2 border-t border-[#1c212a] pt-1">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-[#5e6673] uppercase">Orders</div>
+                    <div className="px-2 py-1 text-[10px] font-semibold text-[#5e6673] uppercase">{t('topbar.searchOrders')}</div>
                     {matchingOrders.map((o) => (
                       <button
                         key={o.id}
@@ -184,7 +188,18 @@ export function TopBar() {
       </div>
 
       {/* Right controls */}
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3">
+        {/* Language Toggle */}
+        <button
+          type="button"
+          onClick={() => setLanguage(language === 'en' ? 'vi' : 'en')}
+          className="h-8 px-2.5 rounded-lg bg-[#14171d] border border-[#232933] hover:border-[#f5b642]/60 flex items-center gap-1.5 text-[11px] font-semibold text-[#eaecef] transition-colors cursor-pointer"
+          title={t('profile.languageLabel')}
+        >
+          <Languages className="w-3.5 h-3.5 text-[#f5b642]" />
+          <span>{language.toUpperCase()}</span>
+        </button>
+
         {/* Notification Bell */}
         <div className="relative" ref={notifRef}>
           <button
@@ -204,7 +219,7 @@ export function TopBar() {
           {notifOpen && (
             <div className="absolute right-0 mt-2 w-80 bg-[#14171d] border border-[#232933] rounded-xl shadow-2xl z-50 overflow-hidden text-xs">
               <div className="px-3.5 py-2.5 border-b border-[#232933] flex items-center justify-between">
-                <span className="font-bold text-white">Thông báo ({unreadCount} chưa đọc)</span>
+                <span className="font-bold text-white">{t('topbar.notificationsTitle', { count: unreadCount })}</span>
                 {unreadCount > 0 && (
                   <button
                     type="button"
@@ -212,14 +227,14 @@ export function TopBar() {
                     className="text-[11px] text-[#f5b642] hover:underline flex items-center gap-1 cursor-pointer"
                   >
                     <CheckCheck className="w-3 h-3" />
-                    Đọc tất cả
+                    {t('topbar.markAllRead')}
                   </button>
                 )}
               </div>
 
               <div className="max-h-80 overflow-y-auto divide-y divide-[#1c212a]">
                 {notifications.length === 0 ? (
-                  <div className="py-8 text-center text-[#5e6673]">Chưa có thông báo nào.</div>
+                  <div className="py-8 text-center text-[#5e6673]">{t('topbar.noNotifications')}</div>
                 ) : (
                   notifications.map((n) => (
                     <button
@@ -257,15 +272,15 @@ export function TopBar() {
             </div>
             <div className="hidden sm:flex flex-col text-left">
               <span className="text-xs font-semibold text-[#eaecef]">
-                {user ? user.email.split('@')[0] : 'Guest'}
+                {user ? user.email.split('@')[0] : t('topbar.guest')}
               </span>
               <span className="text-[10px] text-[#0ecb81] flex items-center gap-1 font-medium">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#0ecb81]" />
                 {user?.role === 'ADMIN'
-                  ? 'Administrator'
+                  ? t('topbar.roleAdmin')
                   : user?.twoFactorEnabled
-                    ? '2FA Protected'
-                    : 'Standard Trader'}
+                    ? t('topbar.role2fa')
+                    : t('topbar.roleTrader')}
               </span>
             </div>
             <ChevronDown className="w-3.5 h-3.5 text-[#848e9c]" />
@@ -278,8 +293,8 @@ export function TopBar() {
               onMouseLeave={() => setDropdownOpen(false)}
             >
               <div className="px-3 py-2 border-b border-[#232933]">
-                <div className="font-semibold truncate">{user?.email ?? 'Not logged in'}</div>
-                <div className="text-[10px] text-[#848e9c]">Role: {user?.role ?? 'GUEST'}</div>
+                <div className="font-semibold truncate">{user?.email ?? t('topbar.notLoggedIn')}</div>
+                <div className="text-[10px] text-[#848e9c]">{t('topbar.roleLabel', { role: user?.role ?? 'GUEST' })}</div>
               </div>
               <button
                 onClick={() => {
@@ -289,7 +304,7 @@ export function TopBar() {
                 className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[#1e232d] transition-colors cursor-pointer"
               >
                 <User className="w-3.5 h-3.5 text-[#848e9c]" />
-                Profile & Settings
+                {t('topbar.profileSettings')}
               </button>
               {user?.role === 'ADMIN' && (
                 <button
@@ -300,7 +315,7 @@ export function TopBar() {
                   className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[#1e232d] transition-colors cursor-pointer text-[#f5b642]"
                 >
                   <Shield className="w-3.5 h-3.5" />
-                  Admin Dashboard
+                  {t('topbar.adminDashboard')}
                 </button>
               )}
               {user && (
@@ -312,7 +327,7 @@ export function TopBar() {
                   className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[#1e232d] text-[#f6465d] transition-colors cursor-pointer border-t border-[#232933]"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  Sign Out
+                  {t('nav.signOut')}
                 </button>
               )}
             </div>

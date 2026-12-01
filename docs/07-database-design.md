@@ -88,8 +88,20 @@ order_side:
 BUY
 SELL
 
+order_type:
+LIMIT
+MARKET
+STOP_LIMIT
+
+time_in_force:
+GTC
+IOC
+FOK
+POST_ONLY
+
 order_status:
 PENDING
+TRIGGER_PENDING
 OPEN
 PARTIALLY_FILLED
 FILLED
@@ -104,6 +116,9 @@ LOCKED
 ledger_entry_type:
 INITIAL_BALANCE
 DEPOSIT
+WITHDRAWAL
+INTERNAL_TRANSFER_IN
+INTERNAL_TRANSFER_OUT
 ORDER_LOCK
 ORDER_UNLOCK
 TRADE_SETTLEMENT
@@ -113,13 +128,38 @@ outbox_status:
 PENDING
 PUBLISHED
 FAILED
+
+deposit_status:
+PENDING
+DETECTED
+CONFIRMING
+CREDITED
+EXPIRED
+FAILED
+
+withdrawal_status:
+PENDING
+PROCESSING
+COMPLETED
+FAILED
+CANCELLED
+
+notification_type:
+SECURITY
+WALLET
+ORDER
+SYSTEM
+
+api_key_permission:
+READ
+TRADE
 ```
 
 ---
 
 ## 5. Tables
 
-Core MVP tables:
+Hệ thống hiện có 17 bảng trong [schema.prisma](file:///home/dau/code/blockchain/hau-cex/apps/backend/prisma/schema.prisma):
 
 ```text
 users
@@ -134,9 +174,14 @@ orders
 trades
 outbox_events
 processed_events
+deposits
+withdrawals
+internal_transfers
+user_preferences
+notifications
+api_keys
+admin_audit_logs
 ```
-
-`deposits` là Optional Migration, chỉ thêm khi triển khai Deposit token test.
 
 ---
 
@@ -380,8 +425,12 @@ orders
 | user_id                  | UUID           | FK users.id         |
 | trading_pair_id          | UUID           | FK trading_pairs.id |
 | side                     | order_side     | NOT NULL            |
+| type                     | order_type     | DEFAULT LIMIT       |
+| time_in_force            | time_in_force  | DEFAULT GTC         |
 | status                   | order_status   | NOT NULL            |
-| price                    | NUMERIC(38,18) | NOT NULL            |
+| price                    | NUMERIC(38,18) | NULL (MARKET)       |
+| stop_price               | NUMERIC(38,18) | NULL (STOP_LIMIT)   |
+| quote_budget             | NUMERIC(38,18) | NULL (MARKET BUY)   |
 | quantity                 | NUMERIC(38,18) | NOT NULL            |
 | filled_quantity          | NUMERIC(38,18) | NOT NULL            |
 | remaining_quantity       | NUMERIC(38,18) | NOT NULL            |
@@ -758,4 +807,19 @@ Locked balance phải giải thích được bằng:
 
 - Open Order.
 - Partially Filled Order.
+- Trigger Pending Order (`STOP_LIMIT`).
 - Cancel Pending Order.
+
+---
+
+## 20. Mở Rộng Schema Đã Triển Khai (P1–P3)
+
+Ngoài bộ bảng Core MVP ở trên, [schema.prisma](file:///home/dau/code/blockchain/hau-cex/apps/backend/prisma/schema.prisma) đã triển khai các bổ sung sau:
+
+- **`users`**: thêm `two_factor_enabled` và `two_factor_secret` (mã hóa AES-256-GCM bằng `TOTP_ENCRYPTION_KEY`).
+- **`assets`**: thêm `withdrawal_enabled`, `withdrawal_fee`, `min_withdrawal`, `daily_withdrawal_limit`.
+- **`withdrawals`**: lệnh rút tiền on-chain (`PENDING` → `PROCESSING` → `COMPLETED` / `FAILED` / `CANCELLED`, lưu `to_address`, `tx_hash`, `failure_reason`).
+- **`internal_transfers`**: chuyển khoản nội bộ miễn phí giữa user HAU-CEX (`sender_user_id`, `recipient_user_id`, `asset_id`, `amount`).
+- **`user_preferences`** & **`notifications`**: tùy chọn giao diện (`language`, `base_currency`, `confirm_order`, toggle thông báo) và lịch sử thông báo người dùng.
+- **`api_keys`**: quản lý `X-API-KEY` (lưu `key_prefix` và `key_hash` SHA-256, phân quyền `READ` / `TRADE`, hỗ trợ thu hồi `revoked_at`).
+- **`admin_audit_logs`**: nhật ký bất biến các thao tác quản trị (`admin_user_id`, `action`, `target_type`, `target_id`, `before`, `after`, `reason`).

@@ -1,26 +1,46 @@
 import {
   ConflictException,
+  ForbiddenException,
+  Inject,
   Injectable,
+  Logger,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Redis } from 'ioredis';
 import * as bcrypt from 'bcrypt';
 import { NotificationType } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuthSettingsService } from './auth-settings.service';
+import { SessionSecurityService } from './session-security.service';
 import { Disable2faDto } from './dto/two-factor.dto';
 import {
   buildOtpAuthUri,
+  decryptTotpSecret,
+  encryptTotpSecret,
   generateBase32Secret,
-  verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from './totp.helper';
+
+const TOTP_REPLAY_TTL_SEC = 90;
 
 @Injectable()
 export class Auth2faService {
+  private readonly logger = new Logger(Auth2faService.name);
+  private readonly encryptionKey: string;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settingsService: AuthSettingsService,
-  ) {}
+    private readonly sessionSecurity: SessionSecurityService,
+    @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    config: ConfigService,
+  ) {
+    this.encryptionKey =
+      config.get<string>('TOTP_ENCRYPTION_KEY') ||
+      config.getOrThrow<string>('JWT_ACCESS_SECRET');
+  }
 
   async setup2fa(userId: string) {
     const user = await this.prisma.user.findUniqueOrThrow({
@@ -35,9 +55,10 @@ export class Auth2faService {
     }
 
     const secret = generateBase32Secret();
+    const encryptedSecret = encryptTotpSecret(secret, this.encryptionKey);
     await this.prisma.user.update({
       where: { id: userId },
-      data: { twoFactorSecret: secret },
+      data: { twoFactorSecret: encryptedSecret },
     });
 
     return {
@@ -58,9 +79,7 @@ export class Auth2faService {
       );
     }
 
-    if (!verifyTotpCode(user.twoFactorSecret, code)) {
-      throw new UnauthorizedException('Invalid 6-digit verification code');
-    }
+    await this.verifyUserTotpOrThrow(userId, user.twoFactorSecret, code);
 
     await this.prisma.user.update({
       where: { id: userId },
@@ -77,49 +96,104 @@ export class Auth2faService {
     return { twoFactorEnabled: true };
   }
 
-  async disable2fa(userId: string, dto: Disable2faDto) {
+  async disable2fa(
+    userId: string,
+    dto: Disable2faDto,
+    currentSessionId?: string,
+  ) {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
     });
 
-    if (!user.twoFactorEnabled) {
+    if (!user.twoFactorEnabled || !user.twoFactorSecret) {
       throw new UnprocessableEntityException('2FA is not currently enabled');
     }
 
-    const hasCode = Boolean(dto.code?.trim());
-    const hasPassword = Boolean(dto.password);
-    if (!hasCode && !hasPassword) {
-      throw new UnprocessableEntityException(
-        'Provide either your password or current 6-digit 2FA code to disable 2FA',
-      );
+    const passwordOk = await bcrypt.compare(dto.password, user.passwordHash);
+    if (!passwordOk) {
+      throw new UnauthorizedException('Invalid password');
     }
 
-    if (hasCode) {
-      if (
-        !user.twoFactorSecret ||
-        !verifyTotpCode(user.twoFactorSecret, dto.code!)
-      ) {
-        throw new UnauthorizedException('Invalid 2FA verification code');
-      }
-    } else if (hasPassword) {
-      const ok = await bcrypt.compare(dto.password!, user.passwordHash);
-      if (!ok) {
-        throw new UnauthorizedException('Invalid password');
-      }
-    }
+    await this.verifyUserTotpOrThrow(userId, user.twoFactorSecret, dto.code);
 
     await this.prisma.user.update({
       where: { id: userId },
       data: { twoFactorEnabled: false, twoFactorSecret: null },
     });
 
+    await this.sessionSecurity.revokeOtherUserSessions(
+      userId,
+      currentSessionId,
+    );
+
     await this.settingsService.recordNotification(
       userId,
       NotificationType.SECURITY,
       'Đã tắt xác thực 2 bước (2FA)',
-      'Tài khoản của bạn đã tắt bảo mật 2FA TOTP.',
+      'Tài khoản của bạn đã tắt bảo mật 2FA TOTP và thu hồi các phiên đăng nhập khác.',
     );
 
     return { twoFactorEnabled: false };
+  }
+
+  async assertUser2faIfEnabled(
+    userId: string,
+    totpCode?: string,
+  ): Promise<void> {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { twoFactorEnabled: true, twoFactorSecret: true },
+    });
+
+    if (!user.twoFactorEnabled) return;
+
+    if (!user.twoFactorSecret) {
+      throw new ForbiddenException('2FA configuration is invalid');
+    }
+    if (!totpCode?.trim()) {
+      throw new UnauthorizedException({
+        code: 'TWO_FACTOR_REQUIRED',
+        message: 'Two-factor authentication code is required',
+      });
+    }
+
+    await this.verifyUserTotpOrThrow(userId, user.twoFactorSecret, totpCode);
+  }
+
+  async verifyUserTotpOrThrow(
+    userId: string,
+    storedSecret: string,
+    code: string,
+  ): Promise<void> {
+    let plainSecret: string;
+    try {
+      plainSecret = decryptTotpSecret(storedSecret, this.encryptionKey);
+    } catch {
+      throw new ForbiddenException('2FA configuration is invalid');
+    }
+
+    const { valid, matchedStep } = verifyTotpCodeWithStep(plainSecret, code);
+    if (!valid || matchedStep === null) {
+      throw new UnauthorizedException('Invalid 2FA verification code');
+    }
+
+    try {
+      const replayKey = `auth:totp:used:${userId}:${matchedStep}`;
+      const acquired = await this.redis.set(
+        replayKey,
+        '1',
+        'EX',
+        TOTP_REPLAY_TTL_SEC,
+        'NX',
+      );
+      if (acquired !== 'OK') {
+        throw new UnauthorizedException(
+          '2FA code has already been used; please wait for the next code',
+        );
+      }
+    } catch (err) {
+      if (err instanceof UnauthorizedException) throw err;
+      this.logger.warn('Redis TOTP replay check skipped due to error', err);
+    }
   }
 }

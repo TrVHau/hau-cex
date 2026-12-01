@@ -2,11 +2,16 @@ import apiClient from './client';
 import type {
   AdminUser,
   AdminAsset,
+  AdminAuditLogItem,
   AdminMarket,
   AdminTreasuryOverview,
   AdminTreasuryLedgerItem,
   AdminWithdrawalItem,
+  CreateAdminAssetRequest,
+  CreateAdminMarketRequest,
   CursorPaginatedResponse,
+  UpdateAdminAssetRequest,
+  UpdateAdminMarketRequest,
   WithdrawalStatus,
 } from '../types';
 
@@ -49,9 +54,29 @@ export const adminApi = {
     await apiClient.post(`/admin/assets/${id}/deactivate`);
   },
 
+  async createAsset(data: CreateAdminAssetRequest): Promise<AdminAsset> {
+    const res = await apiClient.post<AdminAsset>('/admin/assets', data);
+    return res.data;
+  },
+
+  async updateAsset(id: string, data: UpdateAdminAssetRequest): Promise<AdminAsset> {
+    const res = await apiClient.patch<AdminAsset>(`/admin/assets/${id}`, data);
+    return res.data;
+  },
+
   // Markets
   async getMarkets(): Promise<AdminMarket[]> {
     const res = await apiClient.get<AdminMarket[]>('/admin/markets');
+    return res.data;
+  },
+
+  async createMarket(data: CreateAdminMarketRequest): Promise<AdminMarket> {
+    const res = await apiClient.post<AdminMarket>('/admin/markets', data);
+    return res.data;
+  },
+
+  async updateMarket(id: string, data: UpdateAdminMarketRequest): Promise<AdminMarket> {
+    const res = await apiClient.patch<AdminMarket>(`/admin/markets/${id}`, data);
     return res.data;
   },
 
@@ -112,6 +137,20 @@ export const adminApi = {
     const res = await apiClient.post<AdminWithdrawalItem>(
       `/admin/withdrawals/${id}/reject`,
       reason ? { reason } : {},
+    );
+    return res.data;
+  },
+
+  // Audit Logs
+  async getAuditLogs(params?: {
+    action?: string;
+    targetType?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<CursorPaginatedResponse<AdminAuditLogItem>> {
+    const res = await apiClient.get<CursorPaginatedResponse<AdminAuditLogItem>>(
+      '/admin/audit-logs',
+      { params },
     );
     return res.data;
   },

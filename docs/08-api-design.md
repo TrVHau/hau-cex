@@ -2,17 +2,16 @@
 
 ## 1. Mục Đích
 
-Tài liệu này mô tả REST API và WebSocket API cho MVP.
+Tài liệu này mô tả REST API (chuẩn OpenAPI/Swagger tại `/api/docs` và `/api/docs-json`) và WebSocket API (`/ws`) của Hau CEX.
 
-MVP API chỉ bao gồm:
+Các nhóm API hiện có (20 NestJS controllers):
 
-- Auth cơ bản.
-- Profile.
-- Market public data.
-- Wallet và Ledger.
-- Order.
-- Trade.
-- Admin cơ bản.
+- Authentication, 2FA TOTP, Sessions, API Keys (`X-API-KEY`), Preferences & Notifications.
+- Market public data (`order-book`, `trades`, `ticker`, `klines`).
+- Wallet, Ledger, On-chain Deposits, Withdrawals & Internal Transfers.
+- Spot Orders (`LIMIT`, `MARKET`, `STOP_LIMIT`, `GTC/IOC/FOK/POST_ONLY`, `Amend`, `Cancel All`) & Trades.
+- Admin Control Panel (Users, Assets CRUD, Markets CRUD, Withdrawals approval, Treasury, Audit Logs).
+- Observability (`/api/v1/health`, `/api/v1/metrics`).
 
 ---
 
@@ -23,6 +22,12 @@ Base URL:
 ```text
 /api/v1
 ```
+
+Traceability Header:
+
+- Client có thể truyền `X-Request-Id` (ký tự an toàn `[a-zA-Z0-9._-]`, tối đa 128 ký tự); nếu không truyền, Backend sinh `UUIDv7`.
+- `requestId` được trả lại đồng bộ ở header response `X-Request-Id`, trường `requestId` trong JSON body và log cấu trúc trên server (`AsyncLocalStorage`).
+- Tài liệu tương tác Swagger UI: `/api/docs` (hỗ trợ cả `Authorization: Bearer <jwt>` và `X-API-KEY: <secret>`).
 
 Response thành công:
 
@@ -113,18 +118,14 @@ POST /api/v1/auth/logout
 
 ---
 
-## 4. Profile
+## 4. Profile & Auth Mở Rộng (Đã Triển Khai)
 
-### Get Me
-
-```http
-GET /api/v1/me
-```
-
-### Update Me
+### Profile
 
 ```http
-PATCH /api/v1/me
+GET   /api/v1/auth/me
+PATCH /api/v1/auth/profile
+POST  /api/v1/auth/change-password
 ```
 
 ```json
@@ -133,49 +134,54 @@ PATCH /api/v1/me
 }
 ```
 
-User không được tự đổi:
+User không được tự đổi `role`, `status`, hoặc `balance`.
 
-- Role.
-- Status.
-- Balance.
+### Two-Factor Authentication (TOTP 2FA), API Keys, Sessions & Preferences
+
+```http
+POST   /api/v1/auth/2fa/setup
+POST   /api/v1/auth/2fa/verify
+POST   /api/v1/auth/2fa/disable
+GET    /api/v1/auth/api-keys
+POST   /api/v1/auth/api-keys
+DELETE /api/v1/auth/api-keys/:id
+GET    /api/v1/auth/sessions
+DELETE /api/v1/auth/sessions
+DELETE /api/v1/auth/sessions/:sessionId
+GET    /api/v1/auth/preferences
+PATCH  /api/v1/auth/preferences
+GET    /api/v1/auth/notifications
+POST   /api/v1/auth/notifications/read-all
+PATCH  /api/v1/auth/notifications/:id/read
+```
 
 ---
 
 ## 5. Market Public API
 
-### List Assets
-
-```http
-GET /api/v1/assets
-```
-
 ### List Markets
 
 ```http
 GET /api/v1/markets
+GET /api/v1/market/pairs
 ```
 
-### Market Detail
+### Market Detail, Order Book, Trades, Ticker & Klines
 
 ```http
 GET /api/v1/markets/:symbol
+GET /api/v1/markets/:symbol/order-book?depth=50
+GET /api/v1/markets/:symbol/trades?limit=50
+GET /api/v1/markets/:symbol/ticker
+GET /api/v1/markets/:symbol/klines?interval=1m&limit=100
 ```
 
-Core MVP có thể trả `lastPrice`, `bestBid` và `bestAsk`.
+*(Các đường dẫn tương ứng dưới `/api/v1/market/...` vẫn được giữ làm alias tương thích).*
 
-`bestBid` và `bestAsk` lấy từ latest Order Book snapshot trong Redis.
-`lastPrice` lấy từ Trade đã settlement trong PostgreSQL.
-
-### Order Book
+`bestBid` và `bestAsk` lấy từ latest Order Book snapshot trong Redis (`cache:orderbook:BTC_USDT` / `cache:orderbook:{tradingPairId}`). `lastPrice`, `trades` và `klines` được tổng hợp từ Trade đã settlement trong PostgreSQL.
 
 ```http
 GET /api/v1/markets/:symbol/order-book?depth=50
-```
-
-Backend đọc latest snapshot từ Redis:
-
-```text
-cache:orderbook:{tradingPairId}
 ```
 
 Response:
@@ -183,48 +189,32 @@ Response:
 ```json
 {
   "data": {
-    "symbol": "HAU_USDT",
+    "symbol": "BTC_USDT",
     "bookSequence": "1200",
-    "bids": [["1.000000000000000000", "100.000000000000000000"]],
-    "asks": [["1.100000000000000000", "50.000000000000000000"]]
+    "bids": [["64000.00", "0.50000"]],
+    "asks": [["64100.00", "0.25000"]]
   },
   "requestId": "0197..."
 }
 ```
 
-### Recent Trades
-
-```http
-GET /api/v1/markets/:symbol/trades?limit=50
-```
-
-Chỉ trả Trade đã settlement.
-
-Recent Trades đọc từ PostgreSQL Trade đã settlement.
-
-### Chart (Candlestick)
-
-Hau CEX không bắt buộc cung cấp Candlestick API trong Core MVP.
-
-Candlestick/Chart là chức năng Optional.
-Nếu triển khai, API phải tổng hợp dữ liệu từ Trade đã settlement của Hau CEX.
-Frontend không gọi API/WebSocket hoặc nguồn market data bên ngoài.
-
 ---
 
-## 6. Wallet và Ledger
+## 6. Wallet, Withdrawals, Transfers và Ledger
 
-### Wallets
-
-```http
-GET /api/v1/wallets
-```
-
-### Ledger
+Hỗ trợ xác thực qua JWT Bearer hoặc API Key (`X-API-KEY` theo phân quyền `READ` / `TRADE`).
 
 ```http
-GET /api/v1/ledger?asset=USDT&limit=50&cursor=...
+GET  /api/v1/wallets
+GET  /api/v1/ledger?asset=USDT&limit=50&cursor=...
+GET  /api/v1/wallets/withdrawals
+POST /api/v1/wallets/withdrawals
+POST /api/v1/wallets/withdrawals/:id/cancel
+GET  /api/v1/wallets/transfers
+POST /api/v1/wallets/transfers
 ```
+
+*(Yêu cầu `totpCode` khi rút tiền hoặc chuyển khoản nội bộ nếu tài khoản đã bật 2FA).*
 
 ---
 
@@ -466,14 +456,20 @@ orderbook.update
 trade.created
 ```
 
-Private events:
+Private subscribe:
+
+```text
+user.subscribe (yêu cầu JWT Bearer qua handshake auth/header)
+```
+
+Private events (chỉ phát vào room `user:<userId>`, hỗ trợ scale-out qua `@socket.io/redis-adapter`):
 
 ```text
 order.updated
-balance.updated
+wallet.updated
+withdrawal.updated
+deposit.updated
 ```
-
-Private event chỉ gửi cho đúng `userId`.
 
 ---
 
@@ -548,3 +544,39 @@ API hoàn thành khi:
 5. User xem order history và trade history được.
 6. Admin lock/unlock user, bật/tắt asset, open/suspend market được.
 7. WebSocket chỉ phát event sau transaction commit.
+
+---
+
+## 16. Advanced Orders & Webhooks (P4-7)
+
+### Place OCO Order (`One-Cancels-the-Other`)
+
+```http
+POST /api/v1/orders/oco
+```
+
+- Tạo đồng thời 1 `LIMIT` leg (`OPEN`) + 1 `STOP_LIMIT` leg (`TRIGGER_PENDING`) chung `ocoGroupId`, khóa quỹ 1 lần (`max(limitPrice, stopLimitPrice) * quantity` cho `BUY`, `quantity` cho `SELL`).
+- Rule giá: `SELL` yêu cầu `limitPrice > stopPrice`; `BUY` yêu cầu `limitPrice < stopPrice`.
+- OCO order không hỗ trợ `PATCH /orders/:orderId` (`amend`); cancel một trong hai leg sẽ tự động hủy leg còn lại.
+
+### Place Trailing Stop Order
+
+```http
+POST /api/v1/orders
+```
+
+- `type: "TRAILING_STOP"`, `timeInForce: "GTC"`, `callbackRate` trong `(0, 20]` (%), tùy chọn `activationPrice`, tùy chọn `price` (nếu bỏ trống sẽ kích hoạt thành `MARKET`, `BUY` dùng `quoteAmount`).
+
+### Outbound Notification Webhooks (`HMAC-SHA256`)
+
+```http
+GET    /api/v1/webhooks
+POST   /api/v1/webhooks
+PATCH  /api/v1/webhooks/:webhookId
+DELETE /api/v1/webhooks/:webhookId
+GET    /api/v1/webhooks/:webhookId/deliveries
+POST   /api/v1/webhooks/:webhookId/test
+```
+
+- Chữ ký gửi đi ở header `X-HauCex-Signature: sha256=<hex(HMAC_SHA256(secret, timestamp + "." + rawBody))>` kèm `X-HauCex-Timestamp` và `X-HauCex-Event`.
+- Bảo vệ SSRF mặc định chặn localhost/private IP trừ khi `WEBHOOK_ALLOW_PRIVATE_URLS=true`.

@@ -111,12 +111,37 @@ func Min(a, b Decimal) Decimal {
 	return b
 }
 
-// UnmarshalJSON accepts a JSON string or number, e.g. "50000" or 50000.
+// DivFloor returns floor(d / other) scaled to 18 decimal places.
+func (d Decimal) DivFloor(other Decimal) Decimal {
+	if other.IsZero() {
+		return Zero()
+	}
+	num := new(big.Int).Mul(d.rawValue(), scaleInt)
+	return Decimal{raw: new(big.Int).Div(num, other.rawValue())}
+}
+
+// QuantizeFloor rounds d down to the nearest multiple of step.
+func (d Decimal) QuantizeFloor(step Decimal) Decimal {
+	if step.IsZero() {
+		return d
+	}
+	units := new(big.Int).Div(d.rawValue(), step.rawValue())
+	return Decimal{raw: new(big.Int).Mul(units, step.rawValue())}
+}
+
+// UnmarshalJSON accepts a JSON string, number, empty string, or null (as Zero).
 func (d *Decimal) UnmarshalJSON(data []byte) error {
-	// strip surrounding quotes if present
-	s := string(data)
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" || s == `""` {
+		*d = Zero()
+		return nil
+	}
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
 		s = s[1 : len(s)-1]
+	}
+	if s == "" {
+		*d = Zero()
+		return nil
 	}
 	parsed, err := Parse(s)
 	if err != nil {

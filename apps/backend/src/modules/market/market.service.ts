@@ -171,7 +171,7 @@ export class MarketService {
         settledAt: { not: null },
         matchedAt: { gte: since },
       },
-      _sum: { executedQuantity: true },
+      _sum: { executedQuantity: true, quoteAmount: true },
       _max: { executionPrice: true },
       _min: { executionPrice: true },
     });
@@ -186,18 +186,19 @@ export class MarketService {
       select: { executionPrice: true },
     });
 
-    const lastPriceVal = lastTrade?.executionPrice
-      ? Number(lastTrade.executionPrice)
-      : null;
-    const firstPriceVal = firstTrade24h?.executionPrice
-      ? Number(firstTrade24h.executionPrice)
-      : lastPriceVal;
+    const lastPriceDec = lastTrade?.executionPrice ?? null;
+    const firstPriceDec = firstTrade24h?.executionPrice ?? lastPriceDec;
     const priceChange24h =
-      lastPriceVal && firstPriceVal && firstPriceVal > 0
-        ? (((lastPriceVal - firstPriceVal) / firstPriceVal) * 100).toFixed(2)
+      lastPriceDec && firstPriceDec && firstPriceDec.gt(0)
+        ? lastPriceDec
+            .minus(firstPriceDec)
+            .div(firstPriceDec)
+            .mul(100)
+            .toFixed(2)
         : '0.00';
 
     const baseVol = formatDecimal(volume24h._sum.executedQuantity) || '0';
+    const quoteVol = formatDecimal(volume24h._sum.quoteAmount) || '0';
     const highVal =
       formatDecimal(volume24h._max.executionPrice) ||
       formatDecimal(lastTrade?.executionPrice) ||
@@ -206,7 +207,6 @@ export class MarketService {
       formatDecimal(volume24h._min.executionPrice) ||
       formatDecimal(lastTrade?.executionPrice) ||
       '0';
-    const quoteVol = (Number(baseVol) * (lastPriceVal || 0)).toFixed(2);
 
     return {
       symbol: pair.symbol,

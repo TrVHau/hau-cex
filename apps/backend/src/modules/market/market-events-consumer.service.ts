@@ -6,6 +6,10 @@ import {
   OnApplicationShutdown,
 } from '@nestjs/common';
 import { Redis } from 'ioredis';
+import {
+  closeBlockingStreamClient,
+  getBlockingStreamClient,
+} from '../../common';
 import { MarketGateway } from './market.gateway';
 import {
   MARKET_CONSUMER_GROUP,
@@ -14,6 +18,16 @@ import {
 import { RedisStreamReadResult } from './types';
 import { hostname } from 'node:os';
 
+const USER_EVENT_HANDLERS: Record<
+  string,
+  (gateway: MarketGateway, userId: string, payload: unknown) => void
+> = {
+  DepositUpdated: (gw, uid, p) => gw.broadcastDepositUpdated(uid, p),
+  OrderUpdated: (gw, uid, p) => gw.broadcastOrderUpdated(uid, p),
+  WalletUpdated: (gw, uid, p) => gw.broadcastWalletUpdated(uid, p),
+  WithdrawalUpdated: (gw, uid, p) => gw.broadcastWithdrawalUpdated(uid, p),
+};
+
 @Injectable()
 export class MarketEventsConsumerService
   implements OnApplicationBootstrap, OnApplicationShutdown
@@ -21,21 +35,34 @@ export class MarketEventsConsumerService
   private readonly logger = new Logger(MarketEventsConsumerService.name);
   private running = false;
   private readonly consumerName = `api-fanout-${hostname()}-${process.pid}`;
+  private streamReader?: Redis;
 
   constructor(
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly gateway: MarketGateway,
   ) {}
 
+  private getStreamReader(): Redis {
+    this.streamReader = getBlockingStreamClient(
+      this.redis,
+      this.logger,
+      this.streamReader,
+    );
+    return this.streamReader;
+  }
+
   onApplicationBootstrap(): void {
     this.running = true;
     this.consumeLoop().catch((error) => {
-      this.logger.error('Market events consumer loop failed', error);
+      if (this.running) {
+        this.logger.error('Market events consumer loop failed', error);
+      }
     });
   }
 
   onApplicationShutdown(): void {
     this.running = false;
+    closeBlockingStreamClient(this.streamReader, this.redis);
   }
 
   private async consumeLoop(): Promise<void> {
@@ -68,7 +95,9 @@ export class MarketEventsConsumerService
       try {
         await this.processBatch();
       } catch (error) {
-        this.logger.error('Error reading market events stream', error);
+        if (this.running) {
+          this.logger.error('Error reading market events stream', error);
+        }
       }
 
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -77,7 +106,7 @@ export class MarketEventsConsumerService
 
   private async drainPending(): Promise<void> {
     while (this.running) {
-      const result = (await this.redis.xreadgroup(
+      const result = (await this.getStreamReader().xreadgroup(
         'GROUP',
         MARKET_CONSUMER_GROUP,
         this.consumerName,
@@ -95,7 +124,7 @@ export class MarketEventsConsumerService
   }
 
   private async processBatch(): Promise<void> {
-    const result = (await this.redis.xreadgroup(
+    const result = (await this.getStreamReader().xreadgroup(
       'GROUP',
       MARKET_CONSUMER_GROUP,
       this.consumerName,
@@ -143,13 +172,15 @@ export class MarketEventsConsumerService
             this.gateway.broadcastOrderBook(market, payload);
           } else if (messageType === 'trade.created') {
             this.gateway.broadcastTrade(market, payload);
-          } else if (messageType === 'DepositUpdated') {
-            // BUG-03 fix: handle DepositUpdated — forward to user-specific WebSocket room
-            const p = payload as Record<string, unknown>;
-            const userId =
-              (p['userId'] as string | undefined) ?? fields.partitionKey;
-            if (userId) {
-              this.gateway.broadcastDepositUpdated(userId, payload);
+          } else {
+            const userHandler = USER_EVENT_HANDLERS[messageType];
+            if (userHandler) {
+              const p = payload as Record<string, unknown>;
+              const userId =
+                (p['userId'] as string | undefined) || fields.partitionKey;
+              if (userId) {
+                userHandler(this.gateway, userId, payload);
+              }
             }
           }
         } catch (err) {

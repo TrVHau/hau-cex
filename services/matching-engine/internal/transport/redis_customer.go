@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TrVHau/hau-cex/services/matching-engine/internal/metrics"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/message"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/pair"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/publisher"
@@ -22,9 +23,12 @@ const (
 )
 
 type Customer struct {
-	redis     *redis.Client
-	publisher *publisher.Publisher
-	engines   map[string]*pair.PairEngine // pairId -> engine
+	redis                 *redis.Client
+	publisher             *publisher.Publisher
+	engines               map[string]*pair.PairEngine // pairId -> engine
+	lastSnapshotStreamID  string
+	lastAckedStreamID     string
+	commandsSinceSnapshot int
 }
 
 func New(redisClient *redis.Client, pub *publisher.Publisher) *Customer {
@@ -67,8 +71,9 @@ func (c *Customer) Run(ctx context.Context) error {
 		).Result()
 
 		if err != nil {
-			// Context cancelled — clean exit
+			// Context cancelled — persist snapshot before exit
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				c.saveSnapshot(ctx)
 				return nil
 			}
 			// No new messages — continue polling
@@ -146,7 +151,22 @@ func (c *Customer) recoverHistory(ctx context.Context) error {
 		return err
 	}
 
-	msgs, err := c.redis.XRange(ctx, EngineCommandsStream, "-", lastDeliveredID).Result()
+	snapshotStreamID, hasSnapshot, err := c.loadSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+
+	rangeStart := "-"
+	if hasSnapshot {
+		if snapshotStreamID == lastDeliveredID {
+			c.lastAckedStreamID = lastDeliveredID
+			log.Printf("Restored engine snapshot at %s (0 delta commands to replay). Active pairs: %d", snapshotStreamID, len(c.engines))
+			return nil
+		}
+		rangeStart = "(" + snapshotStreamID
+	}
+
+	msgs, err := c.redis.XRange(ctx, EngineCommandsStream, rangeStart, lastDeliveredID).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return nil
@@ -155,12 +175,14 @@ func (c *Customer) recoverHistory(ctx context.Context) error {
 	}
 
 	replayMsgs := filterReplayMessages(msgs, pendingIDs)
-	if len(replayMsgs) == 0 {
+	if len(replayMsgs) == 0 && !hasSnapshot {
 		return nil
 	}
 
 	log.Printf(
-		"Replaying %d committed engine commands (up to %s, skipping %d PEL entries)...",
+		"Recovering engine (snapshot=%v from %q): replaying %d delta commands up to %s (skipping %d PEL entries)...",
+		hasSnapshot,
+		snapshotStreamID,
 		len(replayMsgs),
 		lastDeliveredID,
 		len(msgs)-len(replayMsgs),
@@ -168,8 +190,15 @@ func (c *Customer) recoverHistory(ctx context.Context) error {
 	for _, msg := range replayMsgs {
 		if _, err := c.executeCommand(msg); err != nil {
 			log.Printf("warning: error during history replay for msg %s: %v", msg.ID, err)
+		} else {
+			c.lastAckedStreamID = msg.ID
+			metrics.Global.SnapshotReplayed.Add(1)
 		}
 	}
+	if len(replayMsgs) == 0 && hasSnapshot {
+		c.lastAckedStreamID = lastDeliveredID
+	}
+	c.updateGauges()
 
 	// Preserve recovered pair.State (e.g. StateSuspended / StateFailed) and sync snapshot when book exists
 	for _, engine := range c.engines {
@@ -304,12 +333,26 @@ func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, 
 		}
 		events = engine.HandlePlaceOrder(command, commandSeq)
 
+	case "PlaceOco":
+		var command message.PlaceOcoCommand
+		if err := json.Unmarshal([]byte(payload), &command); err != nil {
+			return nil, fmt.Errorf("unmarshal PlaceOco: %w", err)
+		}
+		events = engine.HandlePlaceOco(command, commandSeq)
+
 	case "CancelOrder":
 		var command message.CancelOrderCommand
 		if err := json.Unmarshal([]byte(payload), &command); err != nil {
 			return nil, fmt.Errorf("unmarshal CancelOrder: %w", err)
 		}
 		events = engine.HandleCancelOrder(command, commandSeq)
+
+	case "AmendOrder":
+		var command message.AmendOrderCommand
+		if err := json.Unmarshal([]byte(payload), &command); err != nil {
+			return nil, fmt.Errorf("unmarshal AmendOrder: %w", err)
+		}
+		events = engine.HandleAmendOrder(command, commandSeq)
 
 	case "SuspendMarket":
 		var command message.SuspendMarketCommand
@@ -329,10 +372,12 @@ func (c *Customer) dispatch(
 	ctx context.Context,
 	msg redis.XMessage,
 ) error {
+	cmdStart := time.Now()
 	events, err := c.executeCommand(msg)
 	if err != nil {
 		return err
 	}
+	metrics.Global.ObserveCommandDuration(time.Since(cmdStart))
 
 	// Complete publish + ACK with a bounded detached context so SIGTERM does not split state & stream ACK
 	ioCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -348,8 +393,29 @@ func (c *Customer) dispatch(
 		return fmt.Errorf("publish events: %w", err)
 	}
 
-	// ACK after successful publish
-	return c.ack(ioCtx, msg.ID)
+	if err := c.ack(ioCtx, msg.ID); err != nil {
+		return err
+	}
+
+	metrics.Global.CommandsTotal.Add(1)
+	for _, ev := range events {
+		switch ev.MessageType {
+		case "TradeCreated":
+			metrics.Global.TradesTotal.Add(1)
+		case "OrderRejected":
+			metrics.Global.RejectedTotal.Add(1)
+		}
+	}
+	c.updateGauges()
+
+	c.lastAckedStreamID = msg.ID
+	c.commandsSinceSnapshot++
+	if c.commandsSinceSnapshot >= SnapshotCommandInterval {
+		c.saveSnapshot(ctx)
+		c.commandsSinceSnapshot = 0
+	}
+
+	return nil
 }
 
 func (c *Customer) ack(ctx context.Context, msgID string) error {

@@ -1,4 +1,4 @@
-import { OrderStatus, Prisma } from '../../generated/prisma';
+import { OrderSide, OrderStatus, Prisma } from '../../generated/prisma';
 import { PrismaTx, ReferenceType } from '../../common';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { OrderCancellationService } from './order-cancellation.service';
@@ -301,6 +301,149 @@ describe('TradeSettlementService & OrderCancellationService (P0-3)', () => {
         referenceType: ReferenceType.ORDER,
         referenceId: 'ord-rej-1',
       }),
+    );
+  });
+
+  it('transitions STOP_LIMIT order TRIGGER_PENDING -> OPEN via OrderTriggerPending & OrderTriggered', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { order: { updateMany } } as unknown as PrismaTx;
+    const cancellation = new OrderCancellationService(
+      {} as WalletBalanceService,
+    );
+
+    await cancellation.handleOrderTriggerPending(
+      {
+        orderId: 'stop-1',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        stopPrice: '61000',
+        triggerDirection: 'GTE',
+        createdAt: '2026-11-30T00:00:00.000Z',
+      },
+      tx,
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'stop-1', status: OrderStatus.PENDING },
+      data: { status: OrderStatus.TRIGGER_PENDING },
+    });
+
+    await cancellation.handleOrderTriggered(
+      {
+        orderId: 'stop-1',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        triggerPrice: '61000',
+        triggeredAt: '2026-11-30T00:00:01.000Z',
+      },
+      tx,
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'stop-1',
+        status: { in: [OrderStatus.PENDING, OrderStatus.TRIGGER_PENDING] },
+      },
+      data: { status: OrderStatus.OPEN },
+    });
+  });
+
+  it('handleOrderAmended refunds excess locked collateral and updates price/qty', async () => {
+    const moveLockedToAvailable = jest.fn().mockResolvedValue({});
+    const orderUpdate = jest.fn().mockResolvedValue({});
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      order: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          id: 'ord-amend-1',
+          userId: 'user-1',
+          side: OrderSide.BUY,
+          status: OrderStatus.OPEN,
+          lockedAmount: new Prisma.Decimal('6000'),
+          remainingLockedAmount: new Prisma.Decimal('6000'),
+          lockedAssetId: 'asset-usdt',
+        }),
+        update: orderUpdate,
+      },
+      wallet: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+      },
+    } as unknown as PrismaTx;
+
+    const cancellation = new OrderCancellationService({
+      moveLockedToAvailable,
+    } as unknown as WalletBalanceService);
+
+    await cancellation.handleOrderAmended(
+      {
+        orderId: 'ord-amend-1',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        newPrice: '55000',
+        newQuantity: '0.1',
+        newRemainingQuantity: '0.1',
+        oldPrice: '60000',
+        oldQuantity: '0.1',
+        amendedAt: '2026-11-30T00:00:00.000Z',
+      },
+      tx,
+    );
+
+    expect(moveLockedToAvailable).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        walletId: 'wallet-usdt',
+        amount: new Prisma.Decimal('500'),
+      }),
+    );
+    expect(orderUpdate).toHaveBeenCalledWith({
+      where: { id: 'ord-amend-1' },
+      data: expect.objectContaining({
+        price: new Prisma.Decimal('55000'),
+        remainingLockedAmount: new Prisma.Decimal('5500'),
+      }) as unknown,
+    });
+  });
+
+  it('handleAmendOrderRejected refunds preLockedDelta to user wallet', async () => {
+    const moveLockedToAvailable = jest.fn().mockResolvedValue({});
+    const orderUpdate = jest.fn().mockResolvedValue({});
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      order: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          id: 'ord-amend-2',
+          userId: 'user-1',
+          status: OrderStatus.OPEN,
+          lockedAmount: new Prisma.Decimal('6500'),
+          remainingLockedAmount: new Prisma.Decimal('6500'),
+          lockedAssetId: 'asset-usdt',
+        }),
+        update: orderUpdate,
+      },
+      wallet: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+      },
+    } as unknown as PrismaTx;
+
+    const cancellation = new OrderCancellationService({
+      moveLockedToAvailable,
+    } as unknown as WalletBalanceService);
+
+    await cancellation.handleAmendOrderRejected(
+      {
+        orderId: 'ord-amend-2',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        reasonCode: 'POST_ONLY_WOULD_TAKE',
+        reason: 'POST_ONLY_WOULD_TAKE',
+        preLockedDelta: '500.000000000000000000',
+        rejectedAt: '2026-11-30T00:00:00.000Z',
+      },
+      tx,
+    );
+
+    expect(moveLockedToAvailable).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ amount: new Prisma.Decimal('500') }),
     );
   });
 });
