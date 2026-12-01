@@ -1,12 +1,14 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { requestContextMiddleware } from './common/logging/request-context';
 
 /**
- * Configure global API prefix, DTO validation, response envelope, and OpenAPI docs.
- * Shared between `main-api.ts` and E2E tests so test assertions mirror production setup.
+ * Configure request context/logging, global API prefix, DTO validation,
+ * response envelope, and OpenAPI docs. Shared between `main-api.ts` and E2E tests.
  */
 export function configureApiApp(app: INestApplication): void {
+  app.use(requestContextMiddleware);
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({

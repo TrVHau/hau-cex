@@ -1,19 +1,21 @@
 import { Check, Circle } from 'lucide-react';
 import { getPasswordChecks } from '../../lib/passwordPolicy';
+import { useI18n } from '../../lib/i18nContext';
 
 interface PasswordRequirementsProps {
   password: string;
 }
 
 export function PasswordRequirements({ password }: PasswordRequirementsProps) {
+  const { t } = useI18n();
   const checks = getPasswordChecks(password);
   const items = [
-    { ok: checks.minLength, label: 'Tối thiểu 8 ký tự' },
-    { ok: checks.hasUpper, label: 'Ít nhất 1 chữ hoa (A-Z)' },
-    { ok: checks.hasLower, label: 'Ít nhất 1 chữ thường (a-z)' },
-    { ok: checks.hasDigit, label: 'Ít nhất 1 chữ số (0-9)' },
-    { ok: checks.hasSpecial, label: 'Ít nhất 1 ký tự đặc biệt (!@#$...)' },
-    { ok: checks.noSpaces, label: 'Không chứa khoảng trắng' },
+    { ok: checks.minLength, label: t('auth.pwdMinLen') },
+    { ok: checks.hasUpper, label: t('auth.pwdUpper') },
+    { ok: checks.hasLower, label: t('auth.pwdLower') },
+    { ok: checks.hasDigit, label: t('auth.pwdDigit') },
+    { ok: checks.hasSpecial, label: t('auth.pwdSpecial') },
+    { ok: checks.noSpaces, label: t('auth.pwdNoSpace') },
   ];
 
   return (

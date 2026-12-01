@@ -3,6 +3,7 @@ import { Lock, Unlock } from 'lucide-react';
 import { adminApi } from '../../api/admin';
 import { Card, Badge, Button, Spinner } from '../ui';
 import { parseApiError, formatDateTime } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 
 interface AdminUsersTabProps {
   onSuccess: (message: string) => void;
@@ -10,6 +11,7 @@ interface AdminUsersTabProps {
 }
 
 export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
 
   const {
@@ -31,7 +33,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
       adminApi.lockUser(id, reason),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
-      onSuccess('Đã khóa tài khoản người dùng');
+      onSuccess(t('admin.usrLockedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -40,7 +42,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
     mutationFn: (id: string) => adminApi.unlockUser(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
-      onSuccess('Đã mở khóa tài khoản người dùng');
+      onSuccess(t('admin.usrUnlockedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -48,7 +50,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
   const userItems = usersPages?.pages.flatMap((page) => page.items) ?? [];
 
   return (
-    <Card title="Quản lý Người dùng (Users)" noPadding>
+    <Card title={t('admin.usrTitle')} noPadding>
       {loadingUsers ? (
         <div className="p-8 flex justify-center">
           <Spinner />
@@ -59,19 +61,19 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
-                  <th className="py-3 px-4 font-medium">EMAIL / TÊN</th>
-                  <th className="py-3 px-4 font-medium">ROLE</th>
-                  <th className="py-3 px-4 font-medium">TRẠNG THÁI</th>
-                  <th className="py-3 px-4 font-medium">ĐĂNG NHẬP CUỐI</th>
-                  <th className="py-3 px-4 font-medium">NGÀY TẠO</th>
-                  <th className="py-3 px-4 font-medium text-right">THAO TÁC</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.usrColEmailName')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.usrColRole')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.wdColStatus')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.usrColLastLogin')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.usrColCreated')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.wdColAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {userItems.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-[#5e6673]">
-                      Không có người dùng nào.
+                      {t('admin.usrEmpty')}
                     </td>
                   </tr>
                 ) : (
@@ -84,7 +86,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
                         )}
                         {user.lockedReason && (
                           <div className="text-[11px] text-[#f6465d]">
-                            Lý do khóa: {user.lockedReason}
+                            {t('admin.usrLockReasonPrefix')} {user.lockedReason}
                           </div>
                         )}
                       </td>
@@ -116,7 +118,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
                               isLoading={unlockUser.isPending && unlockUser.variables === user.id}
                             >
                               <Unlock className="w-3 h-3" />
-                              Mở khóa
+                              {t('admin.usrUnlockBtn')}
                             </Button>
                           ) : (
                             <Button
@@ -124,7 +126,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
                               size="xs"
                               onClick={() => {
                                 const reason = window.prompt(
-                                  `Nhập lý do khóa ${user.email} (không bắt buộc):`,
+                                  t('admin.usrLockPrompt', { email: user.email }),
                                 );
                                 if (reason !== null) {
                                   lockUser.mutate({
@@ -136,7 +138,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
                               isLoading={lockUser.isPending && lockUser.variables?.id === user.id}
                             >
                               <Lock className="w-3 h-3" />
-                              Khóa
+                              {t('admin.usrLockBtn')}
                             </Button>
                           ))}
                       </td>
@@ -155,7 +157,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
                 onClick={() => void fetchNextUsers()}
                 isLoading={fetchingNextUsers}
               >
-                Tải thêm người dùng
+                {t('admin.usrLoadMore')}
               </Button>
             </div>
           )}

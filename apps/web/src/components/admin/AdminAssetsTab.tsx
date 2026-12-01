@@ -4,6 +4,7 @@ import { Pencil, Plus } from 'lucide-react';
 import { adminApi } from '../../api/admin';
 import { Card, Badge, Button, Spinner, CoinIcon, Input } from '../ui';
 import { parseApiError } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { AdminAsset } from '../../types';
 
 interface AdminAssetsTabProps {
@@ -41,6 +42,7 @@ const DEFAULT_FORM: AssetFormState = {
 };
 
 export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [formState, setFormState] = useState<AssetFormState | null>(null);
 
@@ -67,7 +69,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
     mutationFn: (id: string) => adminApi.activateAsset(id),
     onSuccess: () => {
       refreshAssets();
-      onSuccess('Đã kích hoạt tài sản');
+      onSuccess(t('admin.astActivatedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -76,7 +78,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
     mutationFn: (id: string) => adminApi.deactivateAsset(id),
     onSuccess: () => {
       refreshAssets();
-      onSuccess('Đã vô hiệu hóa tài sản');
+      onSuccess(t('admin.astDeactivatedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -115,8 +117,8 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
       setFormState(null);
       onSuccess(
         state.mode === 'create'
-          ? `Đã thêm tài sản ${state.symbol.trim().toUpperCase()}`
-          : `Đã cập nhật tài sản ${state.symbol}`,
+          ? t('admin.astCreatedMsg', { symbol: state.symbol.trim().toUpperCase() })
+          : t('admin.astUpdatedMsg', { symbol: state.symbol }),
       );
     },
     onError: (err) => onError(parseApiError(err)),
@@ -150,7 +152,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
   return (
     <>
       <Card
-        title="Quản lý Tài sản (Assets)"
+        title={t('admin.assetsTitle')}
         noPadding
         action={
           <Button
@@ -159,7 +161,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
             onClick={() => setFormState({ ...DEFAULT_FORM })}
           >
             <Plus className="w-3.5 h-3.5" />
-            Thêm Asset
+            {t('admin.createAsset')}
           </Button>
         }
       >
@@ -174,19 +176,19 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                 <thead>
                   <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
                     <th className="py-3 px-4 font-medium">SYMBOL</th>
-                    <th className="py-3 px-4 font-medium">TÊN / CONTRACT</th>
+                    <th className="py-3 px-4 font-medium">{t('admin.astColNameContract')}</th>
                     <th className="py-3 px-4 font-medium text-right">DECIMALS</th>
-                    <th className="py-3 px-4 font-medium text-right">PHÍ / MIN RÚT</th>
-                    <th className="py-3 px-4 font-medium">QUYỀN HẠN</th>
-                    <th className="py-3 px-4 font-medium">TRẠNG THÁI</th>
-                    <th className="py-3 px-4 font-medium text-right">THAO TÁC</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('admin.astColFeeMin')}</th>
+                    <th className="py-3 px-4 font-medium">{t('admin.astColPermissions')}</th>
+                    <th className="py-3 px-4 font-medium">{t('admin.wdColStatus')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('admin.wdColAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1c212a]">
                   {assetItems.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-[#5e6673]">
-                        Chưa có tài sản nào.
+                        {t('admin.astEmpty')}
                       </td>
                     </tr>
                   ) : (
@@ -243,7 +245,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                               onClick={() => openEdit(asset)}
                             >
                               <Pencil className="w-3 h-3" />
-                              Sửa
+                              {t('common.edit')}
                             </Button>
                             {asset.status === 'ACTIVE' ? (
                               <Button
@@ -254,7 +256,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                                   deactivateAsset.isPending && deactivateAsset.variables === asset.id
                                 }
                               >
-                                Tắt
+                                {t('admin.astDisableBtn')}
                               </Button>
                             ) : (
                               <Button
@@ -265,7 +267,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                                   activateAsset.isPending && activateAsset.variables === asset.id
                                 }
                               >
-                                Bật
+                                {t('admin.astEnableBtn')}
                               </Button>
                             )}
                           </div>
@@ -285,7 +287,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                   onClick={() => void fetchNextAssets()}
                   isLoading={fetchingNextAssets}
                 >
-                  Tải thêm tài sản
+                  {t('admin.astLoadMore')}
                 </Button>
               </div>
             )}
@@ -301,8 +303,8 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
           >
             <div className="text-sm font-bold text-white">
               {formState.mode === 'create'
-                ? 'Thêm Tài sản (Asset) Mới'
-                : `Chỉnh sửa Asset ${formState.symbol}`}
+                ? t('admin.astModalCreateTitle')
+                : t('admin.astModalEditTitle', { symbol: formState.symbol })}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -327,7 +329,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
             </div>
 
             <Input
-              label="TÊN TÀI SẢN"
+              label={t('admin.astNameLabel')}
               value={formState.name}
               required
               placeholder="Solana"
@@ -335,7 +337,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
             />
 
             <Input
-              label="ERC20 CONTRACT ADDRESS (tuỳ chọn)"
+              label={t('admin.astContractLabel')}
               value={formState.contractAddress}
               placeholder="0x..."
               onChange={(e) => setFormState({ ...formState, contractAddress: e.target.value })}
@@ -343,7 +345,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
 
             <div className="grid grid-cols-3 gap-2">
               <Input
-                label="PHÍ RÚT"
+                label={t('admin.astWdFeeLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -351,7 +353,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                 onChange={(e) => setFormState({ ...formState, withdrawalFee: e.target.value })}
               />
               <Input
-                label="MIN RÚT"
+                label={t('admin.astMinWdLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -363,7 +365,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                 type="number"
                 step="any"
                 min="0"
-                placeholder="Không giới hạn"
+                placeholder={t('admin.astDailyLimitPlaceholder')}
                 value={formState.dailyWithdrawalLimit}
                 onChange={(e) => setFormState({ ...formState, dailyWithdrawalLimit: e.target.value })}
               />
@@ -401,10 +403,10 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
 
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setFormState(null)}>
-                Huỷ
+                {t('common.cancel')}
               </Button>
               <Button type="submit" variant="primary" size="sm" isLoading={saveAsset.isPending}>
-                {formState.mode === 'create' ? 'Tạo Asset' : 'Lưu thay đổi'}
+                {formState.mode === 'create' ? t('admin.astSubmitCreate') : t('admin.saveChanges')}
               </Button>
             </div>
           </form>

@@ -4,6 +4,7 @@ import { Button, Input, Alert, Spinner, CoinIcon } from '../ui';
 import { Web3DepositPanel } from './Web3DepositPanel';
 import { useDepositConfig, useCreateDepositIntent } from '../../hooks/useApi';
 import { parseApiError, formatDateTime, formatDecimal, getDepositStatusMeta } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { DepositIntent } from '../../types';
 
 interface DepositModalProps {
@@ -16,6 +17,7 @@ interface DepositModalProps {
 const DEPOSIT_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
 
 export function DepositModal({ onClose, assets, initialAsset, deposits }: DepositModalProps) {
+  const { t } = useI18n();
   const availableAssets = assets.length > 0 ? assets : ['USDT', 'BTC'];
   const [selectedAsset, setSelectedAsset] = useState<string>(
     initialAsset && availableAssets.includes(initialAsset) ? initialAsset : availableAssets[0],
@@ -61,7 +63,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
     e.preventDefault();
     const trimmed = depositorAddress.trim();
     if (!DEPOSIT_ADDRESS_REGEX.test(trimmed)) {
-      setValidationError('Địa chỉ ví gửi phải có định dạng EVM hợp lệ (0x + 40 ký tự hex).');
+      setValidationError(t('wallet.invalidEvmAddr'));
       return;
     }
     setValidationError(null);
@@ -85,17 +87,17 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
         type="button"
         onClick={() => handleCopy(key, value)}
         className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#1e232d] text-[#848e9c] hover:text-white cursor-pointer"
-        title="Sao chép"
+        title={t('wallet.copyTitle')}
       >
         {copiedField === key ? (
           <>
             <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81]" />
-            <span className="text-[#0ecb81]">Copied</span>
+            <span className="text-[#0ecb81]">{t('wallet.copied')}</span>
           </>
         ) : (
           <>
             <Copy className="w-3.5 h-3.5" />
-            <span>Copy</span>
+            <span>{t('wallet.copy')}</span>
           </>
         )}
       </button>
@@ -112,8 +114,8 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
               <ArrowDownRight className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#eaecef]">Nạp tài sản On-Chain (Deposit)</h2>
-              <p className="text-xs text-[#848e9c]">Tạo Deposit Intent để hệ thống theo dõi giao dịch vào Vault</p>
+              <h2 className="text-base font-bold text-[#eaecef]">{t('wallet.depositModalTitle')}</h2>
+              <p className="text-xs text-[#848e9c]">{t('wallet.depositModalDesc')}</p>
             </div>
           </div>
           <button
@@ -129,7 +131,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
         <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
           {/* Asset selector */}
           <div>
-            <label className="text-xs font-medium text-[#848e9c] block mb-2">Chọn tài sản</label>
+            <label className="text-xs font-medium text-[#848e9c] block mb-2">{t('wallet.selectAsset')}</label>
             <div className="flex flex-wrap gap-2">
               {availableAssets.map((asset) => (
                 <button
@@ -153,14 +155,17 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
           {loadingConfig && (
             <div className="flex items-center gap-2 text-xs text-[#848e9c] py-3">
               <Spinner className="w-4 h-4" />
-              Đang tải cấu hình nạp {selectedAsset}...
+              {t('wallet.loadingDepositCfg', { asset: selectedAsset })}
             </div>
           )}
 
           {isConfigError && (
             <Alert
               type="warning"
-              message={`Chưa thể nạp ${selectedAsset}: ${parseApiError(configError)}`}
+              message={t('wallet.cannotDepositAsset', {
+                asset: selectedAsset,
+                err: parseApiError(configError),
+              })}
               onClose={() => refetchConfig()}
             />
           )}
@@ -174,11 +179,12 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                     Chain ID: <span className="text-[#eaecef] font-mono">{config.chainId}</span>
                   </span>
                   <span className="text-[#848e9c]">
-                    Confirmations: <span className="text-[#eaecef] font-mono">{config.requiredConfirmations}</span>
+                    {t('wallet.confirmationsLabel')}{' '}
+                    <span className="text-[#eaecef] font-mono">{config.requiredConfirmations}</span>
                   </span>
                 </div>
-                {renderCopyRow('Vault Contract Address', 'cfg-vault', config.vaultAddress)}
-                {renderCopyRow(`${config.asset} Token Contract`, 'cfg-token', config.tokenAddress)}
+                {renderCopyRow(t('wallet.vaultAddressLabel'), 'cfg-vault', config.vaultAddress)}
+                {renderCopyRow(t('wallet.tokenAddressLabel', { asset: config.asset }), 'cfg-token', config.tokenAddress)}
               </div>
 
               <Web3DepositPanel
@@ -191,7 +197,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
 
               <form onSubmit={handleSubmit} className="space-y-3">
                 <Input
-                  label="Địa chỉ ví gửi (Depositor Wallet Address)"
+                  label={t('wallet.depositorAddrLabel')}
                   placeholder="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
                   value={depositorAddress}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => {
@@ -207,7 +213,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <Button type="button" variant="outline" size="sm" onClick={onClose}>
-                    Huỷ
+                    {t('common.cancel')}
                   </Button>
                   <Button
                     type="submit"
@@ -216,7 +222,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                     isLoading={createIntent.isPending}
                     disabled={!depositorAddress.trim()}
                   >
-                    Tạo Deposit Intent
+                    {t('wallet.createIntentBtn')}
                   </Button>
                 </div>
               </form>
@@ -232,7 +238,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                   <div className="bg-[#1b2028] border border-[#282f3c] rounded-lg p-3.5 space-y-3">
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="text-xs text-[#848e9c]">Deposit ID</div>
+                        <div className="text-xs text-[#848e9c]">{t('wallet.depositIdLabel')}</div>
                         <div className="text-xs font-mono text-[#eaecef]">{liveIntent.depositId}</div>
                       </div>
                       <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${statusMeta.className}`}>
@@ -242,25 +248,27 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
 
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div className="bg-[#0e1116] rounded px-2.5 py-2">
-                        <div className="text-[#5e6673]">Tài sản / Số lượng</div>
+                        <div className="text-[#5e6673]">{t('wallet.assetQtyLabel')}</div>
                         <div className="font-mono text-[#eaecef] mt-0.5">
-                          {liveIntent.amount ? `${formatDecimal(liveIntent.amount, 6)} ${liveIntent.asset}` : `Chờ gửi ${liveIntent.asset}`}
+                          {liveIntent.amount
+                            ? `${formatDecimal(liveIntent.amount, 6)} ${liveIntent.asset}`
+                            : t('wallet.waitingDeposit', { asset: liveIntent.asset })}
                         </div>
                       </div>
                       <div className="bg-[#0e1116] rounded px-2.5 py-2">
-                        <div className="text-[#5e6673]">Confirmations / Hết hạn</div>
+                        <div className="text-[#5e6673]">{t('wallet.confirmExpiresLabel')}</div>
                         <div className="font-mono text-[#eaecef] mt-0.5">
                           {liveIntent.confirmationCount ?? 0} • {formatDateTime(liveIntent.expiresAt)}
                         </div>
                       </div>
                     </div>
 
-                    {renderCopyRow('Account Reference (truyền vào deposit contract)', 'intent-ref', liveIntent.accountReference)}
-                    {renderCopyRow('Vault Address', 'intent-vault', liveIntent.vaultAddress)}
-                    {renderCopyRow('Token Address', 'intent-token', liveIntent.tokenAddress)}
+                    {renderCopyRow(t('wallet.accountRefDepositHint'), 'intent-ref', liveIntent.accountReference)}
+                    {renderCopyRow(t('wallet.vaultAddrShort'), 'intent-vault', liveIntent.vaultAddress)}
+                    {renderCopyRow(t('wallet.tokenAddrShort'), 'intent-token', liveIntent.tokenAddress)}
 
                     {liveIntent.txHash && (
-                      renderCopyRow('Transaction Hash', 'intent-tx', liveIntent.txHash)
+                      renderCopyRow(t('wallet.txHashLabel'), 'intent-tx', liveIntent.txHash)
                     )}
                   </div>
                 );
@@ -275,7 +283,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
               <div className="text-xs text-[#848e9c] bg-[#0e1116] border border-[#232933] rounded-lg px-3 py-2 flex items-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 text-[#f5b642] shrink-0" />
                 <span>
-                  Thực hiện chuyển {liveIntent.asset} vào Vault kèm Account Reference trước thời điểm hết hạn. Số dư sẽ tự động cập nhật khi đủ confirmations.
+                  {t('wallet.depositExpiresNote', { asset: liveIntent.asset })}
                 </span>
               </div>
 
@@ -289,10 +297,10 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                     createIntent.reset();
                   }}
                 >
-                  Tạo intent khác
+                  {t('wallet.createAnotherIntent')}
                 </Button>
                 <Button type="button" variant="primary" size="sm" onClick={onClose}>
-                  Hoàn tất
+                  {t('wallet.done')}
                 </Button>
               </div>
             </div>

@@ -7,6 +7,7 @@ import {
 } from '../../hooks/useApi';
 import { Button, Badge, Spinner, Alert } from '../ui';
 import { formatDecimal, formatDateTime, getDepositStatusMeta, parseApiError } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { DepositIntent } from '../../types';
 
 interface WalletHistorySectionProps {
@@ -24,6 +25,7 @@ export function WalletHistorySection({
   onOpenWithdraw,
   onOpenTransfer,
 }: WalletHistorySectionProps) {
+  const { t } = useI18n();
   const { data: withdrawals = [], isLoading: loadingWithdrawals } = useWithdrawals();
   const cancelWithdrawal = useCancelWithdrawal();
   const { data: transfers = [], isLoading: loadingTransfers } = useTransfers();
@@ -36,11 +38,11 @@ export function WalletHistorySection({
         <div className="px-4 py-3 border-b border-[#232933] flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-bold text-white">
             <Clock className="w-4 h-4 text-[#f5b642]" />
-            Recent On-Chain Deposits
+            {t('wallet.recentDeposits')}
             <span className="text-xs font-normal text-[#5e6673]">({deposits.length})</span>
           </div>
           <Button variant="outline" size="xs" onClick={onOpenDeposit}>
-            + New Deposit Intent
+            {t('wallet.newDepositIntent')}
           </Button>
         </div>
 
@@ -50,20 +52,20 @@ export function WalletHistorySection({
           </div>
         ) : deposits.length === 0 ? (
           <div className="py-8 text-center text-xs text-[#5e6673]">
-            Chưa có giao dịch nạp on-chain nào. Nhấn <strong className="text-[#eaecef]">DEPOSIT</strong> để tạo Deposit Intent.
+            {t('wallet.noDeposits')}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[#5e6673] border-b border-[#232933] bg-[#0e1116]">
-                  <th className="py-2.5 px-4 text-left font-medium">CREATED AT</th>
-                  <th className="py-2.5 px-4 text-left font-medium">ASSET</th>
-                  <th className="py-2.5 px-4 text-right font-medium">AMOUNT</th>
-                  <th className="py-2.5 px-4 text-left font-medium">STATUS</th>
-                  <th className="py-2.5 px-4 text-left font-medium">ACCOUNT REF</th>
-                  <th className="py-2.5 px-4 text-left font-medium">TX HASH</th>
-                  <th className="py-2.5 px-4 text-right font-medium">EXPIRES</th>
+                  <th className="py-2.5 px-4 text-left font-medium">{t('wallet.colCreatedAt')}</th>
+                  <th className="py-2.5 px-4 text-left font-medium">{t('wallet.colAsset')}</th>
+                  <th className="py-2.5 px-4 text-right font-medium">{t('wallet.colAmount')}</th>
+                  <th className="py-2.5 px-4 text-left font-medium">{t('wallet.colStatus')}</th>
+                  <th className="py-2.5 px-4 text-left font-medium">{t('wallet.colAccountRef')}</th>
+                  <th className="py-2.5 px-4 text-left font-medium">{t('wallet.colTxHash')}</th>
+                  <th className="py-2.5 px-4 text-right font-medium">{t('wallet.colExpires')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1b2028] font-numeric">
@@ -115,11 +117,11 @@ export function WalletHistorySection({
           <div className="px-4 py-3 border-b border-[#232933] flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-white">
               <ArrowUpRight className="w-4 h-4 text-[#f6465d]" />
-              Recent Withdrawals
+              {t('wallet.recentWithdrawals')}
               <span className="text-xs font-normal text-[#5e6673]">({withdrawals.length})</span>
             </div>
             <Button variant="outline" size="xs" onClick={onOpenWithdraw}>
-              + Withdraw
+              {t('wallet.btnWithdrawShort')}
             </Button>
           </div>
           {cancelWithdrawError && (
@@ -136,18 +138,18 @@ export function WalletHistorySection({
             </div>
           ) : withdrawals.length === 0 ? (
             <div className="py-8 text-center text-xs text-[#5e6673]">
-              Chưa có yêu cầu rút tiền nào.
+              {t('wallet.noWithdrawals')}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-[#5e6673] border-b border-[#232933] bg-[#0e1116]">
-                    <th className="py-2 px-3 text-left font-medium">TIME</th>
-                    <th className="py-2 px-3 text-left font-medium">ASSET</th>
-                    <th className="py-2 px-3 text-right font-medium">AMOUNT</th>
-                    <th className="py-2 px-3 text-left font-medium">STATUS</th>
-                    <th className="py-2 px-3 text-right font-medium">ACTION</th>
+                    <th className="py-2 px-3 text-left font-medium">{t('wallet.colTime')}</th>
+                    <th className="py-2 px-3 text-left font-medium">{t('wallet.colAsset')}</th>
+                    <th className="py-2 px-3 text-right font-medium">{t('wallet.colAmount')}</th>
+                    <th className="py-2 px-3 text-left font-medium">{t('wallet.colStatus')}</th>
+                    <th className="py-2 px-3 text-right font-medium">{t('wallet.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1b2028] font-numeric">
@@ -195,7 +197,7 @@ export function WalletHistorySection({
                             }
                             className="text-xs text-[#f6465d] hover:underline cursor-pointer"
                           >
-                            Cancel
+                            {t('common.cancel')}
                           </button>
                         ) : (
                           <span className="text-[#5e6673] font-mono text-[10px]">
@@ -216,11 +218,11 @@ export function WalletHistorySection({
           <div className="px-4 py-3 border-b border-[#232933] flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-white">
               <ArrowLeftRight className="w-4 h-4 text-[#f5b642]" />
-              Recent Internal Transfers
+              {t('wallet.recentTransfers')}
               <span className="text-xs font-normal text-[#5e6673]">({transfers.length})</span>
             </div>
             <Button variant="outline" size="xs" onClick={onOpenTransfer}>
-              + Transfer
+              {t('wallet.btnTransferShort')}
             </Button>
           </div>
           {loadingTransfers ? (
@@ -229,17 +231,17 @@ export function WalletHistorySection({
             </div>
           ) : transfers.length === 0 ? (
             <div className="py-8 text-center text-xs text-[#5e6673]">
-              Chưa có giao dịch chuyển nội bộ nào.
+              {t('wallet.noTransfers')}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-[#5e6673] border-b border-[#232933] bg-[#0e1116]">
-                    <th className="py-2 px-3 text-left font-medium">TIME</th>
-                    <th className="py-2 px-3 text-left font-medium">DIR</th>
-                    <th className="py-2 px-3 text-left font-medium">PEER EMAIL</th>
-                    <th className="py-2 px-3 text-right font-medium">AMOUNT</th>
+                    <th className="py-2 px-3 text-left font-medium">{t('wallet.colTime')}</th>
+                    <th className="py-2 px-3 text-left font-medium">{t('wallet.colDir')}</th>
+                    <th className="py-2 px-3 text-left font-medium">{t('wallet.colPeerEmail')}</th>
+                    <th className="py-2 px-3 text-right font-medium">{t('wallet.colAmount')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1b2028] font-numeric">

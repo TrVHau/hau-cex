@@ -20,6 +20,7 @@ import {
 } from '../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
 import { formatPrice, formatQty, formatDateTime, parseApiError, downloadCsv } from '../lib/utils';
+import { useI18n } from '../lib/i18nContext';
 import type { Order, OrderStatus } from '../types';
 import Decimal from 'decimal.js';
 
@@ -44,6 +45,7 @@ function getStatusBadgeVariant(status: OrderStatus): 'green' | 'red' | 'yellow' 
 }
 
 export function OrdersPage() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'ACTIVE' | 'HISTORY' | 'FILLED'>('ACTIVE');
   const [sideFilter, setSideFilter] = useState<'ALL' | 'BUY' | 'SELL'>('ALL');
@@ -72,7 +74,7 @@ export function OrdersPage() {
   };
 
   const handleCancelAll = async () => {
-    if (!window.confirm('Cancel all open orders across all pairs?')) return;
+    if (!window.confirm(t('orders.confirmCancelAll'))) return;
     setCancelError(null);
     try {
       await cancelAllOrders.mutateAsync(undefined);
@@ -163,10 +165,10 @@ export function OrdersPage() {
         <div>
           <div className="flex items-center gap-2 text-2xl font-bold text-white tracking-tight">
             <ListOrdered className="w-6 h-6 text-[#f5b642]" />
-            Order Management
+            {t('orders.title')}
           </div>
           <p className="text-xs text-[#848e9c] mt-1">
-            Track and manage your active limit orders and complete trade execution history.
+            {t('orders.subtitle')}
           </p>
         </div>
 
@@ -179,7 +181,7 @@ export function OrdersPage() {
               onClick={() => { void handleCancelAll(); }}
               className="text-xs"
             >
-              Cancel All ({safeActive.length})
+              {t('orders.cancelAllCount', { count: safeActive.length })}
             </Button>
           )}
           <Button
@@ -190,7 +192,7 @@ export function OrdersPage() {
             className="text-xs"
           >
             <Download className="w-3.5 h-3.5 text-[#848e9c]" />
-            Export CSV
+            {t('common.exportCsv')}
           </Button>
           <Button
             variant="primary"
@@ -199,7 +201,7 @@ export function OrdersPage() {
             className="text-xs"
           >
             <Plus className="w-3.5 h-3.5" />
-            New Order
+            {t('orders.newOrder')}
           </Button>
         </div>
       </div>
@@ -210,7 +212,7 @@ export function OrdersPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[#5e6673]" />
-              OPEN ORDERS
+              {t('orders.statActive')}
             </span>
           </div>
           <div className="text-2xl font-bold text-white font-numeric mt-2">{safeActive.length}</div>
@@ -220,7 +222,7 @@ export function OrdersPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <CheckCircle className="w-3.5 h-3.5 text-[#5e6673]" />
-              FILL RATIO ({filledOrders.length}/{safeAll.length})
+              {t('orders.fillRatioCount', { filled: filledOrders.length, total: safeAll.length })}
             </span>
           </div>
           <div className="text-2xl font-bold text-white font-numeric mt-2">{executionRate}%</div>
@@ -230,7 +232,7 @@ export function OrdersPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-[#5e6673]" />
-              CANCELLED / REJECTED
+              {t('orders.cancelledRejected')}
             </span>
           </div>
           <div className="text-2xl font-bold text-white font-numeric mt-2">{cancelledOrders.length}</div>
@@ -240,7 +242,7 @@ export function OrdersPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <DollarSign className="w-3.5 h-3.5 text-[#5e6673]" />
-              PENDING NOTIONAL
+              {t('orders.statPendingVol')}
             </span>
           </div>
           <div className="text-2xl font-bold text-white font-numeric mt-2">
@@ -262,7 +264,7 @@ export function OrdersPage() {
                   : 'text-[#848e9c] hover:text-[#eaecef]'
               }`}
             >
-              ACTIVE ORDERS ({safeActive.length})
+              {t('orders.tabActive')} ({safeActive.length})
             </button>
             <button
               onClick={() => setActiveTab('HISTORY')}
@@ -272,7 +274,7 @@ export function OrdersPage() {
                   : 'text-[#848e9c] hover:text-[#eaecef]'
               }`}
             >
-              ALL ORDERS ({safeAll.length})
+              {t('orders.tabAll')} ({safeAll.length})
             </button>
             <button
               onClick={() => setActiveTab('FILLED')}
@@ -282,7 +284,7 @@ export function OrdersPage() {
                   : 'text-[#848e9c] hover:text-[#eaecef]'
               }`}
             >
-              FILLED ({filledOrders.length})
+              {t('orders.tabFilled')} ({filledOrders.length})
             </button>
           </div>
 
@@ -291,7 +293,7 @@ export function OrdersPage() {
               <Search className="w-3.5 h-3.5 text-[#5e6673] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search pair or Order ID..."
+                placeholder={t('orders.searchPlaceholder')}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-1.5 pl-8 pr-3 text-xs text-[#eaecef] placeholder-[#5e6673] outline-none w-56"
@@ -302,11 +304,17 @@ export function OrdersPage() {
               onClick={() =>
                 setSideFilter((prev) => (prev === 'ALL' ? 'BUY' : prev === 'BUY' ? 'SELL' : 'ALL'))
               }
-              title={`Lọc Side (hiện tại: ${sideFilter})`}
+              title={t('orders.filterSideTitle', { side: sideFilter })}
               className="px-2.5 py-1.5 rounded-lg bg-[#1b2028] border border-[#282f3c] text-xs text-[#848e9c] hover:text-[#eaecef] cursor-pointer inline-flex items-center gap-1.5"
             >
               <Filter className="w-3.5 h-3.5" />
-              <span>{sideFilter}</span>
+              <span>
+                {sideFilter === 'ALL'
+                  ? t('orders.sideAll')
+                  : sideFilter === 'BUY'
+                    ? t('orders.sideBuy')
+                    : t('orders.sideSell')}
+              </span>
             </button>
           </div>
         </div>
@@ -327,23 +335,23 @@ export function OrdersPage() {
             <table className="w-full text-xs font-numeric">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#1c212a] text-left font-sans">
-                  <th className="py-3 px-4 font-medium">DATE / TIME</th>
-                  <th className="py-3 px-4 font-medium">PAIR</th>
-                  <th className="py-3 px-4 font-medium">TYPE</th>
-                  <th className="py-3 px-4 font-medium">SIDE</th>
-                  <th className="py-3 px-4 font-medium text-right">PRICE</th>
-                  <th className="py-3 px-4 font-medium text-right">AMOUNT</th>
-                  <th className="py-3 px-4 font-medium text-right">FILLED</th>
-                  <th className="py-3 px-4 font-medium text-right">TOTAL (USDT)</th>
-                  <th className="py-3 px-4 font-medium text-right font-sans">STATUS</th>
-                  <th className="py-3 px-4 font-medium text-right font-sans">ACTION</th>
+                  <th className="py-3 px-4 font-medium">{t('orders.colDateTime')}</th>
+                  <th className="py-3 px-4 font-medium">{t('orders.colPair')}</th>
+                  <th className="py-3 px-4 font-medium">{t('orders.colType')}</th>
+                  <th className="py-3 px-4 font-medium">{t('orders.colSide')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('orders.colPrice')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('orders.colAmount')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('orders.colFilled')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('orders.colTotalUsdt')}</th>
+                  <th className="py-3 px-4 font-medium text-right font-sans">{t('orders.colStatus')}</th>
+                  <th className="py-3 px-4 font-medium text-right font-sans">{t('orders.colAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {filteredOrders.length === 0 ? (
                   <tr>
                     <td colSpan={10} className="py-10 text-center text-[#5e6673] font-sans">
-                      No orders found.
+                      {t('orders.empty')}
                     </td>
                   </tr>
                 ) : (
@@ -426,7 +434,7 @@ export function OrdersPage() {
                         </td>
                         <td className="py-3 px-4 text-right font-sans">
                           {o.status === 'CANCEL_PENDING' ? (
-                            <span className="text-[11px] text-[#f5b642]">Cancelling...</span>
+                            <span className="text-[11px] text-[#f5b642]">{t('orders.cancelling')}</span>
                           ) : canCancel ? (
                             <Button
                               variant="ghost"
@@ -435,7 +443,7 @@ export function OrdersPage() {
                               isLoading={cancelOrder.isPending && cancelOrder.variables === o.id}
                               className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-2"
                             >
-                              Cancel
+                              {t('common.cancel')}
                             </Button>
                           ) : (
                             <span className="text-[#5e6673]">—</span>
@@ -457,7 +465,7 @@ export function OrdersPage() {
               isLoading={fetchingNextOrders}
               onClick={() => { void fetchNextOrders(); }}
             >
-              Load More Orders
+              {t('orders.loadMore')}
             </Button>
           </div>
         )}
@@ -467,22 +475,22 @@ export function OrdersPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-6 bg-[#14171d] border border-[#232933] rounded-xl p-5 flex flex-col justify-between">
           <div>
-            <div className="text-sm font-bold text-white mb-1">Exchange Order Rules</div>
+            <div className="text-sm font-bold text-white mb-1">{t('orders.rulesTitle')}</div>
             <p className="text-xs text-[#848e9c] mb-4">
-              Active matching policy applied by the HAU-CEX engine.
+              {t('orders.rulesDesc')}
             </p>
             <div className="space-y-3">
               <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-semibold text-white">Order Types &amp; Amend</div>
-                  <div className="text-[10px] text-[#848e9c]">Price-time FIFO matching with Self-Trade Prevention and live LIMIT amend.</div>
+                  <div className="text-xs font-semibold text-white">{t('orders.ruleTypesTitle')}</div>
+                  <div className="text-[10px] text-[#848e9c]">{t('orders.ruleTypesDesc')}</div>
                 </div>
                 <Badge variant="green" size="sm">LIMIT / MARKET / STOP_LIMIT</Badge>
               </div>
               <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-semibold text-white">Time-In-Force (TIF)</div>
-                  <div className="text-[10px] text-[#848e9c]">GTC, IOC, FOK &amp; POST_ONLY supported on LIMIT orders.</div>
+                  <div className="text-xs font-semibold text-white">{t('orders.ruleTifTitle')}</div>
+                  <div className="text-[10px] text-[#848e9c]">{t('orders.ruleTifDesc')}</div>
                 </div>
                 <Badge variant="yellow" size="sm">GTC / IOC / FOK / POST_ONLY</Badge>
               </div>
@@ -492,13 +500,13 @@ export function OrdersPage() {
 
         <div className="lg:col-span-6 bg-[#14171d] border border-[#232933] rounded-xl p-5 flex flex-col justify-between">
           <div>
-            <div className="text-sm font-bold text-white mb-1">Frequently Traded Pairs</div>
+            <div className="text-sm font-bold text-white mb-1">{t('orders.topPairsTitle')}</div>
             <p className="text-xs text-[#848e9c] mb-4">
-              Order notional breakdown across your {safeAll.length} recorded orders.
+              {t('orders.topPairsDesc', { count: safeAll.length })}
             </p>
             <div className="space-y-3 font-numeric text-xs">
               {topPairs.length === 0 ? (
-                <div className="text-[#5e6673] font-sans">Chưa có dữ liệu đặt lệnh.</div>
+                <div className="text-[#5e6673] font-sans">{t('orders.noPairData')}</div>
               ) : (
                 topPairs.map(([sym, stat]) => {
                   const pct = maxPairNotional.gt(0)
@@ -509,7 +517,7 @@ export function OrdersPage() {
                       <div className="flex justify-between text-[#eaecef] mb-1">
                         <span className="font-sans font-bold">{sym.replace('_', '/')}</span>
                         <span className="text-[#0ecb81]">
-                          {stat.count} orders • ${stat.notional.toFixed(2)}
+                          {t('orders.ordersCount', { count: stat.count })} • ${stat.notional.toFixed(2)}
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-[#1b2028] overflow-hidden">
@@ -524,7 +532,7 @@ export function OrdersPage() {
           <div className="flex items-center justify-between text-[11px] text-[#5e6673] pt-3 border-t border-[#1c212a] mt-4">
             <span className="flex items-center gap-1.5">
               <Activity className="w-3 h-3 text-[#0ecb81]" />
-              Order Sync: Real-time polling + WebSocket invalidation
+              {t('orders.syncNote')}
             </span>
           </div>
         </div>

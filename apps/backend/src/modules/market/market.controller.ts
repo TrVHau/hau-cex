@@ -1,6 +1,8 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
+import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { MarketService } from './market.service';
 
+@ApiTags('Markets')
 @Controller()
 export class MarketController {
   constructor(private readonly marketService: MarketService) {}
@@ -8,16 +10,22 @@ export class MarketController {
   // ─── Standard routes (08-api-design.md) ───────────────────────────────────
 
   @Get('markets')
+  @ApiOperation({
+    summary: 'List all active/suspended trading pairs with tickers',
+  })
   listMarkets() {
     return this.marketService.listMarkets();
   }
 
   @Get('markets/:symbol')
+  @ApiOperation({ summary: 'Get market details for a symbol' })
   getMarketDetail(@Param('symbol') symbol: string) {
     return this.marketService.getMarketDetail(symbol);
   }
 
   @Get('markets/:symbol/order-book')
+  @ApiOperation({ summary: 'Get order book snapshot for a symbol' })
+  @ApiQuery({ name: 'depth', required: false, example: 50 })
   getOrderBook(
     @Param('symbol') symbol: string,
     @Query('depth') depth?: number,

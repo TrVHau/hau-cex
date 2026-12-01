@@ -5,6 +5,7 @@ import { Button, Input, Alert } from '../ui';
 import { useRequestWithdrawal } from '../../hooks/useApi';
 import { useCurrentUser } from '../../hooks/useAuth';
 import { formatDecimal, parseApiError } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { WalletBalance } from '../../types';
 
 interface WithdrawModalProps {
@@ -16,6 +17,7 @@ interface WithdrawModalProps {
 const ETH_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
 
 export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModalProps) {
+  const { t } = useI18n();
   const assets = balances.length > 0 ? balances.map((b) => b.asset) : ['USDT', 'BTC'];
   const defaultAsset =
     initialAsset && assets.includes(initialAsset)
@@ -50,7 +52,7 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
 
     const addr = toAddress.trim();
     if (!ETH_ADDRESS_REGEX.test(addr)) {
-      setValidationError('Địa chỉ nhận phải đúng chuẩn EVM (0x + 40 ký tự hex).');
+      setValidationError(t('wallet.withdrawInvalidAddr'));
       return;
     }
 
@@ -60,20 +62,20 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
       amtDec = new Decimal(amount.trim());
       availDec = new Decimal(available);
     } catch {
-      setValidationError('Số lượng rút không hợp lệ.');
+      setValidationError(t('wallet.withdrawInvalidAmt'));
       return;
     }
 
     if (amtDec.lte(0)) {
-      setValidationError('Số lượng rút phải lớn hơn 0.');
+      setValidationError(t('wallet.withdrawGtZero'));
       return;
     }
     if (amtDec.gt(availDec)) {
-      setValidationError(`Số dư khả dụng ${selectedAsset} không đủ.`);
+      setValidationError(t('wallet.insufficientAvail', { asset: selectedAsset }));
       return;
     }
     if (user?.twoFactorEnabled && !/^\d{6}$/.test(totpCode.trim())) {
-      setValidationError('Vui lòng nhập mã 2FA gồm 6 chữ số.');
+      setValidationError(t('wallet.enter6Digit2fa'));
       return;
     }
 
@@ -87,7 +89,11 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
       {
         onSuccess: (w) => {
           setSuccessMsg(
-            `Đã tạo lệnh rút ${formatDecimal(w.amount, 6)} ${w.assetSymbol} (ID: ${w.id.slice(0, 8)}...).`,
+            t('wallet.withdrawSuccess', {
+              amount: formatDecimal(w.amount, 6),
+              asset: w.assetSymbol,
+              id: w.id.slice(0, 8),
+            }),
           );
           setAmount('');
           setTotpCode('');
@@ -105,8 +111,8 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
               <ArrowUpRight className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Rút tài sản (Withdraw)</h2>
-              <p className="text-xs text-[#848e9c]">Số dư khả dụng sẽ được trừ và chờ duyệt</p>
+              <h2 className="text-base font-bold text-white">{t('wallet.withdrawModalTitle')}</h2>
+              <p className="text-xs text-[#848e9c]">{t('wallet.withdrawModalDesc')}</p>
             </div>
           </div>
           <button
@@ -120,7 +126,7 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div>
-            <label className="text-xs font-medium text-[#848e9c] block mb-2">Tài sản</label>
+            <label className="text-xs font-medium text-[#848e9c] block mb-2">{t('wallet.assetLabel')}</label>
             <div className="flex flex-wrap gap-2">
               {assets.map((asset) => (
                 <button
@@ -145,12 +151,12 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
           </div>
 
           <div className="flex items-center justify-between text-xs bg-[#1b2028] border border-[#282f3c] rounded-lg px-3 py-2">
-            <span className="text-[#848e9c]">Khả dụng ({selectedAsset})</span>
+            <span className="text-[#848e9c]">{t('wallet.availAssetLabel', { asset: selectedAsset })}</span>
             <span className="font-mono font-semibold text-white">{formatDecimal(available, 8)}</span>
           </div>
 
           <Input
-            label="Địa chỉ ví nhận (0x...)"
+            label={t('wallet.destAddrLabel')}
             placeholder="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
             value={toAddress}
             onChange={(e) => {
@@ -162,7 +168,7 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
 
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-[#848e9c]">Số lượng rút</label>
+              <label className="text-xs font-medium text-[#848e9c]">{t('wallet.withdrawAmountLabel')}</label>
               <button
                 type="button"
                 onClick={handleSetMax}
@@ -187,7 +193,7 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
 
           {user?.twoFactorEnabled && (
             <Input
-              label="Mã 2FA (Google Authenticator)"
+              label={t('wallet.twoFaInputLabel')}
               type="text"
               inputMode="numeric"
               maxLength={6}
@@ -209,12 +215,12 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
 
           <div className="text-[11px] text-[#848e9c] bg-[#0e1116] border border-[#232933] rounded-lg px-3 py-2 flex items-start gap-2">
             <ShieldAlert className="w-3.5 h-3.5 text-[#f5b642] shrink-0 mt-0.5" />
-            <span>Kiểm tra kỹ địa chỉ nhận. Bạn có thể tự huỷ khi lệnh còn trạng thái PENDING để hoàn số dư.</span>
+            <span>{t('wallet.withdrawWarning')}</span>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
-              Đóng
+              {t('common.close')}
             </Button>
             <Button
               type="submit"
@@ -222,7 +228,7 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
               size="sm"
               isLoading={requestWithdrawal.isPending}
             >
-              Xác nhận rút
+              {t('wallet.confirmWithdrawBtn')}
             </Button>
           </div>
         </form>

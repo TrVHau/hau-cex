@@ -15,10 +15,12 @@ import {
 } from 'lucide-react';
 import { useMarkets, useFavoriteMarkets } from '../hooks/useApi';
 import { Button, Badge, Spinner, PairIcon } from '../components/ui';
+import { useI18n } from '../lib/i18nContext';
 import { formatPrice } from '../lib/utils';
 
 export function MarketListPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const { data: markets = [], isLoading, isError } = useMarkets();
   const [activeTab, setActiveTab] = useState<'ALL' | 'USDT' | 'BTC' | 'FAVORITES'>('ALL');
   const [onlyReady, setOnlyReady] = useState(false);
@@ -62,10 +64,10 @@ export function MarketListPage() {
         <div>
           <div className="flex items-center gap-2 text-2xl font-bold text-white tracking-tight">
             <BarChart2 className="w-6 h-6 text-[#f5b642]" />
-            Markets
+            {t('markets.title')}
           </div>
           <p className="text-xs text-[#848e9c] mt-1">
-            Real-time price feed and trading statistics for HAU-CEX assets.
+            {t('markets.subtitleDesc')}
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -76,7 +78,7 @@ export function MarketListPage() {
             className="text-xs"
           >
             <Globe className="w-3.5 h-3.5 text-[#848e9c]" />
-            Global Data
+            {t('markets.globalData')}
           </Button>
           <Button
             variant="primary"
@@ -85,7 +87,7 @@ export function MarketListPage() {
             className="text-xs"
           >
             <Zap className="w-3.5 h-3.5" />
-            Quick Trade
+            {t('markets.quickTrade')}
           </Button>
         </div>
       </div>
@@ -96,7 +98,7 @@ export function MarketListPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5 text-[#5e6673]" />
-              24H USDT VOLUME
+              {t('markets.vol24hUsdt')}
             </span>
           </div>
           <div className="text-xl font-bold text-white font-numeric mt-2">
@@ -108,7 +110,7 @@ export function MarketListPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <Globe className="w-3.5 h-3.5 text-[#5e6673]" />
-              QUOTED PAIRS
+              {t('markets.quotedPairs')}
             </span>
           </div>
           <div className="text-xl font-bold text-white font-numeric mt-2">
@@ -120,7 +122,7 @@ export function MarketListPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-[#5e6673]" />
-              PAUSED / RECOVERING
+              {t('markets.pausedRecovering')}
             </span>
           </div>
           <div className="text-xl font-bold text-white font-numeric mt-2">{pausedMarketsCount}</div>
@@ -130,10 +132,10 @@ export function MarketListPage() {
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-[#5e6673]" />
-              ACTIVE PAIRS
+              {t('markets.activePairs')}
             </span>
             <span className="text-[11px] text-[#0ecb81] font-semibold">
-              {readyMarketsCount} ready
+              {t('markets.readyCount', { count: readyMarketsCount })}
             </span>
           </div>
           <div className="text-xl font-bold text-white font-numeric mt-2">{markets.length}</div>
@@ -156,7 +158,7 @@ export function MarketListPage() {
                     : 'text-[#848e9c] hover:text-[#eaecef]'
                 }`}
               >
-                {tab === 'ALL' ? 'ALL CRYPTO' : tab === 'FAVORITES' ? '⭐ FAVORITES' : tab}
+                {tab === 'ALL' ? t('markets.tabAll') : tab === 'FAVORITES' ? `⭐ ${t('markets.tabFavorites')}` : tab}
               </button>
             ))}
           </div>
@@ -167,7 +169,7 @@ export function MarketListPage() {
               <Search className="w-3.5 h-3.5 text-[#5e6673] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search coins, pairs, or tickers..."
+                placeholder={t('markets.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-1.5 pl-8 pr-3 text-xs text-[#eaecef] placeholder-[#5e6673] outline-none transition-colors w-60"
@@ -176,7 +178,7 @@ export function MarketListPage() {
             <button
               type="button"
               onClick={() => setOnlyReady((v) => !v)}
-              title="Lọc chỉ hiện các cặp READY"
+              title={t('markets.readyOnlyTitle')}
               className={`px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer inline-flex items-center gap-1.5 ${
                 onlyReady
                   ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
@@ -184,7 +186,7 @@ export function MarketListPage() {
               }`}
             >
               <Filter className="w-3.5 h-3.5" />
-              <span>{onlyReady ? 'READY ONLY' : 'ALL STATUS'}</span>
+              <span>{onlyReady ? t('markets.readyOnly') : t('markets.allStatus')}</span>
             </button>
           </div>
         </div>
@@ -196,7 +198,7 @@ export function MarketListPage() {
           </div>
         ) : isError ? (
           <div className="p-8 text-center text-[#f6465d] text-xs">
-            Failed to load market data.
+            {t('markets.loadFailed')}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -204,21 +206,21 @@ export function MarketListPage() {
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
                   <th className="py-3 px-4 w-10"></th>
-                  <th className="py-3 px-4 font-medium">PAIR</th>
-                  <th className="py-3 px-4 font-medium text-right">LAST PRICE</th>
-                  <th className="py-3 px-4 font-medium text-right">24H CHANGE</th>
-                  <th className="py-3 px-4 font-medium text-right hidden sm:table-cell">BEST BID</th>
-                  <th className="py-3 px-4 font-medium text-right hidden sm:table-cell">BEST ASK</th>
-                  <th className="py-3 px-4 font-medium text-right hidden md:table-cell">24H VOLUME</th>
-                  <th className="py-3 px-4 font-medium text-right hidden lg:table-cell">STATUS</th>
-                  <th className="py-3 px-4 font-medium text-right">ACTION</th>
+                  <th className="py-3 px-4 font-medium uppercase">{t('markets.colPair')}</th>
+                  <th className="py-3 px-4 font-medium text-right uppercase">{t('markets.colLastPrice')}</th>
+                  <th className="py-3 px-4 font-medium text-right uppercase">{t('markets.colChange24h')}</th>
+                  <th className="py-3 px-4 font-medium text-right hidden sm:table-cell">{t('markets.colBestBid')}</th>
+                  <th className="py-3 px-4 font-medium text-right hidden sm:table-cell">{t('markets.colBestAsk')}</th>
+                  <th className="py-3 px-4 font-medium text-right hidden md:table-cell uppercase">{t('markets.colVol24h')}</th>
+                  <th className="py-3 px-4 font-medium text-right hidden lg:table-cell uppercase">{t('common.status')}</th>
+                  <th className="py-3 px-4 font-medium text-right uppercase">{t('markets.colTrade')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {filteredMarkets.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-12 text-center text-[#5e6673]">
-                      No markets found matching your filter.
+                      {t('markets.empty')}
                     </td>
                   </tr>
                 ) : (
@@ -298,9 +300,9 @@ export function MarketListPage() {
                             variant="primary"
                             size="xs"
                             onClick={() => navigate(`/trade/${m.symbol}`)}
-                            className="font-bold tracking-wider px-3"
+                            className="font-bold tracking-wider px-3 uppercase"
                           >
-                            TRADE
+                            {t('markets.tradeBtn')}
                           </Button>
                         </td>
                       </tr>
@@ -320,9 +322,9 @@ export function MarketListPage() {
           <div>
             <div className="flex items-center gap-2 text-sm font-bold text-white mb-1">
               <TrendingUp className="w-4 h-4 text-[#f5b642]" />
-              Exchange Precision &amp; Fee Schedule
+              {t('markets.feeScheduleTitle')}
             </div>
-            <p className="text-xs text-[#848e9c]">Live trading rules and fees configured per trading pair.</p>
+            <p className="text-xs text-[#848e9c]">{t('markets.feeScheduleDesc')}</p>
 
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 font-numeric text-xs">
               {markets.slice(0, 4).map((m) => (
@@ -347,7 +349,7 @@ export function MarketListPage() {
           </div>
 
           <div className="text-[11px] text-[#5e6673] mt-4 pt-3 border-t border-[#1c212a]">
-            Tất cả dữ liệu độ chính xác &amp; phí giao dịch được đồng bộ trực tiếp từ Backend Market Registry.
+            {t('markets.feeRegistryNote')}
           </div>
         </div>
 
@@ -356,20 +358,20 @@ export function MarketListPage() {
           <div>
             <div className="flex items-center gap-2 text-sm font-bold text-white mb-2">
               <ShieldCheck className="w-4 h-4 text-[#f5b642]" />
-              Safety First
+              {t('markets.safetyTitle')}
             </div>
             <ul className="text-xs text-[#848e9c] space-y-2.5 mt-3">
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81] shrink-0 mt-0.5" />
-                <span>Always double-check ticker symbol. Some assets share similar names.</span>
+                <span>{t('markets.safety1')}</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81] shrink-0 mt-0.5" />
-                <span>Price data provided is for info only. Real execution prices vary with depth.</span>
+                <span>{t('markets.safety2')}</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81] shrink-0 mt-0.5" />
-                <span>Keep your API keys secure and never share credentials.</span>
+                <span>{t('markets.safety3')}</span>
               </li>
             </ul>
           </div>
@@ -380,7 +382,7 @@ export function MarketListPage() {
             onClick={() => setShowPolicyModal(true)}
             className="w-full mt-4 text-xs font-semibold"
           >
-            TRADING POLICY
+            {t('markets.policyBtn')}
           </Button>
         </div>
       </div>
@@ -392,7 +394,7 @@ export function MarketListPage() {
             <div className="flex items-center justify-between border-b border-[#232933] pb-3">
               <div className="text-sm font-bold text-white flex items-center gap-2">
                 <Globe className="w-4 h-4 text-[#f5b642]" />
-                HAU-CEX Exchange Overview
+                {t('markets.globalOverviewTitle')}
               </div>
               <button type="button" onClick={() => setShowGlobalModal(false)} className="text-[#848e9c] hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
@@ -400,24 +402,24 @@ export function MarketListPage() {
             </div>
             <div className="space-y-2.5 text-xs font-numeric">
               <div className="flex justify-between p-2.5 bg-[#1b2028] rounded-lg">
-                <span className="text-[#848e9c] font-sans">Tổng số cặp niêm yết</span>
+                <span className="text-[#848e9c] font-sans">{t('markets.globalListed')}</span>
                 <span className="text-white font-bold">{markets.length}</span>
               </div>
               <div className="flex justify-between p-2.5 bg-[#1b2028] rounded-lg">
-                <span className="text-[#848e9c] font-sans">Cặp đang hoạt động (READY)</span>
+                <span className="text-[#848e9c] font-sans">{t('markets.globalActive')}</span>
                 <span className="text-[#0ecb81] font-bold">{readyMarketsCount}</span>
               </div>
               <div className="flex justify-between p-2.5 bg-[#1b2028] rounded-lg">
-                <span className="text-[#848e9c] font-sans">Tạm dừng / Phục hồi</span>
+                <span className="text-[#848e9c] font-sans">{t('markets.globalPaused')}</span>
                 <span className="text-[#f5b642] font-bold">{pausedMarketsCount}</span>
               </div>
               <div className="flex justify-between p-2.5 bg-[#1b2028] rounded-lg">
-                <span className="text-[#848e9c] font-sans">Tổng khối lượng 24H (USDT pairs)</span>
+                <span className="text-[#848e9c] font-sans">{t('markets.globalVol')}</span>
                 <span className="text-white font-bold">${total24hVolUsdt.toFixed(2)}</span>
               </div>
             </div>
             <div className="flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setShowGlobalModal(false)}>Đóng</Button>
+              <Button variant="primary" size="sm" onClick={() => setShowGlobalModal(false)}>{t('common.close')}</Button>
             </div>
           </div>
         </div>
@@ -430,20 +432,20 @@ export function MarketListPage() {
             <div className="flex items-center justify-between border-b border-[#232933] pb-3">
               <div className="text-sm font-bold text-white flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#f5b642]" />
-                HAU-CEX Spot Trading Policy
+                {t('markets.policyTitle')}
               </div>
               <button type="button" onClick={() => setShowPolicyModal(false)} className="text-[#848e9c] hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <ul className="text-xs text-[#848e9c] space-y-2 leading-relaxed">
-              <li>• <strong className="text-white">Loại lệnh hỗ trợ:</strong> Limit Order khớp theo nguyên tắc Price-Time Priority (FIFO ở từng mức giá).</li>
-              <li>• <strong className="text-white">Khóa số dư (Order Lock):</strong> Đặt lệnh Mua khóa Quote asset (`price × quantity`); đặt lệnh Bán khóa Base asset (`quantity`).</li>
-              <li>• <strong className="text-white">Độ chính xác:</strong> Giá phải chia hết cho `tickSize`; khối lượng phải chia hết cho `stepSize` và &ge; `minOrderQty`.</li>
-              <li>• <strong className="text-white">Huỷ lệnh:</strong> Lệnh `PENDING`, `OPEN`, `PARTIALLY_FILLED` khi huỷ sẽ hoàn phần số dư còn lại về ví Available.</li>
+              <li>• {t('markets.policy1')}</li>
+              <li>• {t('markets.policy2')}</li>
+              <li>• {t('markets.policy3')}</li>
+              <li>• {t('markets.policy4')}</li>
             </ul>
             <div className="flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setShowPolicyModal(false)}>Đã hiểu</Button>
+              <Button variant="primary" size="sm" onClick={() => setShowPolicyModal(false)}>{t('markets.gotIt')}</Button>
             </div>
           </div>
         </div>

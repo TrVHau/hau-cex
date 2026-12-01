@@ -4,6 +4,7 @@ import { ArrowUpRight, CheckCircle2, XCircle } from 'lucide-react';
 import { adminApi } from '../../api/admin';
 import { Card, Badge, Button, Spinner } from '../ui';
 import { parseApiError, formatDateTime, formatDecimal } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { WithdrawalStatus } from '../../types';
 
 interface AdminWithdrawalsTabProps {
@@ -12,6 +13,7 @@ interface AdminWithdrawalsTabProps {
 }
 
 export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [withdrawalStatusFilter, setWithdrawalStatusFilter] = useState<WithdrawalStatus | ''>('');
 
@@ -40,7 +42,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
-      onSuccess('Đã duyệt và hoàn tất lệnh rút tiền');
+      onSuccess(t('admin.wdApprovedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -51,7 +53,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
-      onSuccess('Đã từ chối lệnh rút và hoàn trả số dư cho người dùng');
+      onSuccess(t('admin.wdRejectedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -64,10 +66,10 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
         <div>
           <h2 className="text-sm font-bold text-white flex items-center gap-2">
             <ArrowUpRight className="w-4 h-4 text-[#f6465d]" />
-            Quản lý Yêu cầu Rút tiền ({withdrawalItems.length})
+            {t('admin.wdMgmtTitle', { count: withdrawalItems.length })}
           </h2>
           <p className="text-xs text-[#848e9c] mt-0.5">
-            Duyệt lệnh rút tiền hoặc từ chối để hoàn số dư khả dụng cho người dùng.
+            {t('admin.wdMgmtDesc')}
           </p>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
@@ -82,7 +84,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                   : 'bg-[#1b2028] border-[#282f3c] text-[#848e9c] hover:text-white'
               }`}
             >
-              {st || 'ALL'}
+              {st || t('common.all')}
             </button>
           ))}
         </div>
@@ -98,20 +100,20 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
-                  <th className="py-3 px-4 font-medium">THỜI GIAN</th>
-                  <th className="py-3 px-4 font-medium">NGƯỜI DÙNG</th>
-                  <th className="py-3 px-4 font-medium">TÀI SẢN</th>
-                  <th className="py-3 px-4 font-medium text-right">SỐ LƯỢNG</th>
-                  <th className="py-3 px-4 font-medium">ĐỊA CHỈ NHẬN</th>
-                  <th className="py-3 px-4 font-medium">TRẠNG THÁI</th>
-                  <th className="py-3 px-4 font-medium text-right">THAO TÁC</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.colTime')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.wdColUser')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.colAsset')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.wdColQty')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.wdColDest')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.wdColStatus')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.wdColAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {withdrawalItems.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-10 text-center text-[#5e6673]">
-                      Không có yêu cầu rút tiền nào.
+                      {t('admin.wdEmpty')}
                     </td>
                   </tr>
                 ) : (
@@ -148,9 +150,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                               variant="primary"
                               size="xs"
                               onClick={() => {
-                                const txHash = window.prompt(
-                                  'Để trống để tự động bắn TX on-chain (nếu đã cấu hình Relayer) hoặc nhập Tx Hash thủ công:',
-                                );
+                                const txHash = window.prompt(t('admin.wdPromptTx'));
                                 if (txHash !== null) {
                                   completeWithdrawal.mutate({
                                     id: w.id,
@@ -163,13 +163,13 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                               }
                             >
                               <CheckCircle2 className="w-3 h-3" />
-                              Duyệt
+                              {t('admin.wdApproveBtn')}
                             </Button>
                             <Button
                               variant="danger"
                               size="xs"
                               onClick={() => {
-                                const reason = window.prompt('Nhập lý do từ chối (không bắt buộc):');
+                                const reason = window.prompt(t('admin.wdPromptReject'));
                                 if (reason !== null) {
                                   rejectWithdrawal.mutate({
                                     id: w.id,
@@ -182,7 +182,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                               }
                             >
                               <XCircle className="w-3 h-3" />
-                              Từ chối
+                              {t('admin.wdRejectBtn')}
                             </Button>
                           </div>
                         ) : (
@@ -206,7 +206,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                 onClick={() => void fetchNextWithdrawals()}
                 isLoading={fetchingNextWithdrawals}
               >
-                Tải thêm yêu cầu rút tiền
+                {t('admin.wdLoadMore')}
               </Button>
             </div>
           )}

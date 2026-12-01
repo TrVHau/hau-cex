@@ -6,4 +6,5 @@ export * from './exceptions';
 export * from './guards';
 export * from './helpers';
 export * from './interceptors';
+export * from './logging';
 export * from './types';

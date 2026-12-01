@@ -15,11 +15,13 @@ import { OrderFormPanel } from '../components/trading/OrderFormPanel';
 import { ActiveOrdersPanel } from '../components/trading/ActiveOrdersPanel';
 import { CandlestickChart } from '../components/trading/CandlestickChart';
 import { Spinner, CoinIcon, PairIcon } from '../components/ui';
+import { useI18n } from '../lib/i18nContext';
 import { formatPrice } from '../lib/utils';
 
 export function TradingPage() {
   const { symbol = 'BTC_USDT' } = useParams<{ symbol: string }>();
   const navigate = useNavigate();
+  const { t } = useI18n();
 
   const { data: market, isLoading: loadingMarket } = useMarket(symbol);
   const { data: allMarkets = [] } = useMarkets();
@@ -58,12 +60,12 @@ export function TradingPage() {
   if (!market) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
-        <div className="text-[#f6465d] text-base font-semibold">Market not found ({symbol})</div>
+        <div className="text-[#f6465d] text-base font-semibold">{t('trade.notFound', { symbol })}</div>
         <button
           onClick={() => navigate('/markets')}
           className="text-xs text-[#f5b642] hover:underline cursor-pointer"
         >
-          ← Return to Markets list
+          ← {t('trade.backToMarkets')}
         </button>
       </div>
     );
@@ -96,7 +98,7 @@ export function TradingPage() {
               type="button"
               onClick={() => toggleFavorite(market.symbol)}
               className="text-[#5e6673] hover:text-[#f5b642] cursor-pointer"
-              title={isCurrentFav ? 'Bỏ yêu thích' : 'Thêm vào yêu thích'}
+              title={isCurrentFav ? t('trade.favRemove') : t('trade.favAdd')}
             >
               <Star className={`w-4 h-4 ${isCurrentFav ? 'fill-[#f5b642] text-[#f5b642]' : ''}`} />
             </button>
@@ -118,7 +120,7 @@ export function TradingPage() {
               {lastPrice ? formatPrice(lastPrice, market.tickSize) : '—'}
             </div>
             <div className="text-[10px] text-[#848e9c] font-numeric">
-              {lastPrice ? `$${formatPrice(lastPrice, market.tickSize)}` : 'No trades yet'}
+              {lastPrice ? `$${formatPrice(lastPrice, market.tickSize)}` : t('trade.noTradesYet')}
             </div>
           </div>
         </div>
@@ -126,7 +128,7 @@ export function TradingPage() {
         {/* Right: 24h Stats Row */}
         <div className="flex items-center gap-5 text-xs font-numeric overflow-x-auto py-1">
           <div>
-            <div className="text-[10px] text-[#5e6673] font-sans">24H CHANGE</div>
+            <div className="text-[10px] text-[#5e6673] font-sans">{t('trade.change24h')}</div>
             <div
               className={`font-semibold ${
                 change24h === null || Number.isNaN(change24h)
@@ -143,7 +145,7 @@ export function TradingPage() {
           </div>
 
           <div>
-            <div className="text-[10px] text-[#5e6673] font-sans">24H HIGH</div>
+            <div className="text-[10px] text-[#5e6673] font-sans">{t('trade.high24h')}</div>
             <div className="text-white font-medium">
               {ticker?.high24h
                 ? formatPrice(ticker.high24h, market.tickSize)
@@ -154,7 +156,7 @@ export function TradingPage() {
           </div>
 
           <div>
-            <div className="text-[10px] text-[#5e6673] font-sans">24H LOW</div>
+            <div className="text-[10px] text-[#5e6673] font-sans">{t('trade.low24h')}</div>
             <div className="text-white font-medium">
               {ticker?.low24h
                 ? formatPrice(ticker.low24h, market.tickSize)
@@ -165,14 +167,14 @@ export function TradingPage() {
           </div>
 
           <div className="hidden md:block">
-            <div className="text-[10px] text-[#5e6673] font-sans">24H VOLUME ({market.baseAsset})</div>
+            <div className="text-[10px] text-[#5e6673] font-sans">{t('trade.vol24hAsset', { asset: market.baseAsset })}</div>
             <div className="text-white font-medium">
               {Number(ticker?.volume24h ?? ticker?.baseVolume24h ?? 0).toFixed(4)}
             </div>
           </div>
 
           <div className="hidden lg:block">
-            <div className="text-[10px] text-[#5e6673] font-sans">24H VOLUME ({market.quoteAsset})</div>
+            <div className="text-[10px] text-[#5e6673] font-sans">{t('trade.vol24hAsset', { asset: market.quoteAsset })}</div>
             <div className="text-white font-medium">
               ${ticker?.quoteVolume24h
                 ? Number(ticker.quoteVolume24h).toLocaleString('en-US', { maximumFractionDigits: 0 })
@@ -192,7 +194,7 @@ export function TradingPage() {
               <Search className="w-3.5 h-3.5 text-[#5e6673] absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search markets..."
+                placeholder={t('trade.searchMarkets')}
                 value={marketSearch}
                 onChange={(e) => setMarketSearch(e.target.value)}
                 className="w-full bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-1.5 pl-8 pr-2 text-xs text-[#eaecef] placeholder-[#5e6673] outline-none"
@@ -207,7 +209,7 @@ export function TradingPage() {
                   marketTab === 'SPOT' ? 'text-[#f5b642]' : 'text-[#848e9c] hover:text-[#eaecef]'
                 }`}
               >
-                SPOT
+                {t('trade.tabSpot')}
               </button>
               <button
                 onClick={() => setMarketTab('FAVORITES')}
@@ -215,7 +217,7 @@ export function TradingPage() {
                   marketTab === 'FAVORITES' ? 'text-[#f5b642]' : 'text-[#848e9c] hover:text-[#eaecef]'
                 }`}
               >
-                FAVORITES
+                {t('trade.tabFavorites')}
               </button>
             </div>
 
@@ -223,7 +225,7 @@ export function TradingPage() {
             <div className="space-y-1 overflow-y-auto max-h-[380px] lg:max-h-[560px]">
               {filteredMiniMarkets.length === 0 ? (
                 <div className="py-8 text-center text-xs text-[#5e6673]">
-                  {marketTab === 'FAVORITES' ? 'Chưa có cặp yêu thích.' : 'Không tìm thấy cặp phù hợp.'}
+                  {marketTab === 'FAVORITES' ? t('trade.noFavorites') : t('trade.noMatchingPairs')}
                 </div>
               ) : (
                 filteredMiniMarkets.map((m) => {
@@ -336,7 +338,7 @@ export function TradingPage() {
                   type="button"
                   onClick={() => setIsChartFullscreen((prev) => !prev)}
                   className="p-1 hover:text-white cursor-pointer"
-                  title={isChartFullscreen ? 'Thu nhỏ (Esc)' : 'Phóng to biểu đồ'}
+                  title={isChartFullscreen ? t('trade.chartFullscreenExit') : t('trade.chartFullscreenEnter')}
                 >
                   {isChartFullscreen ? (
                     <Minimize2 className="w-3.5 h-3.5 text-[#f5b642]" />

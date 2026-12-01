@@ -5,6 +5,7 @@ import Decimal from 'decimal.js';
 import { adminApi } from '../../api/admin';
 import { Card, Badge, Button, Spinner, PairIcon, Input } from '../ui';
 import { parseApiError } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { AdminMarket } from '../../types';
 
 interface AdminMarketsTabProps {
@@ -51,6 +52,7 @@ function formatFeePercent(rate: string): string {
 }
 
 export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [formState, setFormState] = useState<MarketFormState | null>(null);
 
@@ -69,7 +71,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
     mutationFn: (id: string) => adminApi.openMarket(id),
     onSuccess: () => {
       refreshMarkets();
-      onSuccess('Đã gửi lệnh mở thị trường tới Matching Engine');
+      onSuccess(t('admin.mktOpenedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -79,7 +81,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
       adminApi.suspendMarket(id, reason),
     onSuccess: () => {
       refreshMarkets();
-      onSuccess('Đã tạm dừng thị trường');
+      onSuccess(t('admin.mktSuspendedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
   });
@@ -114,8 +116,10 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
       setFormState(null);
       onSuccess(
         state.mode === 'create'
-          ? `Đã niêm yết cặp ${state.baseAssetSymbol.toUpperCase()}_${state.quoteAssetSymbol.toUpperCase()}`
-          : `Đã cập nhật cấu hình cặp ${state.symbol}`,
+          ? t('admin.mktCreatedMsg', {
+              symbol: `${state.baseAssetSymbol.toUpperCase()}_${state.quoteAssetSymbol.toUpperCase()}`,
+            })
+          : t('admin.mktUpdatedMsg', { symbol: state.symbol ?? '' }),
       );
     },
     onError: (err) => onError(parseApiError(err)),
@@ -148,7 +152,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
   return (
     <>
       <Card
-        title="Quản lý Thị trường (Trading Pairs)"
+        title={t('admin.marketsTitle')}
         noPadding
         action={
           <Button
@@ -157,7 +161,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
             onClick={() => setFormState({ ...DEFAULT_MARKET_FORM })}
           >
             <Plus className="w-3.5 h-3.5" />
-            Niêm yết cặp mới
+            {t('admin.createMarket')}
           </Button>
         }
       >
@@ -170,20 +174,20 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
-                  <th className="py-3 px-4 font-medium">CẶP GIAO DỊCH</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.mktColPair')}</th>
                   <th className="py-3 px-4 font-medium">BASE / QUOTE</th>
-                  <th className="py-3 px-4 font-medium text-right">MAKER / TAKER FEE</th>
-                  <th className="py-3 px-4 font-medium text-right">MIN QTY / NOTIONAL</th>
-                  <th className="py-3 px-4 font-medium text-right">TICK / STEP</th>
-                  <th className="py-3 px-4 font-medium">TRẠNG THÁI</th>
-                  <th className="py-3 px-4 font-medium text-right">THAO TÁC</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.mktColFees')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.mktColMin')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.mktColTickStep')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.wdColStatus')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('admin.wdColAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {(markets ?? []).length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-[#5e6673]">
-                      Chưa có cặp giao dịch nào.
+                      {t('admin.mktEmpty')}
                     </td>
                   </tr>
                 ) : (
@@ -225,7 +229,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
                             onClick={() => openEdit(market)}
                           >
                             <Pencil className="w-3 h-3" />
-                            Sửa
+                            {t('common.edit')}
                           </Button>
                           {market.status === 'SUSPENDED' && (
                             <Button
@@ -235,7 +239,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
                               isLoading={openMarket.isPending && openMarket.variables === market.id}
                             >
                               <Play className="w-3 h-3" />
-                              Mở lại
+                              {t('admin.mktReopenBtn')}
                             </Button>
                           )}
                           {market.status === 'READY' && (
@@ -244,7 +248,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
                               size="xs"
                               onClick={() => {
                                 const reason = window.prompt(
-                                  `Nhập lý do tạm dừng ${market.symbol} (không bắt buộc):`,
+                                  t('admin.mktSuspendPrompt', { symbol: market.symbol }),
                                 );
                                 if (reason !== null) {
                                   suspendMarket.mutate({
@@ -258,7 +262,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
                               }
                             >
                               <Pause className="w-3 h-3" />
-                              Tạm dừng
+                              {t('admin.mktSuspendBtn')}
                             </Button>
                           )}
                         </div>
@@ -280,8 +284,8 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
           >
             <div className="text-sm font-bold text-white">
               {formState.mode === 'create'
-                ? 'Niêm yết Cặp Giao dịch Mới'
-                : `Cập nhật Phí & Hạn mức (${formState.symbol})`}
+                ? t('admin.mktModalCreateTitle')
+                : t('admin.mktModalEditTitle', { symbol: formState.symbol ?? '' })}
             </div>
 
             {formState.mode === 'create' && (
@@ -369,7 +373,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
 
             <div className="grid grid-cols-2 gap-3">
               <Input
-                label="MAKER FEE RATE (VD 0.001 = 0.1%)"
+                label={t('admin.mktMakerFeeLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -379,7 +383,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
                 onChange={(e) => setFormState({ ...formState, makerFeeRate: e.target.value })}
               />
               <Input
-                label="TAKER FEE RATE (VD 0.001 = 0.1%)"
+                label={t('admin.mktTakerFeeLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -392,10 +396,10 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
 
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setFormState(null)}>
-                Huỷ
+                {t('common.cancel')}
               </Button>
               <Button type="submit" variant="primary" size="sm" isLoading={saveMarket.isPending}>
-                {formState.mode === 'create' ? 'Niêm yết ngay' : 'Lưu thay đổi'}
+                {formState.mode === 'create' ? t('admin.mktSubmitCreate') : t('admin.saveChanges')}
               </Button>
             </div>
           </form>

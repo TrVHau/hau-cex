@@ -15,6 +15,7 @@ import {
 } from '../../hooks/useAuth';
 import type { UserPreferences } from '../../types';
 import { Button, Badge } from '../ui';
+import { useI18n } from '../../lib/i18nContext';
 
 interface SecurityTabProps {
   email: string;
@@ -33,6 +34,7 @@ export function SecurityTab({
   onOpenChangePassword,
   onOpenTwoFactor,
 }: SecurityTabProps) {
+  const { t } = useI18n();
   const { data: sessions = [], isLoading: isLoadingSessions } = useSessions();
   const revokeSessionMutation = useRevokeSession();
   const revokeAllOtherSessionsMutation = useRevokeAllOtherSessions();
@@ -45,15 +47,15 @@ export function SecurityTab({
           <div>
             <div className="flex items-center gap-2.5 text-sm font-bold text-white mb-1">
               <Key className="w-4 h-4 text-[#f5b642]" />
-              Login Password
+              {t('profile.loginPwdTitle')}
             </div>
             <p className="text-xs text-[#848e9c]">
-              Used to log into your account and verify high-risk security operations.
+              {t('profile.loginPwdDesc')}
             </p>
           </div>
           <Badge variant="green" size="sm">
             <Check className="w-3 h-3 text-[#0ecb81]" />
-            CONFIGURED
+            {t('profile.configured')}
           </Badge>
         </div>
 
@@ -64,7 +66,7 @@ export function SecurityTab({
               <Lock className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-xs font-semibold text-white">Password Status</div>
+              <div className="text-xs font-semibold text-white">{t('profile.pwdStatus')}</div>
               <div className="text-xs font-mono tracking-widest text-[#848e9c] mt-0.5">
                 ••••••••••••••••
               </div>
@@ -77,15 +79,15 @@ export function SecurityTab({
             onClick={onOpenChangePassword}
             className="text-xs font-semibold shrink-0 cursor-pointer"
           >
-            Change Password
+            {t('profile.changePassword')}
           </Button>
         </div>
 
         <div className="flex items-center justify-between p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">
           <div>
-            <div className="text-xs font-semibold text-white">Login Security Alerts</div>
+            <div className="text-xs font-semibold text-white">{t('profile.loginAlertsTitle')}</div>
             <div className="text-[10px] text-[#848e9c]">
-              Receive automated security notifications upon new device logins
+              {t('profile.loginAlertsDesc')}
             </div>
           </div>
           <input
@@ -101,10 +103,10 @@ export function SecurityTab({
       <div className="bg-[#14171d] border border-[#232933] rounded-xl p-5">
         <div className="flex items-center gap-2.5 text-sm font-bold text-white mb-1">
           <Lock className="w-4 h-4 text-[#f5b642]" />
-          Two-Factor Authentication (2FA)
+          {t('profile.twoFaSetup')}
         </div>
         <p className="text-xs text-[#848e9c] mb-4">
-          Add multi-factor protection to safeguard your wallet assets and account logins.
+          {t('profile.twoFaDesc')}
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -113,14 +115,14 @@ export function SecurityTab({
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2.5">
                 <Smartphone className="w-4 h-4 text-[#f5b642]" />
-                <span className="text-xs font-bold text-white">Google Authenticator</span>
+                <span className="text-xs font-bold text-white">{t('profile.googleAuthTitle')}</span>
               </div>
               <Badge variant={twoFactorEnabled ? 'green' : 'gray'} size="sm">
-                {twoFactorEnabled ? 'ENABLED' : 'DISABLED'}
+                {twoFactorEnabled ? t('profile.enabled') : t('profile.disabled')}
               </Badge>
             </div>
             <div className="text-[11px] text-[#848e9c] my-2">
-              TOTP 6-digit codes required during sign-in when enabled.
+              {t('profile.googleAuthDesc')}
             </div>
             <Button
               variant={twoFactorEnabled ? 'secondary' : 'primary'}
@@ -128,7 +130,7 @@ export function SecurityTab({
               onClick={onOpenTwoFactor}
               className="w-fit self-end text-xs"
             >
-              {twoFactorEnabled ? 'Manage' : 'Setup'}
+              {twoFactorEnabled ? t('profile.manage') : t('profile.setup')}
             </Button>
           </div>
 
@@ -137,14 +139,14 @@ export function SecurityTab({
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2.5">
                 <Mail className="w-4 h-4 text-[#0ecb81]" />
-                <span className="text-xs font-bold text-white">Registered Email</span>
+                <span className="text-xs font-bold text-white">{t('profile.registeredEmail')}</span>
               </div>
-              <Badge variant="green" size="sm">ACTIVE</Badge>
+              <Badge variant="green" size="sm">{t('profile.activeBadge')}</Badge>
             </div>
             <div className="text-[11px] text-[#848e9c] my-2 break-all">
-              Primary login identifier: {email}
+              {t('profile.primaryLoginId', { email })}
             </div>
-            <span className="text-[10px] text-[#5e6673] self-end">Locked for security</span>
+            <span className="text-[10px] text-[#5e6673] self-end">{t('profile.lockedSecurity')}</span>
           </div>
 
           {/* SMS Auth */}
@@ -152,12 +154,12 @@ export function SecurityTab({
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2.5">
                 <Smartphone className="w-4 h-4 text-[#848e9c]" />
-                <span className="text-xs font-bold text-white">SMS Authentication</span>
+                <span className="text-xs font-bold text-white">{t('profile.smsAuth')}</span>
               </div>
-              <Badge variant="gray" size="sm">NOT SUPPORTED</Badge>
+              <Badge variant="gray" size="sm">{t('profile.notSupported')}</Badge>
             </div>
             <div className="text-[11px] text-[#848e9c] my-2">
-              SMS gateway is not configured in this environment. Use Google Authenticator instead.
+              {t('profile.smsAuthDesc')}
             </div>
           </div>
 
@@ -166,12 +168,12 @@ export function SecurityTab({
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2.5">
                 <Key className="w-4 h-4 text-[#848e9c]" />
-                <span className="text-xs font-bold text-white">FIDO2 / YubiKey</span>
+                <span className="text-xs font-bold text-white">{t('profile.fidoTitle')}</span>
               </div>
-              <Badge variant="gray" size="sm">NOT SUPPORTED</Badge>
+              <Badge variant="gray" size="sm">{t('profile.notSupported')}</Badge>
             </div>
             <div className="text-[11px] text-[#848e9c] my-2">
-              Hardware WebAuthn keys are not enabled in this release.
+              {t('profile.fidoDesc')}
             </div>
           </div>
         </div>
@@ -182,7 +184,7 @@ export function SecurityTab({
         <div className="flex items-center justify-between mb-1">
           <div className="flex items-center gap-2.5 text-sm font-bold text-white">
             <Laptop className="w-4 h-4 text-[#f5b642]" />
-            Active Sessions ({sessions.length})
+            {t('profile.activeSessionsTitle', { count: sessions.length })}
           </div>
           {sessions.filter((s) => !s.isCurrent).length > 0 && (
             <button
@@ -191,22 +193,22 @@ export function SecurityTab({
               className="text-xs font-bold text-[#f6465d] hover:underline cursor-pointer disabled:opacity-50"
             >
               {revokeAllOtherSessionsMutation.isPending
-                ? 'Revoking...'
-                : 'REVOKE ALL OTHER SESSIONS'}
+                ? t('profile.revoking')
+                : t('profile.revokeAllOther')}
             </button>
           )}
         </div>
         <p className="text-xs text-[#848e9c] mb-4">
-          Review and manage your current active logins across different devices and locations.
+          {t('profile.sessionsDesc')}
         </p>
 
         {isLoadingSessions ? (
           <div className="p-4 text-center text-xs text-[#848e9c]">
-            Loading active sessions...
+            {t('profile.loadingSessions')}
           </div>
         ) : sessions.length === 0 ? (
           <div className="p-4 text-center text-xs text-[#848e9c]">
-            No active sessions found.
+            {t('profile.noSessions')}
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -223,16 +225,16 @@ export function SecurityTab({
                   />
                   <div>
                     <div className="text-xs font-bold text-white flex items-center gap-2">
-                      {sess.isCurrent ? 'Current Session' : 'Active Session'}
+                      {sess.isCurrent ? t('profile.currentSession') : t('profile.activeSession')}
                       {sess.isCurrent && (
                         <Badge variant="green" size="sm">
-                          CURRENT DEVICE
+                          {t('profile.currentDevice')}
                         </Badge>
                       )}
                     </div>
                     <div className="text-[10px] text-[#848e9c] flex items-center gap-1.5 mt-0.5">
                       <Clock className="w-3 h-3" />
-                      <span>Started: {new Date(sess.createdAt).toLocaleString()}</span>
+                      <span>{t('profile.startedAt', { time: new Date(sess.createdAt).toLocaleString() })}</span>
                       <span>•</span>
                       <span className="font-mono text-[#5e6673]">
                         ID: {sess.id.slice(0, 8)}...
@@ -246,10 +248,10 @@ export function SecurityTab({
                     onClick={() => revokeSessionMutation.mutate(sess.id)}
                     disabled={revokeSessionMutation.isPending}
                     className="text-xs font-semibold text-[#f6465d] hover:underline cursor-pointer flex items-center gap-1 p-1.5 rounded hover:bg-[#f6465d]/10 transition-colors"
-                    title="Revoke session"
+                    title={t('profile.revokeTitle')}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    REVOKE
+                    {t('profile.revoke')}
                   </button>
                 )}
               </div>

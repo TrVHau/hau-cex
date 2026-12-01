@@ -3,6 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { adminApi } from '../../api/admin';
 import { Card, Badge, Button, Spinner } from '../ui';
 import { formatDateTime } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 
 function getActionVariant(action: string): 'green' | 'red' | 'yellow' | 'blue' | 'purple' | 'gray' {
   if (action.includes('CREATED') || action.includes('ACTIVATED') || action.includes('COMPLETED') || action.includes('OPENED') || action.includes('UNLOCKED')) {
@@ -18,6 +19,7 @@ function getActionVariant(action: string): 'green' | 'red' | 'yellow' | 'blue' |
 }
 
 export function AdminAuditTab() {
+  const { t } = useI18n();
   const [targetTypeFilter, setTargetTypeFilter] = useState<string>('');
 
   const {
@@ -43,22 +45,22 @@ export function AdminAuditTab() {
 
   return (
     <Card
-      title="Nhật ký Vận hành Admin (Audit Logs)"
+      title={t('admin.auditTitle')}
       noPadding
       action={
         <div className="flex items-center gap-1.5 text-xs">
-          {(['', 'ASSET', 'TRADING_PAIR', 'USER', 'WITHDRAWAL'] as const).map((t) => (
+          {(['', 'ASSET', 'TRADING_PAIR', 'USER', 'WITHDRAWAL'] as const).map((targetType) => (
             <button
-              key={t || 'ALL'}
+              key={targetType || 'ALL'}
               type="button"
-              onClick={() => setTargetTypeFilter(t)}
+              onClick={() => setTargetTypeFilter(targetType)}
               className={`px-2.5 py-1 rounded border font-medium transition-colors cursor-pointer ${
-                targetTypeFilter === t
+                targetTypeFilter === targetType
                   ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
                   : 'bg-[#0e1116] border-[#232933] text-[#848e9c] hover:text-white'
               }`}
             >
-              {t || 'Tất cả'}
+              {targetType || t('admin.auditAllTypes')}
             </button>
           ))}
         </div>
@@ -74,18 +76,18 @@ export function AdminAuditTab() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#232933] text-left bg-[#111419]">
-                  <th className="py-3 px-4 font-medium">THỜI GIAN</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.colTime')}</th>
                   <th className="py-3 px-4 font-medium">ADMIN</th>
-                  <th className="py-3 px-4 font-medium">HÀNH ĐỘNG</th>
-                  <th className="py-3 px-4 font-medium">ĐỐI TƯỢNG</th>
-                  <th className="py-3 px-4 font-medium">TRƯỚC → SAU / LÝ DO</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.audColAction')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.audColTarget')}</th>
+                  <th className="py-3 px-4 font-medium">{t('admin.audColDiffReason')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {logs.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-[#5e6673]">
-                      Chưa ghi nhận nhật ký thao tác admin nào.
+                      {t('admin.auditEmpty')}
                     </td>
                   </tr>
                 ) : (
@@ -111,17 +113,17 @@ export function AdminAuditTab() {
                       <td className="py-3 px-4 text-[11px] font-mono text-[#b7bdc6] max-w-md break-words">
                         {log.reason && (
                           <div className="text-[#f5b642] font-sans mb-1">
-                            Lý do: {log.reason}
+                            {t('admin.audReasonPrefix')} {log.reason}
                           </div>
                         )}
                         {log.before && (
                           <div className="text-[#848e9c]">
-                            <span className="text-[#f6465d]">Before:</span> {JSON.stringify(log.before)}
+                            <span className="text-[#f6465d]">{t('admin.audBeforeLabel')}</span> {JSON.stringify(log.before)}
                           </div>
                         )}
                         {log.after && (
                           <div>
-                            <span className="text-[#0ecb81]">After:</span> {JSON.stringify(log.after)}
+                            <span className="text-[#0ecb81]">{t('admin.audAfterLabel')}</span> {JSON.stringify(log.after)}
                           </div>
                         )}
                       </td>
@@ -140,7 +142,7 @@ export function AdminAuditTab() {
                 onClick={() => void fetchNextPage()}
                 isLoading={isFetchingNextPage}
               >
-                Tải thêm nhật ký
+                {t('admin.audLoadMore')}
               </Button>
             </div>
           )}

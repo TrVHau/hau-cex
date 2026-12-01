@@ -5,6 +5,7 @@ import { Button, Input, Alert } from '../ui';
 import { useTransferInternal } from '../../hooks/useApi';
 import { useCurrentUser } from '../../hooks/useAuth';
 import { formatDecimal, parseApiError } from '../../lib/utils';
+import { useI18n } from '../../lib/i18nContext';
 import type { WalletBalance } from '../../types';
 
 interface TransferModalProps {
@@ -14,6 +15,7 @@ interface TransferModalProps {
 }
 
 export function TransferModal({ onClose, balances, initialAsset }: TransferModalProps) {
+  const { t } = useI18n();
   const assets = balances.length > 0 ? balances.map((b) => b.asset) : ['USDT', 'BTC'];
   const defaultAsset =
     initialAsset && assets.includes(initialAsset)
@@ -49,7 +51,7 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
 
     const email = recipientEmail.trim();
     if (!email.includes('@')) {
-      setValidationError('Email người nhận không hợp lệ.');
+      setValidationError(t('wallet.recipientEmailInvalid'));
       return;
     }
 
@@ -59,20 +61,20 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
       amtDec = new Decimal(amount.trim());
       availDec = new Decimal(available);
     } catch {
-      setValidationError('Số lượng chuyển không hợp lệ.');
+      setValidationError(t('wallet.transferInvalidAmt'));
       return;
     }
 
     if (amtDec.lte(0)) {
-      setValidationError('Số lượng chuyển phải lớn hơn 0.');
+      setValidationError(t('wallet.transferGtZero'));
       return;
     }
     if (amtDec.gt(availDec)) {
-      setValidationError(`Số dư khả dụng ${selectedAsset} không đủ.`);
+      setValidationError(t('wallet.insufficientAvail', { asset: selectedAsset }));
       return;
     }
     if (user?.twoFactorEnabled && !/^\d{6}$/.test(totpCode.trim())) {
-      setValidationError('Vui lòng nhập mã 2FA gồm 6 chữ số.');
+      setValidationError(t('wallet.enter6Digit2fa'));
       return;
     }
 
@@ -85,9 +87,13 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
         ...(user?.twoFactorEnabled ? { totpCode: totpCode.trim() } : {}),
       },
       {
-        onSuccess: (t) => {
+        onSuccess: (tr) => {
           setSuccessMsg(
-            `Đã chuyển ${formatDecimal(t.amount, 6)} ${t.assetSymbol} tới ${t.recipientEmail} (Phí 0%).`,
+            t('wallet.transferSuccess', {
+              amount: formatDecimal(tr.amount, 6),
+              asset: tr.assetSymbol,
+              email: tr.recipientEmail,
+            }),
           );
           setAmount('');
           setNote('');
@@ -106,8 +112,8 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
               <ArrowLeftRight className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Chuyển nội bộ (Internal Transfer)</h2>
-              <p className="text-xs text-[#848e9c]">Chuyển tức thì qua email giữa tài khoản HAU-CEX (Miễn phí)</p>
+              <h2 className="text-base font-bold text-white">{t('wallet.transferModalTitle')}</h2>
+              <p className="text-xs text-[#848e9c]">{t('wallet.transferModalDesc')}</p>
             </div>
           </div>
           <button
@@ -121,7 +127,7 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div>
-            <label className="text-xs font-medium text-[#848e9c] block mb-2">Tài sản</label>
+            <label className="text-xs font-medium text-[#848e9c] block mb-2">{t('wallet.assetLabel')}</label>
             <div className="flex flex-wrap gap-2">
               {assets.map((asset) => (
                 <button
@@ -146,12 +152,12 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
           </div>
 
           <div className="flex items-center justify-between text-xs bg-[#1b2028] border border-[#282f3c] rounded-lg px-3 py-2">
-            <span className="text-[#848e9c]">Khả dụng ({selectedAsset})</span>
+            <span className="text-[#848e9c]">{t('wallet.availAssetLabel', { asset: selectedAsset })}</span>
             <span className="font-mono font-semibold text-white">{formatDecimal(available, 8)}</span>
           </div>
 
           <Input
-            label="Email người nhận"
+            label={t('wallet.recipientEmailLabel')}
             type="email"
             placeholder="recipient@hau.edu.vn"
             value={recipientEmail}
@@ -164,7 +170,7 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
 
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-[#848e9c]">Số lượng</label>
+              <label className="text-xs font-medium text-[#848e9c]">{t('wallet.transferAmountLabel')}</label>
               <button
                 type="button"
                 onClick={handleSetMax}
@@ -188,17 +194,17 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
           </div>
 
           <Input
-            label="Ghi chú (không bắt buộc)"
+            label={t('wallet.transferNoteLabel')}
             type="text"
             maxLength={200}
-            placeholder="Thanh toán..."
+            placeholder={t('wallet.transferNotePlaceholder')}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
 
           {user?.twoFactorEnabled && (
             <Input
-              label="Mã 2FA (Google Authenticator)"
+              label={t('wallet.twoFaInputLabel')}
               type="text"
               inputMode="numeric"
               maxLength={6}
@@ -220,7 +226,7 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
-              Đóng
+              {t('common.close')}
             </Button>
             <Button
               type="submit"
@@ -228,7 +234,7 @@ export function TransferModal({ onClose, balances, initialAsset }: TransferModal
               size="sm"
               isLoading={transferMutation.isPending}
             >
-              Chuyển ngay
+              {t('wallet.transferNowBtn')}
             </Button>
           </div>
         </form>

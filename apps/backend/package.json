@@ -102,8 +102,23 @@
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.ts$": "ts-jest",
+      "^.+\\.js$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "allowJs": true,
+            "module": "commonjs",
+            "moduleResolution": "node",
+            "esModuleInterop": true
+          },
+          "diagnostics": false
+        }
+      ]
     },
+    "transformIgnorePatterns": [
+      "node_modules/(?!.*uuid/)"
+    ],
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],

@@ -1,5 +1,6 @@
 import { useRecentTrades } from '../../hooks/useApi';
 import { Spinner } from '../ui';
+import { useI18n } from '../../lib/i18nContext';
 import { formatPrice, formatQty, formatTime } from '../../lib/utils';
 import type { Trade } from '../../types';
 
@@ -11,6 +12,7 @@ interface Props {
 
 export function RecentTradesPanel({ symbol, tickSize, basePrecision }: Props) {
   const { data: trades = [], isLoading } = useRecentTrades(symbol);
+  const { t } = useI18n();
 
   if (isLoading) {
     return (
@@ -23,22 +25,22 @@ export function RecentTradesPanel({ symbol, tickSize, basePrecision }: Props) {
   return (
     <div className="bg-[#14171d] border border-[#232933] rounded-xl p-3 flex flex-col text-xs font-numeric select-none">
       <div className="flex items-center justify-between font-sans text-xs font-bold text-white mb-2 px-1">
-        <span>MARKET TRADES</span>
-        <span className="text-[10px] text-[#5e6673]">Recent executions</span>
+        <span>{t('trade.recentTradesTitle').toUpperCase()}</span>
+        <span className="text-[10px] text-[#5e6673]">{t('trade.recentSub')}</span>
       </div>
 
       {/* Header */}
       <div className="grid grid-cols-3 text-[10px] text-[#5e6673] px-1 py-1 border-b border-[#1c212a] uppercase font-sans">
-        <span>PRICE (USDT)</span>
-        <span className="text-right">AMOUNT</span>
-        <span className="text-right">TIME</span>
+        <span>{t('trade.colPrice')}</span>
+        <span className="text-right">{t('trade.colAmount')}</span>
+        <span className="text-right">{t('trade.colTime')}</span>
       </div>
 
       {/* Trade Rows */}
       <div className="space-y-0.5 py-1 overflow-y-auto max-h-[240px]">
         {trades.length === 0 ? (
           <div className="py-8 text-center text-[#5e6673] text-[11px] font-sans">
-            No trades executed yet.
+            {t('trade.recentEmpty')}
           </div>
         ) : (
           trades.slice(0, 25).map((t: Trade, idx: number) => {

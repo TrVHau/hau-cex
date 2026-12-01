@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { BrowserProvider, Contract, formatUnits, parseUnits, type Eip1193Provider } from 'ethers';
 import { Wallet, Coins, ArrowUpRight, CheckCircle2 } from 'lucide-react';
 import { Button, Input, Alert } from '../ui';
+import { useI18n } from '../../lib/i18nContext';
 import type { DepositConfig, DepositIntent } from '../../types';
 
 const ERC20_ABI = [
@@ -35,6 +36,7 @@ export function Web3DepositPanel({
   onWalletConnected,
   onDepositSubmitted,
 }: Web3DepositPanelProps) {
+  const { t } = useI18n();
   const [connectedAddress, setConnectedAddress] = useState<string | null>(null);
   const [onChainBalance, setOnChainBalance] = useState<string | null>(null);
   const [amount, setAmount] = useState('100');
@@ -52,7 +54,7 @@ export function Web3DepositPanel({
   const getEthProvider = async (): Promise<BrowserProvider> => {
     const win = window as EthereumWindow;
     if (!win.ethereum) {
-      throw new Error('Không tìm thấy ví Web3 (MetaMask). Vui lòng cài extension hoặc gửi giao dịch thủ công.');
+      throw new Error(t('wallet.web3NoWallet'));
     }
     const provider = new BrowserProvider(win.ethereum);
     const desiredChainNum = Number(targetChainId);
@@ -85,12 +87,12 @@ export function Web3DepositPanel({
       const provider = await getEthProvider();
       const accounts = (await provider.send('eth_requestAccounts', [])) as string[];
       const addr = accounts[0];
-      if (!addr) throw new Error('Không lấy được địa chỉ ví');
+      if (!addr) throw new Error(t('wallet.web3NoAccount'));
       setConnectedAddress(addr);
       onWalletConnected(addr);
       await refreshBalance(provider, addr);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể kết nối ví Web3');
+      setErrorMsg(err instanceof Error ? err.message : t('wallet.web3ConnectErr'));
     } finally {
       setBusyAction(null);
     }
@@ -106,13 +108,13 @@ export function Web3DepositPanel({
       const signer = await provider.getSigner();
       const addr = await signer.getAddress();
       const faucet = new Contract(faucetAddress, FAUCET_ABI, signer);
-      setTxStatus('Đang gửi yêu cầu nhận Test Token từ Faucet...');
+      setTxStatus(t('wallet.web3FaucetPending'));
       const tx = await faucet.claim(tokenAddress);
       await tx.wait();
-      setTxStatus(`Đã nhận ${assetSymbol} từ TokenFaucet! TX: ${tx.hash.slice(0, 12)}...`);
+      setTxStatus(t('wallet.web3FaucetSuccess', { asset: assetSymbol, tx: tx.hash.slice(0, 12) }));
       await refreshBalance(provider, addr);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Faucet claim thất bại');
+      setErrorMsg(err instanceof Error ? err.message : t('wallet.web3FaucetErr'));
     } finally {
       setBusyAction(null);
     }
@@ -126,7 +128,7 @@ export function Web3DepositPanel({
     try {
       const parsedAmount = parseUnits(amount.trim() || '0', decimals);
       if (parsedAmount <= 0n) {
-        throw new Error('Số lượng nạp phải lớn hơn 0');
+        throw new Error(t('wallet.web3AmountGtZero'));
       }
 
       const provider = await getEthProvider();
@@ -137,19 +139,19 @@ export function Web3DepositPanel({
 
       const currentAllowance = (await token.allowance(addr, vaultAddress)) as bigint;
       if (currentAllowance < parsedAmount) {
-        setTxStatus(`Bước 1/2: Đang Approve ${amount} ${assetSymbol} cho Vault...`);
+        setTxStatus(t('wallet.web3Approving', { amount, asset: assetSymbol }));
         const approveTx = await token.approve(vaultAddress, parsedAmount);
         await approveTx.wait();
       }
 
-      setTxStatus(`Bước 2/2: Đang gọi ExchangeVault.deposit(${amount} ${assetSymbol})...`);
+      setTxStatus(t('wallet.web3Depositing', { amount, asset: assetSymbol }));
       const depositTx = await vault.deposit(tokenAddress, parsedAmount, intent.accountReference);
       await depositTx.wait();
-      setTxStatus(`Giao dịch nạp đã gửi thành công! TX: ${depositTx.hash.slice(0, 14)}...`);
+      setTxStatus(t('wallet.web3DepositSuccess', { tx: depositTx.hash.slice(0, 14) }));
       await refreshBalance(provider, addr);
       onDepositSubmitted?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Giao dịch nạp thất bại');
+      setErrorMsg(err instanceof Error ? err.message : t('wallet.web3DepositErr'));
     } finally {
       setBusyAction(null);
     }
@@ -184,14 +186,14 @@ export function Web3DepositPanel({
           >
             {connectedAddress
               ? `${connectedAddress.slice(0, 6)}...${connectedAddress.slice(-4)}`
-              : 'Kết nối Ví'}
+              : t('wallet.web3ConnectBtn')}
           </Button>
         </div>
       </div>
 
       {connectedAddress && onChainBalance !== null && (
         <div className="text-[11px] text-[#848e9c] flex items-center justify-between">
-          <span>Số dư trên ví on-chain:</span>
+          <span>{t('wallet.web3OnChainBal')}</span>
           <span className="font-mono text-[#eaecef] font-semibold">
             {onChainBalance} {assetSymbol}
           </span>
@@ -203,7 +205,7 @@ export function Web3DepositPanel({
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <Input
-                label={`Số lượng ${assetSymbol} muốn nạp trực tiếp`}
+                label={t('wallet.web3DirectAmountLabel', { asset: assetSymbol })}
                 type="number"
                 step="any"
                 min="0"
@@ -220,7 +222,7 @@ export function Web3DepositPanel({
               className="mb-0.5"
             >
               <ArrowUpRight className="w-3.5 h-3.5" />
-              Approve &amp; Deposit
+              {t('wallet.web3ApproveDeposit')}
             </Button>
           </div>
         </div>
