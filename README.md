@@ -124,6 +124,20 @@ docker compose --profile monitoring up -d
 # Grafana:    http://localhost:3001 (admin / admin, or anonymous viewer)
 ```
 
+Deploy & operate on a **Public EVM Testnet** (Ethereum Sepolia `11155111` or BSC Testnet `97`):
+
+```bash
+# 1. Verify RPC connectivity & deployer gas balance in .env
+pnpm contracts:check-testnet --network sepolia
+
+# 2. Deploy contracts (writes contracts/deployments/sepolia.json with startBlock)
+pnpm --filter @hau-cex/contracts deploy:sepolia
+
+# 3. Sync token contractAddress to PostgreSQL and point .env to testnet
+cd apps/backend && NODE_PATH="$PWD/node_modules" ./node_modules/.bin/tsx ../../scripts/update-asset-contracts.ts --from-deployment sepolia
+# Set BLOCKCHAIN_RPC_URL=<SEPOLIA_RPC_URL>, DOCKER_BLOCKCHAIN_RPC_URL="", BLOCKCHAIN_CHAIN_ID=11155111, BLOCKCHAIN_CONFIRMATIONS=3, BLOCKCHAIN_START_BLOCK=<startBlock>, EXCHANGE_VAULT_ADDRESS, TOKEN_FAUCET_ADDRESS in .env
+```
+
 ---
 
 ## Demo Accounts & Liquidity Bot

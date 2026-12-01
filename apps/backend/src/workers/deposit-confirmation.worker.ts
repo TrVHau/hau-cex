@@ -70,9 +70,11 @@ export class DepositConfirmationWorker
       1,
       Number(process.env['BLOCKCHAIN_CONFIRMATIONS'] ?? '1') || 1,
     );
+    const chainId = BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
 
     const pendingDeposits = await this.prisma.deposit.findMany({
       where: {
+        chainId,
         status: { in: ['DETECTED', 'CONFIRMING'] },
         txHash: { not: null },
         blockNumber: { not: null },
@@ -110,23 +112,35 @@ export class DepositConfirmationWorker
         continue;
       }
 
-      if (
-        deposit.blockHash &&
-        receipt.blockHash.toLowerCase() !== deposit.blockHash.toLowerCase()
-      ) {
-        await this.markFailed(
-          deposit.id,
-          `Block hash mismatch after reorg: expected=${deposit.blockHash} got=${receipt.blockHash}`,
-        );
-        continue;
-      }
-
+      const canonicalBlockNumber = Number(receipt.blockNumber);
       const confirmations = Math.max(
         1,
-        currentBlock - Number(receipt.blockNumber) + 1,
+        currentBlock - canonicalBlockNumber + 1,
       );
+      const reorged =
+        Boolean(deposit.blockHash) &&
+        receipt.blockHash.toLowerCase() !== deposit.blockHash!.toLowerCase();
 
-      if (confirmations < requiredConfirmations) {
+      if (reorged) {
+        this.logger.warn(
+          `Shallow reorg detected for deposit ${deposit.id}: blockHash changed ${deposit.blockHash} -> ${receipt.blockHash} at block ${canonicalBlockNumber}; resetting confirmation tracking`,
+        );
+        await this.prisma.deposit.update({
+          where: { id: deposit.id },
+          data: {
+            blockNumber: BigInt(canonicalBlockNumber),
+            blockHash: receipt.blockHash,
+            confirmationCount: confirmations,
+            status:
+              confirmations >= requiredConfirmations
+                ? 'CONFIRMING'
+                : 'DETECTED',
+          },
+        });
+        if (confirmations < requiredConfirmations) {
+          continue;
+        }
+      } else if (confirmations < requiredConfirmations) {
         if (confirmations !== deposit.confirmationCount) {
           await this.prisma.deposit.update({
             where: { id: deposit.id },
@@ -134,15 +148,15 @@ export class DepositConfirmationWorker
           });
         }
         continue;
+      } else {
+        await this.prisma.deposit.update({
+          where: { id: deposit.id },
+          data: {
+            confirmationCount: confirmations,
+            status: 'CONFIRMING',
+          },
+        });
       }
-
-      await this.prisma.deposit.update({
-        where: { id: deposit.id },
-        data: {
-          confirmationCount: confirmations,
-          status: 'CONFIRMING',
-        },
-      });
 
       await this.depositCredit.creditDeposit(
         deposit.id,

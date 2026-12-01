@@ -14,6 +14,7 @@ import {
   enqueuePrivateOutboxEvent,
   enqueueWalletSnapshotById,
   formatDecimal,
+  queryLogsChunked,
   ReferenceType,
 } from '../../common';
 import { WalletBalanceService } from './wallet-balance.service';
@@ -119,10 +120,29 @@ export class WithdrawalRelayerService {
         )) as boolean;
 
         if (alreadyProcessed) {
+          const latestBlock = await provider.getBlockNumber();
+          const startEnv = Number(process.env['BLOCKCHAIN_START_BLOCK'] ?? '');
+          const fromBlock =
+            Number.isInteger(startEnv) && startEnv >= 0
+              ? startEnv
+              : Math.max(0, latestBlock - 5000);
+          const chunkSize = Math.max(
+            1,
+            Number(process.env['BLOCKCHAIN_LOG_CHUNK_SIZE'] ?? '500') || 500,
+          );
           const filter = vault.filters.Withdrawn(onChainId);
-          const logs = await vault.queryFilter(filter, 0, 'latest');
+          const logs = await queryLogsChunked(
+            vault,
+            filter,
+            fromBlock,
+            latestBlock,
+            chunkSize,
+          );
           const matched = logs[logs.length - 1];
-          return matched?.transactionHash ?? null;
+          return (
+            (matched as { transactionHash?: string } | undefined)
+              ?.transactionHash ?? null
+          );
         }
 
         const nonce = await signer.getNonce('pending');

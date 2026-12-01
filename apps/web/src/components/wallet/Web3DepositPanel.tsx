@@ -1,9 +1,50 @@
 import { useState } from 'react';
 import { BrowserProvider, Contract, formatUnits, parseUnits, type Eip1193Provider } from 'ethers';
-import { Wallet, Coins, ArrowUpRight, CheckCircle2 } from 'lucide-react';
+import { Wallet, Coins, ArrowUpRight, CheckCircle2, ExternalLink } from 'lucide-react';
 import { Button, Input, Alert } from '../ui';
 import { useI18n } from '../../lib/i18nContext';
 import type { DepositConfig, DepositIntent } from '../../types';
+
+interface NetworkMetadata {
+  name: string;
+  explorerTxPrefix: string | null;
+  addParams?: {
+    chainId: string;
+    chainName: string;
+    nativeCurrency: { name: string; symbol: string; decimals: number };
+    rpcUrls: string[];
+    blockExplorerUrls: string[];
+  };
+}
+
+const EVM_NETWORKS: Record<string, NetworkMetadata> = {
+  '31337': {
+    name: 'Hardhat Local',
+    explorerTxPrefix: null,
+  },
+  '11155111': {
+    name: 'Sepolia Testnet',
+    explorerTxPrefix: 'https://sepolia.etherscan.io/tx/',
+    addParams: {
+      chainId: '0xaa36a7',
+      chainName: 'Ethereum Sepolia',
+      nativeCurrency: { name: 'Sepolia ETH', symbol: 'ETH', decimals: 18 },
+      rpcUrls: ['https://rpc.sepolia.org'],
+      blockExplorerUrls: ['https://sepolia.etherscan.io'],
+    },
+  },
+  '97': {
+    name: 'BSC Testnet',
+    explorerTxPrefix: 'https://testnet.bscscan.com/tx/',
+    addParams: {
+      chainId: '0x61',
+      chainName: 'BNB Smart Chain Testnet',
+      nativeCurrency: { name: 'tBNB', symbol: 'tBNB', decimals: 18 },
+      rpcUrls: ['https://data-seed-prebsc-1-s1.bnbchain.org:8545'],
+      blockExplorerUrls: ['https://testnet.bscscan.com'],
+    },
+  },
+};
 
 const ERC20_ABI = [
   'function balanceOf(address owner) view returns (uint256)',
@@ -42,9 +83,14 @@ export function Web3DepositPanel({
   const [amount, setAmount] = useState('100');
   const [busyAction, setBusyAction] = useState<'connect' | 'faucet' | 'deposit' | null>(null);
   const [txStatus, setTxStatus] = useState<string | null>(null);
+  const [lastTxHash, setLastTxHash] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const targetChainId = intent?.chainId ?? config?.chainId ?? '31337';
+  const networkMeta = EVM_NETWORKS[targetChainId] ?? {
+    name: `Chain #${targetChainId}`,
+    explorerTxPrefix: null,
+  };
   const tokenAddress = intent?.tokenAddress ?? config?.tokenAddress ?? '';
   const vaultAddress = intent?.vaultAddress ?? config?.vaultAddress ?? '';
   const faucetAddress = intent?.faucetAddress ?? config?.faucetAddress ?? '';
@@ -60,10 +106,25 @@ export function Web3DepositPanel({
     const desiredChainNum = Number(targetChainId);
     const network = await provider.getNetwork();
     if (Number(network.chainId) !== desiredChainNum) {
-      await win.ethereum.request({
-        method: 'wallet_switchEthereumChain',
-        params: [{ chainId: `0x${desiredChainNum.toString(16)}` }],
-      });
+      const hexChainId = `0x${desiredChainNum.toString(16)}`;
+      try {
+        await win.ethereum.request({
+          method: 'wallet_switchEthereumChain',
+          params: [{ chainId: hexChainId }],
+        });
+      } catch (switchErr: unknown) {
+        const code =
+          (switchErr as { code?: number; data?: { originalError?: { code?: number } } })?.code ??
+          (switchErr as { data?: { originalError?: { code?: number } } })?.data?.originalError?.code;
+        if (code === 4902 && networkMeta.addParams) {
+          await win.ethereum.request({
+            method: 'wallet_addEthereumChain',
+            params: [networkMeta.addParams],
+          });
+        } else {
+          throw switchErr;
+        }
+      }
     }
     return new BrowserProvider(win.ethereum);
   };
@@ -102,6 +163,7 @@ export function Web3DepositPanel({
     if (!faucetAddress || !tokenAddress) return;
     setErrorMsg(null);
     setTxStatus(null);
+    setLastTxHash(null);
     setBusyAction('faucet');
     try {
       const provider = await getEthProvider();
@@ -111,6 +173,7 @@ export function Web3DepositPanel({
       setTxStatus(t('wallet.web3FaucetPending'));
       const tx = await faucet.claim(tokenAddress);
       await tx.wait();
+      setLastTxHash(tx.hash as string);
       setTxStatus(t('wallet.web3FaucetSuccess', { asset: assetSymbol, tx: tx.hash.slice(0, 12) }));
       await refreshBalance(provider, addr);
     } catch (err) {
@@ -124,6 +187,7 @@ export function Web3DepositPanel({
     if (!intent || !vaultAddress || !tokenAddress) return;
     setErrorMsg(null);
     setTxStatus(null);
+    setLastTxHash(null);
     setBusyAction('deposit');
     try {
       const parsedAmount = parseUnits(amount.trim() || '0', decimals);
@@ -147,6 +211,7 @@ export function Web3DepositPanel({
       setTxStatus(t('wallet.web3Depositing', { amount, asset: assetSymbol }));
       const depositTx = await vault.deposit(tokenAddress, parsedAmount, intent.accountReference);
       await depositTx.wait();
+      setLastTxHash(depositTx.hash as string);
       setTxStatus(t('wallet.web3DepositSuccess', { tx: depositTx.hash.slice(0, 14) }));
       await refreshBalance(provider, addr);
       onDepositSubmitted?.();
@@ -163,6 +228,9 @@ export function Web3DepositPanel({
         <div className="flex items-center gap-1.5 text-[#eaecef] font-semibold">
           <Wallet className="w-3.5 h-3.5 text-[#f5b642]" />
           <span>Web3 Wallet (MetaMask / EVM)</span>
+          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#2b3139] text-[#f5b642]">
+            {networkMeta.name}
+          </span>
         </div>
         <div className="flex items-center gap-2">
           {faucetAddress && connectedAddress && (
@@ -229,9 +297,21 @@ export function Web3DepositPanel({
       )}
 
       {txStatus && (
-        <div className="flex items-center gap-1.5 text-[11px] text-[#0ecb81] bg-[#0ecb81]/10 border border-[#0ecb81]/30 rounded px-2.5 py-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          <span>{txStatus}</span>
+        <div className="flex items-center justify-between gap-2 text-[11px] text-[#0ecb81] bg-[#0ecb81]/10 border border-[#0ecb81]/30 rounded px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{txStatus}</span>
+          </div>
+          {lastTxHash && networkMeta.explorerTxPrefix && (
+            <a
+              href={`${networkMeta.explorerTxPrefix}${lastTxHash}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline shrink-0 hover:text-white"
+            >
+              Explorer <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
         </div>
       )}
 
