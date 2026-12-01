@@ -70,3 +70,118 @@ jobs:
       - run: pnpm --filter @hau-cex/shared-types build
       - run: pnpm --filter @hau-cex/web build
       - run: pnpm --filter @hau-cex/web lint
+
+  e2e:
+    name: Backend E2E (Postgres + Redis + Engine + Worker)
+    needs: [matching-engine, backend]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hau_cex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hau_cex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: services/matching-engine/go.sum
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - name: Build Go Matching Engine
+        working-directory: services/matching-engine
+        run: go build -o /tmp/hau-cex-engine ./cmd/engine
+      - name: Install, Migrate, Seed & Build Backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
+          REDIS_URL: redis://127.0.0.1:6379
+        run: |
+          pnpm install --frozen-lockfile --filter @hau-cex/backend...
+          pnpm --filter @hau-cex/shared-types build
+          pnpm --filter @hau-cex/backend db:generate
+          pnpm --filter @hau-cex/backend exec prisma migrate deploy
+          pnpm --filter @hau-cex/backend db:seed
+          pnpm --filter @hau-cex/backend build
+      - name: Resolve TREASURY_USER_ID from seeded DB
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
+        run: |
+          TREASURY_ID=$(node -e '
+            const path = require("node:path");
+            const pg = require(path.resolve("apps/backend/node_modules/pg"));
+            const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+            pool.query("SELECT id FROM users WHERE email = '\''treasury@haucex.com'\'' LIMIT 1")
+              .then((res) => {
+                if (!res.rows[0]?.id) throw new Error("Seeded treasury user not found");
+                process.stdout.write(res.rows[0].id);
+              })
+              .finally(() => pool.end());
+          ')
+          echo "TREASURY_USER_ID=${TREASURY_ID}" >> "$GITHUB_ENV"
+      - name: Start Matching Engine & Backend Worker
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
+          REDIS_URL: redis://127.0.0.1:6379
+          ENGINE_METRICS_PORT: '9100'
+          JWT_ACCESS_SECRET: ci-e2e-access-secret-key-32-chars-minimum
+          JWT_REFRESH_SECRET: ci-e2e-refresh-secret-key-32-chars-minimum
+          TOTP_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        run: |
+          /tmp/hau-cex-engine > /tmp/engine.log 2>&1 &
+          echo "ENGINE_PID=$!" >> "$GITHUB_ENV"
+          node apps/backend/dist/worker/main-worker.js > /tmp/worker.log 2>&1 &
+          echo "WORKER_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9100/metrics >/dev/null && grep -q "BackendWorker" /tmp/worker.log; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/engine.log /tmp/worker.log
+          exit 1
+      - name: Run Backend E2E Tests
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
+          REDIS_URL: redis://127.0.0.1:6379
+          JWT_ACCESS_SECRET: ci-e2e-access-secret-key-32-chars-minimum
+          JWT_REFRESH_SECRET: ci-e2e-refresh-secret-key-32-chars-minimum
+          JWT_ACCESS_EXPIRES_IN: 15m
+          JWT_REFRESH_EXPIRES_IN: 7d
+          TOTP_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          BCRYPT_SALT_ROUNDS: '10'
+        run: |
+          pnpm --filter @hau-cex/backend exec jest --config ./test/jest-e2e.json --runInBand --verbose
+          cd apps/backend && NODE_PATH="$PWD/node_modules" ./node_modules/.bin/tsx ../../scripts/reconcile.ts --skip-chain
+      - name: Dump Engine & Worker logs on failure
+        if: failure()
+        run: |
+          echo "=== Matching Engine Log ==="
+          cat /tmp/engine.log || true
+          echo "=== Backend Worker Log ==="
+          cat /tmp/worker.log || true
+      - name: Stop background services
+        if: always()
+        run: kill "${WORKER_PID:-}" "${ENGINE_PID:-}" 2>/dev/null || true

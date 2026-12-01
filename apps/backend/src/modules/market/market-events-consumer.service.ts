@@ -6,6 +6,10 @@ import {
   OnApplicationShutdown,
 } from '@nestjs/common';
 import { Redis } from 'ioredis';
+import {
+  closeBlockingStreamClient,
+  getBlockingStreamClient,
+} from '../../common';
 import { MarketGateway } from './market.gateway';
 import {
   MARKET_CONSUMER_GROUP,
@@ -31,21 +35,34 @@ export class MarketEventsConsumerService
   private readonly logger = new Logger(MarketEventsConsumerService.name);
   private running = false;
   private readonly consumerName = `api-fanout-${hostname()}-${process.pid}`;
+  private streamReader?: Redis;
 
   constructor(
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly gateway: MarketGateway,
   ) {}
 
+  private getStreamReader(): Redis {
+    this.streamReader = getBlockingStreamClient(
+      this.redis,
+      this.logger,
+      this.streamReader,
+    );
+    return this.streamReader;
+  }
+
   onApplicationBootstrap(): void {
     this.running = true;
     this.consumeLoop().catch((error) => {
-      this.logger.error('Market events consumer loop failed', error);
+      if (this.running) {
+        this.logger.error('Market events consumer loop failed', error);
+      }
     });
   }
 
   onApplicationShutdown(): void {
     this.running = false;
+    closeBlockingStreamClient(this.streamReader, this.redis);
   }
 
   private async consumeLoop(): Promise<void> {
@@ -78,7 +95,9 @@ export class MarketEventsConsumerService
       try {
         await this.processBatch();
       } catch (error) {
-        this.logger.error('Error reading market events stream', error);
+        if (this.running) {
+          this.logger.error('Error reading market events stream', error);
+        }
       }
 
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -87,7 +106,7 @@ export class MarketEventsConsumerService
 
   private async drainPending(): Promise<void> {
     while (this.running) {
-      const result = (await this.redis.xreadgroup(
+      const result = (await this.getStreamReader().xreadgroup(
         'GROUP',
         MARKET_CONSUMER_GROUP,
         this.consumerName,
@@ -105,7 +124,7 @@ export class MarketEventsConsumerService
   }
 
   private async processBatch(): Promise<void> {
-    const result = (await this.redis.xreadgroup(
+    const result = (await this.getStreamReader().xreadgroup(
       'GROUP',
       MARKET_CONSUMER_GROUP,
       this.consumerName,

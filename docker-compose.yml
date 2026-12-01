@@ -79,7 +79,7 @@ services:
       ENGINE_EVENT_STREAM: ${ENGINE_EVENT_STREAM:-stream:engine:events}
       MARKET_EVENT_STREAM: ${MARKET_EVENT_STREAM:-stream:market:events}
       DEAD_LETTER_STREAM: ${DEAD_LETTER_STREAM:-stream:dead-letter}
-      BLOCKCHAIN_RPC_URL: ${BLOCKCHAIN_RPC_URL:-}
+      BLOCKCHAIN_RPC_URL: ${DOCKER_BLOCKCHAIN_RPC_URL:-${BLOCKCHAIN_RPC_URL:-}}
       BLOCKCHAIN_CHAIN_ID: ${BLOCKCHAIN_CHAIN_ID:-31337}
       BLOCKCHAIN_CONFIRMATIONS: ${BLOCKCHAIN_CONFIRMATIONS:-1}
       EXCHANGE_VAULT_ADDRESS: ${EXCHANGE_VAULT_ADDRESS:-}
@@ -121,7 +121,7 @@ services:
       ENGINE_EVENT_STREAM: ${ENGINE_EVENT_STREAM:-stream:engine:events}
       MARKET_EVENT_STREAM: ${MARKET_EVENT_STREAM:-stream:market:events}
       DEAD_LETTER_STREAM: ${DEAD_LETTER_STREAM:-stream:dead-letter}
-      BLOCKCHAIN_RPC_URL: ${BLOCKCHAIN_RPC_URL:-}
+      BLOCKCHAIN_RPC_URL: ${DOCKER_BLOCKCHAIN_RPC_URL:-${BLOCKCHAIN_RPC_URL:-}}
       BLOCKCHAIN_CHAIN_ID: ${BLOCKCHAIN_CHAIN_ID:-31337}
       BLOCKCHAIN_CONFIRMATIONS: ${BLOCKCHAIN_CONFIRMATIONS:-1}
       EXCHANGE_VAULT_ADDRESS: ${EXCHANGE_VAULT_ADDRESS:-}
@@ -152,18 +152,18 @@ services:
         condition: service_healthy
 
   hardhat-node:
-    image: node:22-alpine
+    image: node:22-slim
     container_name: hau-cex-hardhat
     profiles: ["blockchain"]
     working_dir: /app/contracts
     volumes:
       - .:/app
-    command: ["sh", "-c", "corepack enable && npx hardhat node --hostname 0.0.0.0"]
+    command: ["sh", "-c", "./node_modules/.bin/hardhat node --hostname 0.0.0.0"]
     ports:
       - "8545:8545"
 
   contracts-deploy:
-    image: node:22-alpine
+    image: node:22-slim
     container_name: hau-cex-contracts-deploy
     profiles: ["blockchain"]
     working_dir: /app
@@ -171,15 +171,18 @@ services:
       - .:/app
     environment:
       LOCALHOST_RPC_URL: http://hardhat-node:8545
+      NODE_PATH: /app/apps/backend/node_modules
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
     command:
       [
         "sh",
         "-c",
-        "corepack enable && until node -e \"fetch('http://hardhat-node:8545',{method:'POST',headers:{'content-type':'application/json'},body:'{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"eth_blockNumber\\\",\\\"params\\\":[],\\\"id\\\":1}'}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"; do sleep 2; done && pnpm --dir /app/contracts exec hardhat run scripts/deploy.ts --network localhost && pnpm --dir /app/apps/backend exec tsx ../../scripts/update-asset-contracts.ts --from-deployment localhost",
+        "until node -e \"fetch('http://hardhat-node:8545',{method:'POST',headers:{'content-type':'application/json'},body:'{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"eth_blockNumber\\\",\\\"params\\\":[],\\\"id\\\":1}'}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"; do sleep 2; done && (cd /app/contracts && ./node_modules/.bin/hardhat run scripts/deploy.ts --network localhost) && (cd /app/apps/backend && ./node_modules/.bin/tsx ../../scripts/update-asset-contracts.ts --from-deployment localhost)",
       ]
     depends_on:
       postgres:
+        condition: service_healthy
+      backend-api:
         condition: service_healthy
       hardhat-node:
         condition: service_started

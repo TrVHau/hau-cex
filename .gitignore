@@ -11,3 +11,5 @@ contracts/typechain-types/
 
 apps/backend/src/generated/prisma/
 services/matching-engine/engine
+.pnpm-store/
+contracts/deployments/localhost.json

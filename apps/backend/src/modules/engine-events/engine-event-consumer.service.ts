@@ -22,6 +22,8 @@ import {
 import {
   buildOrderUpdatedPayload,
   buildWalletUpdatedPayload,
+  closeBlockingStreamClient,
+  getBlockingStreamClient,
   ENGINE_EVENTS_STREAM,
   MARKET_EVENTS_STREAM,
   ENGINE_EVENTS_CONSUMER_GROUP,
@@ -37,6 +39,7 @@ export class EngineEventConsumerService
 {
   private readonly logger = new Logger(EngineEventConsumerService.name);
   private running = false;
+  private streamReader?: Redis;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -45,6 +48,15 @@ export class EngineEventConsumerService
     private readonly orderCancellationService: OrderCancellationService,
   ) {}
 
+  private getStreamReader(): Redis {
+    this.streamReader = getBlockingStreamClient(
+      this.redis,
+      this.logger,
+      this.streamReader,
+    );
+    return this.streamReader;
+  }
+
   onApplicationBootstrap(): void {
     this.running = true;
     void this.consumeLoop();
@@ -52,6 +64,7 @@ export class EngineEventConsumerService
 
   onApplicationShutdown(): void {
     this.running = false;
+    closeBlockingStreamClient(this.streamReader, this.redis);
   }
 
   private async consumeLoop(): Promise<void> {
@@ -84,16 +97,18 @@ export class EngineEventConsumerService
       try {
         await this.processBatch();
       } catch (error) {
-        this.logger.error('Engine event consumer error', error);
+        if (this.running) {
+          this.logger.error('Engine event consumer error', error);
+        }
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
 
   private async drainPending(): Promise<void> {
     while (this.running) {
-      const result = (await this.redis.xreadgroup(
+      const result = (await this.getStreamReader().xreadgroup(
         'GROUP',
         CONSUMER_GROUP,
         CONSUMER_NAME,
@@ -122,7 +137,7 @@ export class EngineEventConsumerService
   }
 
   private async processBatch(): Promise<void> {
-    const result = (await this.redis.xreadgroup(
+    const result = (await this.getStreamReader().xreadgroup(
       'GROUP',
       CONSUMER_GROUP,
       CONSUMER_NAME,
