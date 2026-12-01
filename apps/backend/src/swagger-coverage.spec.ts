@@ -1,4 +1,10 @@
 import 'reflect-metadata';
+import { Test } from '@nestjs/testing';
+import {
+  DocumentBuilder,
+  SwaggerModule,
+  type OpenAPIObject,
+} from '@nestjs/swagger';
 import { AppController } from './app.controller';
 import { AdminAssetsController } from './modules/admin/admin-assets.controller';
 import { AdminAuditController } from './modules/admin/admin-audit.controller';
@@ -57,4 +63,44 @@ describe('OpenAPI Swagger Tag Coverage (P4-3B)', () => {
       expect(tags!.length).toBeGreaterThan(0);
     },
   );
+
+  it('generates full OpenAPI document without circular dependency errors or default tags', async () => {
+    const moduleRef = await Test.createTestingModule({ controllers })
+      .useMocker(() => ({}))
+      .compile();
+    const app = moduleRef.createNestApplication();
+    try {
+      const config = new DocumentBuilder()
+        .setTitle('HAU-CEX Test')
+        .setVersion('1.0')
+        .addBearerAuth(
+          { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+          'bearer',
+        )
+        .addApiKey(
+          { type: 'apiKey', in: 'header', name: 'X-API-KEY' },
+          'api-key',
+        )
+        .build();
+      const doc: OpenAPIObject = SwaggerModule.createDocument(app, config);
+      const pathEntries = Object.entries(doc.paths);
+      expect(pathEntries.length).toBeGreaterThan(20);
+
+      for (const [, pathItem] of pathEntries) {
+        const ops = [
+          pathItem.get,
+          pathItem.post,
+          pathItem.put,
+          pathItem.patch,
+          pathItem.delete,
+        ].filter((op) => Boolean(op));
+        for (const op of ops) {
+          expect(op?.tags?.length).toBeGreaterThan(0);
+          expect(op?.tags).not.toContain('default');
+        }
+      }
+    } finally {
+      await app.close();
+    }
+  });
 });

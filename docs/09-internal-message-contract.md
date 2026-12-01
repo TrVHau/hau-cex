@@ -86,11 +86,12 @@ Ví dụ hợp lệ:
 
 ## 5. Engine Commands
 
-MVP command:
+Các command gửi vào `stream:engine:commands`:
 
 ```text
 PlaceOrder
 CancelOrder
+AmendOrder
 OpenMarket
 SuspendMarket
 ```
@@ -99,18 +100,22 @@ SuspendMarket
 
 ## 6. `PlaceOrder` v1
 
-Payload:
+Payload (`type`: `LIMIT | MARKET | STOP_LIMIT`, `timeInForce`: `GTC | IOC | FOK | POST_ONLY`):
 
 ```json
 {
   "tradingPairId": "0197...",
-  "market": "HAU_USDT",
+  "market": "BTC_USDT",
   "orderId": "0197...",
   "userId": "0197...",
   "side": "BUY",
   "type": "LIMIT",
-  "price": "1.000000000000000000",
-  "quantity": "100.000000000000000000",
+  "timeInForce": "GTC",
+  "price": "64000.00",
+  "stopPrice": "",
+  "quantity": "0.10",
+  "maxQuoteBudget": "0",
+  "quoteBudgetMode": false,
   "orderSequence": "1201",
   "createdAt": "2026-07-01T10:30:00.000Z"
 }
@@ -120,8 +125,11 @@ Kết quả:
 
 ```text
 OrderRejected
+OrderTriggerPending
+OrderTriggered
 OrderOpened
 TradeCreated
+OrderCancelled
 OrderBookChanged
 EngineFailed
 ```
@@ -153,6 +161,28 @@ EngineFailed
 ```
 
 MVP chỉ hỗ trợ User cancel Order của chính mình. Admin cancel không thuộc MVP.
+
+---
+
+## 7A. `AmendOrder` v1 (P3-1)
+
+Payload sửa giá hoặc khối lượng lệnh `LIMIT` đang mở:
+
+```json
+{
+  "tradingPairId": "0197...",
+  "market": "BTC_USDT",
+  "orderId": "0197...",
+  "userId": "0197...",
+  "price": "63500.00",
+  "quantity": "0.10",
+  "orderSequence": "1202",
+  "preLockedDelta": "-50.00",
+  "amendedAt": "2026-07-01T10:31:30.000Z"
+}
+```
+
+Kết quả: `OrderAmended` (hoặc `AmendOrderRejected`), kèm `TradeCreated` và `OrderBookChanged` nếu khớp sau amend.
 
 ---
 
@@ -228,11 +258,15 @@ Khi market suspended:
 
 ## 10. Engine Events
 
-MVP Engine Event:
+Các Engine Event đang vận hành:
 
 ```text
 OrderRejected
+OrderTriggerPending
+OrderTriggered
 OrderOpened
+OrderAmended
+AmendOrderRejected
 TradeCreated
 OrderCancelled
 CancelOrderRejected
@@ -599,6 +633,8 @@ Chỉ `TradeSettled` mới được dùng cho:
 - Recent Trades.
 - Last Price.
 - Public `trade.created`.
+
+Sau khi PostgreSQL commit, Backend Worker cũng đẩy Domain Events private qua `stream:market:events` (`partitionKey = userId`) để `MarketEventsConsumerService` broadcast qua Socket.IO (`RedisIoAdapter`) tới room `user:<userId>`: `OrderUpdated` (`order.updated`), `WalletUpdated` (`wallet.updated`), `WithdrawalUpdated` (`withdrawal.updated`), `DepositUpdated` (`deposit.updated`).
 
 ---
 

@@ -1,246 +1,195 @@
 # Hau CEX
 
-A full-stack centralized crypto exchange project built for learning, experimentation, and engineering practice. The system combines a web frontend, NestJS backend, worker services, Go matching engine, PostgreSQL, Redis, and Solidity smart contracts.
+A full-stack spot cryptocurrency exchange simulation built with a NestJS API & Worker architecture, a Go deterministic matching engine, PostgreSQL + Prisma double-entry ledger accounting, Redis Streams + Socket.IO Redis Adapter real-time fanout, Solidity smart contracts (`ExchangeVault` + `TokenFaucet`), and a bilingual (`EN` / `VI`) React trading terminal.
 
-## Overview
-
-Hau CEX is designed to simulate a real trading platform with the following core responsibilities:
-
-- User authentication and account management
-- Wallet and ledger accounting
-- Order placement and cancellation
-- Market status and matching engine integration
-- Event-driven backend communication using Redis streams and outbox patterns
-- Smart contract-based asset and vault logic for a local blockchain environment
-
-This repository follows a monorepo structure to keep the application, engine, and contracts clearly separated while still sharing one deployment and development workflow.
-
-## Tech Stack
-
-- Frontend: React, Vite, TypeScript
-- Backend: NestJS, TypeScript
-- Matching Engine: Go
-- Database: PostgreSQL
-- Cache / Messaging: Redis
-- ORM: Prisma
-- Smart Contracts: Solidity, Hardhat
-- Tooling: pnpm workspaces, Docker Compose
+---
 
 ## Architecture
 
 ```text
-Client Web App
-      |
-      v
-   NestJS API
-      |
-      +--> PostgreSQL
-      +--> Redis Streams / Outbox
-      +--> Worker Services
-               |
-               v
-        Go Matching Engine
-               |
-               +--> Trade/Event Streams
-               +--> Backend Consumer
-
-Smart Contracts
-  +--> Hardhat local blockchain
+React Web App (Vite / Nginx :5173)
+  │ REST (/api/v1) + WebSocket (/ws, Socket.IO + Redis Adapter)
+  ▼
+NestJS API (:3000) ──► OpenAPI Swagger (/api/docs) & Metrics (/api/v1/metrics)
+  │
+  ├──► PostgreSQL (:5432)  Source of truth: Users, Wallets, Immutable Ledger, Orders, Trades, Outbox, AuditLogs
+  │
+  └──► NestJS Worker
+         ├── Outbox Poller ──► stream:engine:commands ──► Go Matching Engine (:9100/metrics)
+         │                                                   │ (Snapshot engine:snapshot:v1 every 500 cmds)
+         ├── Engine Event Consumer ◄── stream:engine:events ◄┘
+         ├── Blockchain Listener & Deposit Confirmation Worker ◄── Hardhat EVM RPC (:8545)
+         └── Withdrawal Relayer (Redis serialized nonce lock) ──► ExchangeVault.sol
 ```
 
-## Key Features
+### Core Guarantees
+- **PostgreSQL-First Financial Truth**: All wallet mutations (`AVAILABLE` / `LOCKED`) are recorded atomically alongside immutable `LedgerEntry` rows and `Idempotency-Key` protection (`SHA-256` payload checks).
+- **Deterministic Matching Engine**: Single-writer goroutine per trading pair, pure fixed-point decimal arithmetic (`no float32/float64`), Price-Time FIFO matching, and Redis snapshot + delta recovery.
+- **Idempotent Async Pipeline**: Transactional Outbox pattern → Redis Streams → consumer-group delivery with `ProcessedEvent` + `engineMatchId` deduplication.
 
-- User registration and login flow
-- Wallet and ledger balance management
-- Limit order creation and cancellation
-- Market lifecycle and trading pair bootstrap
-- Matching engine for order execution
-- Database-first event coordination via outbox pattern
-- Realtime market data integration through event-driven services
-- Solidity contract foundation for token / faucet / vault-style components
+---
+
+## Core Features
+
+### Spot Trading & Matching Engine
+- Order types: **LIMIT**, **MARKET** (quote-budget `BUY` & base-quantity `SELL`), and **STOP_LIMIT** (`TRIGGER_PENDING` trigger queue on `lastTradePrice`).
+- Time-In-Force: **GTC**, **IOC**, **FOK**, and **POST_ONLY**.
+- Live order management: **Amend Order** (`PATCH /api/v1/orders/:orderId`), single cancel, and **Cancel All** (`DELETE /api/v1/orders`).
+- **Self-Trade Prevention (`STP`)**: automatically cancels the resting maker order when `buyerUserId == sellerUserId`.
+- Real candlestick Klines (`GET /api/v1/markets/:symbol/klines`) aggregated from settled trades and rendered via TradingView `lightweight-charts`.
+
+### Authentication & Account Security
+- JWT Access + Refresh tokens with session tracking, rotation, and revocation (`sessions` table).
+- **2FA TOTP (RFC 6238)** encrypted at rest with AES-256-GCM (`TOTP_ENCRYPTION_KEY`) and enforced on sensitive flows when enabled.
+- **API Keys (`X-API-KEY`)** with scoped permissions (`READ`, `TRADE`) and SHA-256 hashed secrets.
+- Redis-backed distributed sliding/fixed-window rate limiting + WebSocket room authorization (`user:<userId>`).
+
+### Wallet, Ledger & Local EVM Blockchain
+- On-chain ERC-20 deposits via **ExchangeVault.sol** + **TokenFaucet.sol** (`DepositModal` + MetaMask Web3 flow) with block confirmation tracking.
+- On-chain withdrawals (`WithdrawalRelayerService` guarded by per-chain Redis nonce locks) + free internal email transfers.
+- Ledger reconciliation utility (`scripts/reconcile.ts`) checking DB invariants (`Wallet == SUM(LedgerEntry)`) and optional on-chain vault reserves.
+
+### Admin Panel & Observability
+- **Admin Control Panel**: Asset CRUD, Trading Pair CRUD & Open/Suspend controls, Withdrawal approval/rejection, System Treasury revenue overview, and immutable `AdminAuditLog` viewer.
+- **OpenAPI / Swagger UI**: Interactive docs across all 20 NestJS controllers at [`/api/docs`](http://localhost:3000/api/docs).
+- **Prometheus Metrics**: NestJS API at `GET /api/v1/metrics` and Go Engine at `:9100/metrics`.
+- **Structured Logging**: JSON log output in Docker/production (`LOG_FORMAT=json`) and `pretty` locally with `AsyncLocalStorage` `requestId` synced with `X-Request-Id`.
+- **Frontend UI**: Responsive dark trading terminal with full **English / Vietnamese (`EN / VI`)** internationalization.
+
+---
 
 ## Repository Structure
 
 ```text
 hau-cex/
 ├─ apps/
-│  ├─ backend/           # NestJS API + worker services
-│  └─ web/               # React frontend application
+│  ├─ backend/                 # NestJS API + Background Worker + Prisma ORM + Unit/E2E tests
+│  └─ web/                     # React + Vite + Tailwind + lightweight-charts frontend
 ├─ services/
-│  └─ matching-engine/   # Go-based matching engine
-├─ contracts/            # Solidity contracts and Hardhat config
-├─ docs/                 # Design docs, architecture, roadmap
+│  └─ matching-engine/         # Go Matching Engine + Redis Streams + Prometheus metrics
+├─ contracts/                  # Solidity ExchangeVault, TokenFaucet, MockERC20 & Hardhat scripts
 ├─ packages/
-│  └─ shared-types/      # Shared types package
-├─ docker-compose.yml    # PostgreSQL + Redis infrastructure
-├─ package.json          # Root workspace scripts
-├─ pnpm-workspace.yaml
-├─ tsconfig.base.json
-├─ README.md
-├─ plan.md
-├─ LICENSE
-└─ ...
+│  └─ shared-types/            # Shared TypeScript contracts & enums across backend/web
+├─ scripts/                    # Demo reset, ledger reconciliation, bot liquidity & setup scripts
+├─ docs/                       # System architecture, DB, API, message contract & roadmap docs
+├─ .github/workflows/ci.yml    # Go, Hardhat, Backend, Web, and full Postgres+Redis+Engine E2E CI
+├─ docker-compose.yml          # Full stack + optional "blockchain" profile
+└─ .env.example                # Environment variable template
 ```
 
-## Prerequisites
-
-Before running the project, make sure you have:
-
-- Node.js 20+
-- pnpm 9+
-- Go 1.22+
-- Docker and Docker Compose
-- PostgreSQL and Redis available locally or via Docker
+---
 
 ## Quick Start
 
-### 1. Install dependencies
+### Prerequisites
+- **Docker** & **Docker Compose** (recommended for full stack)
+- **Node.js 22+**, **pnpm 11+**, **Go 1.24+** (for local host development / tests)
+
+### 1. Configure Environment Variables
 
 ```bash
-pnpm install
+cp .env.example .env
 ```
 
-### 2. Start infrastructure (or full Docker stack)
+Edit `.env` to set non-empty values for `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `TOTP_ENCRYPTION_KEY` (64-char hex key, e.g. `openssl rand -hex 32`), and `TREASURY_USER_ID` (synced with the seeded `treasury@haucex.com` ID).
+
+### 2. Start Full Stack with Docker Compose
+
+Core stack (PostgreSQL, Redis, Matching Engine, Backend API, Backend Worker, Web UI):
 
 ```bash
-# Start all services quickly without rebuilding images (Postgres, Redis, Matching Engine, Backend API, Backend Worker, Web UI)
-pnpm start
-
-# Rebuild images and start (use after modifying code or Dockerfiles)
 pnpm start:build
 ```
 
-Or run the Compose command directly:
+With local Hardhat EVM node & auto-deployed `ExchangeVault` / `TokenFaucet` contracts:
 
 ```bash
-docker compose up -d
+docker compose --profile blockchain up -d --build
 ```
 
-This starts all services defined in [docker-compose.yml](docker-compose.yml):
+> After the first `contracts-deploy` run, check `contracts/deployments/localhost.json` and copy `ExchangeVault` / `TokenFaucet` into `EXCHANGE_VAULT_ADDRESS` / `TOKEN_FAUCET_ADDRESS` in `.env`, then run `docker compose up -d backend-api backend-worker`.
 
-- PostgreSQL (`5432`)
-- Redis (`6379`)
-- Matching Engine (Go)
-- Backend API (`3000`)
-- Backend Worker
-- Frontend Web (`5173`, served via Nginx)
+Default endpoints:
+- **Web App**: http://localhost:5173
+- **Swagger API Docs**: http://localhost:3000/api/docs
+- **Backend Health**: http://localhost:3000/api/v1/health
+- **API Metrics**: http://localhost:3000/api/v1/metrics
+- **Engine Metrics**: http://localhost:9100/metrics
 
-To start only database & Redis infrastructure for local development:
+---
+
+## Demo Accounts & Liquidity Bot
+
+Default seeded accounts (password for all accounts: `123456`):
+
+| Email | Role | Seeded Balances |
+| :--- | :--- | :--- |
+| `alice@haucex.com` | `USER` | `7000` avail / `3000` locked `USDT`, `0.5` `BTC` |
+| `bob@haucex.com` | `USER` | `5000` avail / `1998` locked `USDT`, `0.5` `BTC` |
+| `admin@haucex.com` | `ADMIN` | Platform operator (no trading wallets) |
+| `treasury@haucex.com` | `SYSTEM` | `1000000` `USDT` (collects trading fees) |
+
+Run automated market-maker / taker bots against `BTC_USDT`:
 
 ```bash
-docker compose up -d postgres redis
+pnpm bot:setup   # ensure BTC_USDT is opened and bots funded
+pnpm bot         # run live quoting/matching loop (Ctrl+C to stop)
+pnpm bot:clean   # cancel active bot orders
 ```
 
-### 3. Configure environment variables
-
-Create the required environment variables for the app, for example:
-
-```env
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
-POSTGRES_DB=hau_cex
-POSTGRES_PORT=5432
-REDIS_PORT=6379
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/hau_cex
-REDIS_URL=redis://localhost:6379
-```
-
-### 4. Prepare the database
+Full clean demo reset (re-seeds PostgreSQL and flushes Redis streams, orderbook caches, and `engine:snapshot:v1`):
 
 ```bash
-pnpm db:generate
-pnpm db:migrate
-pnpm db:seed
+bash scripts/reset-demo.sh
 ```
 
-### 5. Run the services
+---
 
-#### Backend API
-
-```bash
-pnpm dev:api
-```
-
-#### Backend Worker
+## Testing, Reconciliation & Verification
 
 ```bash
-pnpm dev:worker
-```
-
-#### Frontend
-
-```bash
-pnpm dev:web
-```
-
-#### Matching Engine
-
-```bash
-pnpm dev:engine
-```
-
-#### Trading Bot (Optional demo liquidity & live trades)
-
-```bash
-pnpm bot          # run Market Maker & Taker bots (Ctrl+C to stop)
-pnpm bot:clean    # cancel all active bot orders
-```
-
-#### Smart contracts
-
-```bash
-pnpm contracts:compile
-pnpm contracts:test
-```
-
-## Useful Scripts
-
-At the workspace root:
-
-```bash
-pnpm build:web
-pnpm build:backend
-pnpm build:api
-pnpm build:worker
-pnpm lint:web
-pnpm lint:backend
-pnpm test:backend
+# 1. Go Matching Engine unit tests
 pnpm test:engine
-pnpm infra:up
-pnpm infra:down
-pnpm db:studio
+
+# 2. Smart Contract compile & Hardhat tests
+pnpm contracts:compile && pnpm contracts:test
+
+# 3. Backend lint, build & unit tests
+pnpm lint:backend && pnpm build:backend && pnpm test:backend
+
+# 4. Web TypeScript build & ESLint
+pnpm build:web && pnpm lint:web
+
+# 5. Backend End-to-End suite (requires running Postgres, Redis, Engine & Worker)
+pnpm test:e2e:backend
+
+# 6. Double-entry financial ledger reconciliation
+cd apps/backend && NODE_PATH="$PWD/node_modules" ./node_modules/.bin/tsx ../../scripts/reconcile.ts --skip-chain
 ```
 
-## Business Flow
+---
 
-1. User submits an order through the API.
-2. Backend validates wallet balance, trading pair status, and order data.
-3. Order is written to the database and an outbox event is created.
-4. Worker publishes the command to the Redis stream.
-5. Matching Engine consumes the command and executes match logic.
-6. Engine emits trade or status events.
-7. Worker updates the database state and ledger entries.
+## Known Limitations
+
+- **Local EVM Relayer Only**: `contracts/` targets a local Hardhat node (`chainId: 31337`) by default with a single hot-wallet signer (`HOT_WALLET_PRIVATE_KEY` / `DEPLOYER_PRIVATE_KEY`) — not hardened with MPC/multisig custody for mainnet funds.
+- **Simulated Market Data**: Default liquidity and candlestick Klines come from internal user/bot settled trades rather than external exchange price feeds.
+- **Rate Limits During Heavy Local Testing**: `POST /auth/login` limits rapid consecutive attempts per IP via Redis (`rl:*`); use `e2e-harness` or wait for window expiry when scripting repeated logins.
+
+---
 
 ## Documentation
 
-Project design and planning documents are located in the [docs](docs) folder:
+Detailed architectural and design specifications live in [docs/](docs):
 
-- [docs/01-overview.md](docs/01-overview.md)
+- [docs/01-overview.md](docs/01-overview.md) & [docs/05-business-rules.md](docs/05-business-rules.md)
 - [docs/06-system-architecture.md](docs/06-system-architecture.md)
 - [docs/07-database-design.md](docs/07-database-design.md)
 - [docs/08-api-design.md](docs/08-api-design.md)
+- [docs/09-internal-message-contract.md](docs/09-internal-message-contract.md)
 - [docs/10-matching-engine-design.md](docs/10-matching-engine-design.md)
 - [docs/11-smart-contract-design.md](docs/11-smart-contract-design.md)
-- [docs/13-implementation-roadmap.md](docs/13-implementation-roadmap.md)
-
-## Project Status
-
-This project is currently in active development and is intended as a practical engineering exercise for building a trading platform from end to end.
+- [docs/12-test-plan.md](docs/12-test-plan.md) & [docs/13-implementation-roadmap.md](docs/13-implementation-roadmap.md)
 
 ## License
 
-This project is intended for learning and internal technical development. See [LICENSE](LICENSE) for details.
-
-## Contributing
-
-Contributions are welcome as long as they align with the project’s learning goals and architecture direction. Please keep the codebase consistent with the established service boundaries and documentation structure.
+Intended for educational and internal engineering practice. See [LICENSE](LICENSE).

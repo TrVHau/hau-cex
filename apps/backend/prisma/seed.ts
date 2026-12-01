@@ -162,7 +162,9 @@ async function main() {
       'stream:engine:commands',
       'stream:engine:events',
       'stream:market:events',
+      'stream:dead-letter',
       'cache:orderbook:BTC_USDT',
+      'engine:snapshot:v1',
     );
     await redis.quit();
   } catch (err) {
