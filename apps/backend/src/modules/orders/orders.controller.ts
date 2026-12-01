@@ -34,6 +34,7 @@ import { UserTradesQueryDto } from './dto/user-trades-query.dto';
 import { OrderQueryService } from './order-query.service';
 import { OrdersService } from './orders.service';
 import { AmendOrderDto } from './dto/amend-order.dto';
+import { CreateOcoOrderDto } from './dto/create-oco-order.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
 @ApiTags('Orders')
 @ApiBearerAuth('bearer')
@@ -64,6 +65,25 @@ export class OrdersController {
       throw new ValidationException('Idempotency-Key header is required');
     }
     return this.ordersService.placeOrder(user.userId, key, dto);
+  }
+
+  @Post('oco')
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'Unique UUID/key preventing duplicate OCO order placement',
+  })
+  @RequireApiPermission(ApiKeyPermission.TRADE)
+  @RateLimit({ limit: 120, windowSeconds: 10, keyBy: 'user' })
+  async placeOcoOrder(
+    @Headers('idempotency-key') key: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateOcoOrderDto,
+  ) {
+    if (!key?.trim()) {
+      throw new ValidationException('Idempotency-Key header is required');
+    }
+    return this.ordersService.placeOcoOrder(user.userId, key, dto);
   }
 
   @Get('active')

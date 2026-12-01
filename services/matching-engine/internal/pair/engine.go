@@ -99,6 +99,28 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 		OrderSeq:          cmd.OrderSequence,
 	}
 
+	if orderType == orderbook.TypeTrailingStop {
+		maxRate := fixed.MustParse("20")
+		if cmd.CallbackRate.Cmp(fixed.Zero()) <= 0 || cmd.CallbackRate.Cmp(maxRate) > 0 {
+			events := []message.EventEnvelope{buildOrderRejected(e, cmd, cmdSeq, "INVALID_CALLBACK_RATE")}
+			e.LastProcessedCmdSeq = cmdSeq
+			e.storeInFlight(cmdSeq, events)
+			return events
+		}
+		incoming.CallbackRate = cmd.CallbackRate
+		incoming.ActivationPrice = cmd.ActivationPrice
+		incoming.TriggerMarketOrder = cmd.Price.Cmp(fixed.Zero()) <= 0
+		if cmd.ActivationPrice.Cmp(fixed.Zero()) <= 0 && e.LastTradePrice.Cmp(fixed.Zero()) > 0 {
+			incoming.TrailingExtremePrice = e.LastTradePrice
+			incoming.StopPrice = incoming.ComputeTrailingStopPrice(e.LastTradePrice)
+		}
+		e.StopOrders = append(e.StopOrders, incoming)
+		events := []message.EventEnvelope{buildOrderTriggerPending(e, incoming, cmdSeq)}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
+	}
+
 	if orderType == orderbook.TypeStopLimit {
 		if cmd.StopPrice.Cmp(fixed.Zero()) <= 0 {
 			events := []message.EventEnvelope{buildOrderRejected(e, cmd, cmdSeq, "INVALID_STOP_PRICE")}
@@ -119,6 +141,110 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 		e.LastProcessedCmdSeq = cmdSeq
 		e.storeInFlight(cmdSeq, events)
 		return events
+	}
+
+	e.LastProcessedCmdSeq = cmdSeq
+	e.storeInFlight(cmdSeq, events)
+	return events
+}
+
+func (e *PairEngine) HandlePlaceOco(cmd message.PlaceOcoCommand, cmdSeq uint64) []message.EventEnvelope {
+	if err := e.validateSeq(cmdSeq); errors.Is(err, ErrDuplicateCommand) {
+		return nil
+	} else if errors.Is(err, ErrSequenceGap) {
+		e.State = StateFailed
+		return []message.EventEnvelope{buildEngineFailed(e, cmdSeq, "COMMAND_SEQUENCE_GAP", fmt.Sprintf("Expected %d got %d", e.LastProcessedCmdSeq+1, cmdSeq))}
+	}
+
+	if e.State != StateReady {
+		return []message.EventEnvelope{
+			buildOrderRejectedByID(e, cmd.LimitOrderID, cmdSeq, "MARKET_NOT_READY"),
+			buildOrderRejectedByID(e, cmd.StopOrderID, cmdSeq, "MARKET_NOT_READY"),
+		}
+	}
+
+	limitTIF := normalizeTIF(cmd.LimitTimeInForce)
+	limitIncoming := &orderbook.Order{
+		OrderID:           cmd.LimitOrderID,
+		UserID:            cmd.UserID,
+		TradingPairID:     cmd.TradingPairID,
+		Side:              cmd.Side,
+		Type:              orderbook.TypeLimit,
+		TimeInForce:       limitTIF,
+		Price:             cmd.LimitPrice,
+		OriginalQuantity:  cmd.Quantity,
+		RemainingQuantity: cmd.Quantity,
+		StepSize:          e.StepSize,
+		OrderSeq:          cmd.LimitOrderSequence,
+		OcoGroupID:        cmd.OcoGroupID,
+		LinkedOrderID:     cmd.StopOrderID,
+	}
+
+	stopIncoming := &orderbook.Order{
+		OrderID:           cmd.StopOrderID,
+		UserID:            cmd.UserID,
+		TradingPairID:     cmd.TradingPairID,
+		Side:              cmd.Side,
+		Type:              orderbook.TypeStopLimit,
+		TimeInForce:       orderbook.TifGTC,
+		Price:             cmd.StopLimitPrice,
+		StopPrice:         cmd.StopPrice,
+		OriginalQuantity:  cmd.Quantity,
+		RemainingQuantity: cmd.Quantity,
+		StepSize:          e.StepSize,
+		OrderSeq:          cmd.StopOrderSequence,
+		OcoGroupID:        cmd.OcoGroupID,
+		LinkedOrderID:     cmd.LimitOrderID,
+	}
+
+	if limitTIF == orderbook.TifPostOnly && matching.WouldCrossOpposite(e.Book, limitIncoming) {
+		events := []message.EventEnvelope{
+			buildOrderRejectedByID(e, cmd.LimitOrderID, cmdSeq, "POST_ONLY_WOULD_TAKE"),
+			buildOrderRejectedByID(e, cmd.StopOrderID, cmdSeq, "POST_ONLY_WOULD_TAKE"),
+		}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
+	}
+
+	result := matching.Match(e.Book, limitIncoming)
+	if result.RejectCode != "" {
+		events := []message.EventEnvelope{
+			buildOrderRejectedByID(e, cmd.LimitOrderID, cmdSeq, result.RejectCode),
+			buildOrderRejectedByID(e, cmd.StopOrderID, cmdSeq, result.RejectCode),
+		}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
+	}
+
+	events := make([]message.EventEnvelope, 0, 10)
+	matchIdx := 0
+	traded := e.appendMatchEvents(&events, limitIncoming, result, cmdSeq, true, &matchIdx)
+	bookChanged := traded || result.IncomingRested || len(result.CancelledOrders) > 0
+
+	if limitIncoming.RemainingQuantity.Cmp(fixed.Zero()) > 0 && result.IncomingRested {
+		stopIncoming.RemainingQuantity = limitIncoming.RemainingQuantity
+		stopIncoming.TriggerDirection = e.resolveTriggerDirection(cmd.Side, cmd.StopPrice)
+		e.StopOrders = append(e.StopOrders, stopIncoming)
+		events = append(events, buildOrderTriggerPending(e, stopIncoming, cmdSeq))
+	} else {
+		events = append(events, buildOrderCancelledByID(
+			e,
+			stopIncoming.OrderID,
+			cmdSeq,
+			stopIncoming.RemainingQuantity,
+			"OCO_PAIRED_FILLED",
+		))
+	}
+
+	if traded {
+		e.cascadeTriggeredStops(&events, &bookChanged, cmdSeq, &matchIdx)
+	}
+
+	if bookChanged {
+		e.LastBookSequence++
+		events = append(events, buildOrderBookChanged(e, cmdSeq))
 	}
 
 	e.LastProcessedCmdSeq = cmdSeq
@@ -150,6 +276,12 @@ func (e *PairEngine) HandleAmendOrder(cmd message.AmendOrderCommand, cmdSeq uint
 	}
 	if cmd.UserID != "" && existing.UserID != cmd.UserID {
 		events := []message.EventEnvelope{buildAmendOrderRejected(e, cmd, cmdSeq, "UNAUTHORIZED")}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
+	}
+	if existing.OcoGroupID != "" {
+		events := []message.EventEnvelope{buildAmendOrderRejected(e, cmd, cmdSeq, "OCO_AMEND_NOT_SUPPORTED")}
 		e.LastProcessedCmdSeq = cmdSeq
 		e.storeInFlight(cmdSeq, events)
 		return events
@@ -246,16 +378,48 @@ func (e *PairEngine) HandleCancelOrder(cmd message.CancelOrderCommand, cmdSeq ui
 
 		events := []message.EventEnvelope{
 			buildOrderCancelled(e, cmd, cmdSeq, cancelledQty),
-			buildOrderBookChanged(e, cmdSeq),
 		}
+		if order.LinkedOrderID != "" {
+			if linkedStop := e.removeStopOrder(order.LinkedOrderID); linkedStop != nil {
+				events = append(events, buildOrderCancelledByID(
+					e,
+					linkedStop.OrderID,
+					cmdSeq,
+					linkedStop.RemainingQuantity,
+					"OCO_CANCELLED",
+				))
+			}
+		}
+		events = append(events, buildOrderBookChanged(e, cmdSeq))
 		e.storeInFlight(cmdSeq, events)
 		return events
 	}
 
 	if stopOrd := e.removeStopOrder(cmd.OrderID); stopOrd != nil {
 		e.LastProcessedCmdSeq = cmdSeq
-		events := []message.EventEnvelope{
-			buildOrderCancelled(e, cmd, cmdSeq, stopOrd.RemainingQuantity),
+		events := make([]message.EventEnvelope, 0, 3)
+		bookChanged := false
+
+		// Cancel paired limit leg first so shared pool lock unlocks in DB before closing stop leg.
+		if stopOrd.LinkedOrderID != "" {
+			if linkedLimit, ok := e.Book.ActiveOrders[stopOrd.LinkedOrderID]; ok {
+				linkedRem := linkedLimit.RemainingQuantity
+				e.Book.RemoveOrder(linkedLimit.OrderID)
+				e.LastBookSequence++
+				bookChanged = true
+				events = append(events, buildOrderCancelledByID(
+					e,
+					linkedLimit.OrderID,
+					cmdSeq,
+					linkedRem,
+					"OCO_CANCELLED",
+				))
+			}
+		}
+
+		events = append(events, buildOrderCancelled(e, cmd, cmdSeq, stopOrd.RemainingQuantity))
+		if bookChanged {
+			events = append(events, buildOrderBookChanged(e, cmdSeq))
 		}
 		e.storeInFlight(cmdSeq, events)
 		return events
@@ -298,11 +462,12 @@ func (e *PairEngine) matchAndCascade(
 
 	events := make([]message.EventEnvelope, 0, len(prefix)+8)
 	events = append(events, prefix...)
-	traded := e.appendMatchEvents(&events, incoming, result, cmdSeq, emitOpened)
+	matchIdx := 0
+	traded := e.appendMatchEvents(&events, incoming, result, cmdSeq, emitOpened, &matchIdx)
 	bookChanged := forceBookChanged || traded || result.IncomingRested || len(result.CancelledOrders) > 0
 
 	if traded {
-		e.cascadeTriggeredStops(&events, &bookChanged, cmdSeq)
+		e.cascadeTriggeredStops(&events, &bookChanged, cmdSeq, &matchIdx)
 	}
 
 	if bookChanged {
@@ -319,6 +484,7 @@ func (e *PairEngine) appendMatchEvents(
 	result matching.MatchResult,
 	cmdSeq uint64,
 	emitOpened bool,
+	matchIdx *int,
 ) bool {
 	for _, cancelled := range result.CancelledOrders {
 		*events = append(*events, buildOrderCancelledByID(
@@ -333,8 +499,41 @@ func (e *PairEngine) appendMatchEvents(
 	for _, trade := range result.Trades {
 		e.LastTradeSequence++
 		e.LastTradePrice = trade.ExecutionPrice
-		engineMatchID := fmt.Sprintf("%s:%d:%d", e.PairID, cmdSeq, trade.MatchIndex)
+		idx := *matchIdx
+		*matchIdx++
+		trade.MatchIndex = idx
+		engineMatchID := fmt.Sprintf("%s:%d:%d", e.PairID, cmdSeq, idx)
 		*events = append(*events, buildTradeCreated(e, incoming.OrderID, incoming.Side, trade, engineMatchID, cmdSeq))
+
+		if linkedStop := e.findStopOrderByLinkedID(trade.RestingOrderId); linkedStop != nil {
+			if trade.RestingRemainingQuantity.Cmp(fixed.Zero()) <= 0 {
+				e.removeStopOrder(linkedStop.OrderID)
+				*events = append(*events, buildOrderCancelledByID(
+					e,
+					linkedStop.OrderID,
+					cmdSeq,
+					linkedStop.RemainingQuantity,
+					"OCO_PAIRED_FILLED",
+				))
+			} else {
+				linkedStop.RemainingQuantity = trade.RestingRemainingQuantity
+			}
+		}
+	}
+
+	if linkedStop := e.findStopOrderByLinkedID(incoming.OrderID); linkedStop != nil {
+		if incoming.RemainingQuantity.Cmp(fixed.Zero()) <= 0 {
+			e.removeStopOrder(linkedStop.OrderID)
+			*events = append(*events, buildOrderCancelledByID(
+				e,
+				linkedStop.OrderID,
+				cmdSeq,
+				linkedStop.RemainingQuantity,
+				"OCO_PAIRED_FILLED",
+			))
+		} else {
+			linkedStop.RemainingQuantity = incoming.RemainingQuantity
+		}
 	}
 
 	if result.IncomingRested && emitOpened {
@@ -352,17 +551,40 @@ func (e *PairEngine) appendMatchEvents(
 	return len(result.Trades) > 0
 }
 
-func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, bookChanged *bool, cmdSeq uint64) {
+func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, bookChanged *bool, cmdSeq uint64, matchIdx *int) {
 	for {
 		stopOrd := e.popTriggeredStopOrder()
 		if stopOrd == nil {
 			return
 		}
 
+		// If OCO stop leg triggers, cancel paired resting limit leg first and sync unfilled quantity.
+		if stopOrd.LinkedOrderID != "" {
+			if linkedLimit, ok := e.Book.ActiveOrders[stopOrd.LinkedOrderID]; ok {
+				stopOrd.RemainingQuantity = linkedLimit.RemainingQuantity
+				e.Book.RemoveOrder(linkedLimit.OrderID)
+				*bookChanged = true
+				*events = append(*events, buildOrderCancelledByID(
+					e,
+					linkedLimit.OrderID,
+					cmdSeq,
+					linkedLimit.RemainingQuantity,
+					"OCO_STOP_TRIGGERED",
+				))
+			}
+		}
+
 		*events = append(*events, buildOrderTriggered(e, stopOrd, e.LastTradePrice, cmdSeq))
-		stopOrd.Type = orderbook.TypeLimit
+		if stopOrd.Type == orderbook.TypeTrailingStop && (stopOrd.TriggerMarketOrder || stopOrd.Price.Cmp(fixed.Zero()) <= 0) {
+			stopOrd.Type = orderbook.TypeMarket
+			stopOrd.TimeInForce = orderbook.TifIOC
+			stopOrd.Price = fixed.Zero()
+		} else {
+			stopOrd.Type = orderbook.TypeLimit
+		}
 		stopOrd.StopPrice = fixed.Zero()
 		stopOrd.TriggerDirection = ""
+		stopOrd.LinkedOrderID = ""
 
 		res := matching.Match(e.Book, stopOrd)
 		if res.RejectCode != "" {
@@ -373,7 +595,7 @@ func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, book
 		if res.IncomingRested || len(res.Trades) > 0 || len(res.CancelledOrders) > 0 {
 			*bookChanged = true
 		}
-		e.appendMatchEvents(events, stopOrd, res, cmdSeq, true)
+		e.appendMatchEvents(events, stopOrd, res, cmdSeq, true, matchIdx)
 	}
 }
 
@@ -403,6 +625,18 @@ func (e *PairEngine) popTriggeredStopOrder() *orderbook.Order {
 	return nil
 }
 
+func (e *PairEngine) findStopOrderByLinkedID(linkedID string) *orderbook.Order {
+	if linkedID == "" {
+		return nil
+	}
+	for _, ord := range e.StopOrders {
+		if ord.LinkedOrderID == linkedID {
+			return ord
+		}
+	}
+	return nil
+}
+
 func (e *PairEngine) removeStopOrder(orderID string) *orderbook.Order {
 	for i, ord := range e.StopOrders {
 		if ord.OrderID == orderID {
@@ -419,6 +653,8 @@ func normalizeOrderType(raw string) orderbook.OrderType {
 		return orderbook.TypeMarket
 	case orderbook.TypeStopLimit:
 		return orderbook.TypeStopLimit
+	case orderbook.TypeTrailingStop:
+		return orderbook.TypeTrailingStop
 	default:
 		return orderbook.TypeLimit
 	}

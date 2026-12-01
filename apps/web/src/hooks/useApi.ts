@@ -4,6 +4,7 @@ import { marketsApi } from '../api/markets';
 import { ordersApi } from '../api/orders';
 import { walletsApi } from '../api/wallets';
 import { depositsApi } from '../api/deposits';
+import { webhooksApi } from '../api/webhooks';
 import { authStore } from '../store/authStore';
 import { generateIdempotencyKey } from '../lib/utils';
 import type {
@@ -13,7 +14,9 @@ import type {
   CreateWithdrawalRequest,
   LedgerBalanceType,
   LedgerEntryType,
+  PlaceOcoOrderRequest,
   PlaceOrderRequest,
+  WebhookEventType,
 } from '../types';
 
 // ─── Markets ───────────────────────────────────────────────────────────────
@@ -125,6 +128,18 @@ export function usePlaceOrder() {
   return useMutation({
     mutationFn: (data: PlaceOrderRequest) =>
       ordersApi.placeOrder(data, generateIdempotencyKey()),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+    },
+  });
+}
+
+export function usePlaceOcoOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: PlaceOcoOrderRequest) =>
+      ordersApi.placeOcoOrder(data, generateIdempotencyKey()),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
@@ -333,4 +348,60 @@ export function useFavoriteMarkets() {
   }, []);
 
   return { favorites, toggleFavorite };
+}
+
+// ─── Webhooks ──────────────────────────────────────────────────────────────
+export function useWebhooks() {
+  return useQuery({
+    queryKey: ['webhooks'],
+    queryFn: () => webhooksApi.list(),
+    enabled: authStore.isLoggedIn(),
+  });
+}
+
+export function useCreateWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { url: string; events: WebhookEventType[]; secret?: string }) =>
+      webhooksApi.create(data),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
+}
+
+export function useUpdateWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: { url?: string; events?: WebhookEventType[]; isActive?: boolean };
+    }) => webhooksApi.update(id, data),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
+}
+
+export function useDeleteWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => webhooksApi.remove(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
+}
+
+export function useTestWebhook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => webhooksApi.testPing(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+  });
 }

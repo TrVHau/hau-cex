@@ -711,3 +711,12 @@ Message ảnh hưởng tài chính không được silently skip.
 - [ ] Settlement dedupe bằng `engineMatchId`.
 - [ ] Consumer ACK sau commit.
 - [ ] Domain event chỉ phát sau commit.
+
+---
+
+## 24. Extension Commands & Events (P4-7)
+
+- **`PlaceOco`** (`stream:engine:commands`): nhận atomic 2 leg (`limitOrderId`, `stopOrderId`, `ocoGroupId`, `limitPrice`, `stopPrice`, `stopLimitPrice`), phát `OrderOpened` cho Limit leg và `OrderTriggerPending` cho Stop leg.
+- **`PlaceOrder` (`TRAILING_STOP`)**: bổ sung `callbackRate`, `activationPrice`; Engine phát `OrderTriggerPending` và khi trigger phát `OrderTriggered` kèm `trailingExtremePrice`.
+- **`OrderCancelled` reason codes mở rộng**: `OCO_PAIRED_FILLED` (Limit fill xong hủy Stop leg), `OCO_PAIRED_CANCELLED` (cancel một leg hủy leg còn lại), `OCO_STOP_TRIGGERED` (Stop leg kích hoạt -> Engine gỡ Limit leg trước khi đưa Stop leg vào sổ).
+- **`NotificationDispatcherConsumer`**: đọc `stream:market:events` với consumer group riêng `notification-dispatcher-group` để gửi webhook/email sau khi DB transaction đã commit.

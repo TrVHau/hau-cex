@@ -29,20 +29,25 @@ type OrderOpenedPayload struct {
 }
 
 type OrderTriggerPendingPayload struct {
-	TradingPairID    string    `json:"tradingPairId"`
-	Market           string    `json:"market"`
-	OrderID          string    `json:"orderId"`
-	StopPrice        string    `json:"stopPrice"`
-	TriggerDirection string    `json:"triggerDirection"`
-	CreatedAt        time.Time `json:"createdAt"`
+	TradingPairID        string    `json:"tradingPairId"`
+	Market               string    `json:"market"`
+	OrderID              string    `json:"orderId"`
+	StopPrice            string    `json:"stopPrice"`
+	TriggerDirection     string    `json:"triggerDirection"`
+	OcoGroupID           string    `json:"ocoGroupId,omitempty"`
+	TrailingExtremePrice string    `json:"trailingExtremePrice,omitempty"`
+	CreatedAt            time.Time `json:"createdAt"`
 }
 
 type OrderTriggeredPayload struct {
-	TradingPairID string    `json:"tradingPairId"`
-	Market        string    `json:"market"`
-	OrderID       string    `json:"orderId"`
-	TriggerPrice  string    `json:"triggerPrice"`
-	TriggeredAt   time.Time `json:"triggeredAt"`
+	TradingPairID        string    `json:"tradingPairId"`
+	Market               string    `json:"market"`
+	OrderID              string    `json:"orderId"`
+	TriggerPrice         string    `json:"triggerPrice"`
+	OcoGroupID           string    `json:"ocoGroupId,omitempty"`
+	SynchronizedQuantity string    `json:"synchronizedQuantity,omitempty"`
+	TrailingExtremePrice string    `json:"trailingExtremePrice,omitempty"`
+	TriggeredAt          time.Time `json:"triggeredAt"`
 }
 
 type OrderAmendedPayload struct {
@@ -174,23 +179,36 @@ func buildOrderRejected(e *PairEngine, cmd message.PlaceOrderCommand, cmdSeq uin
 }
 
 func buildOrderTriggerPending(e *PairEngine, ord *orderbook.Order, cmdSeq uint64) message.EventEnvelope {
+	trailingExtreme := ""
+	if ord.TrailingExtremePrice.Cmp(fixed.Zero()) > 0 {
+		trailingExtreme = ord.TrailingExtremePrice.String()
+	}
 	return envelope(e, "OrderTriggerPending", cmdSeq, OrderTriggerPendingPayload{
-		TradingPairID:    e.PairID,
-		Market:           e.Market,
-		OrderID:          ord.OrderID,
-		StopPrice:        ord.StopPrice.String(),
-		TriggerDirection: string(ord.TriggerDirection),
-		CreatedAt:        time.Now().UTC(),
+		TradingPairID:        e.PairID,
+		Market:               e.Market,
+		OrderID:              ord.OrderID,
+		StopPrice:            ord.StopPrice.String(),
+		TriggerDirection:     string(ord.TriggerDirection),
+		OcoGroupID:           ord.OcoGroupID,
+		TrailingExtremePrice: trailingExtreme,
+		CreatedAt:            time.Now().UTC(),
 	})
 }
 
 func buildOrderTriggered(e *PairEngine, ord *orderbook.Order, triggerPrice fixed.Decimal, cmdSeq uint64) message.EventEnvelope {
+	trailingExtreme := ""
+	if ord.TrailingExtremePrice.Cmp(fixed.Zero()) > 0 {
+		trailingExtreme = ord.TrailingExtremePrice.String()
+	}
 	return envelope(e, "OrderTriggered", cmdSeq, OrderTriggeredPayload{
-		TradingPairID: e.PairID,
-		Market:        e.Market,
-		OrderID:       ord.OrderID,
-		TriggerPrice:  triggerPrice.String(),
-		TriggeredAt:   time.Now().UTC(),
+		TradingPairID:        e.PairID,
+		Market:               e.Market,
+		OrderID:              ord.OrderID,
+		TriggerPrice:         triggerPrice.String(),
+		OcoGroupID:           ord.OcoGroupID,
+		SynchronizedQuantity: ord.RemainingQuantity.String(),
+		TrailingExtremePrice: trailingExtreme,
+		TriggeredAt:          time.Now().UTC(),
 	})
 }
 

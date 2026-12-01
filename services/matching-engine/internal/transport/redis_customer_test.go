@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
@@ -133,5 +134,86 @@ func TestSnapshotBuildAndRestorePreservesOrderBookAndSequences(t *testing.T) {
 	}
 	if restored.lastSnapshotStreamID != "2002-0" {
 		t.Fatalf("expected lastSnapshotStreamID=2002-0, got %s", restored.lastSnapshotStreamID)
+	}
+}
+
+func TestSnapshotBuildAndRestorePreservesOcoAndTrailingStop(t *testing.T) {
+	c := New(nil, nil)
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "3000-0",
+		Values: map[string]any{
+			"messageType":  "OpenMarket",
+			"partitionKey": "pair-1",
+			"commandSeq":   "1",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","stepSize":"0.001"}`,
+		},
+	}); err != nil {
+		t.Fatalf("OpenMarket failed: %v", err)
+	}
+
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "3001-0",
+		Values: map[string]any{
+			"messageType":  "PlaceOco",
+			"partitionKey": "pair-1",
+			"commandSeq":   "2",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","ocoGroupId":"oco-g1","userId":"u1","side":"SELL","quantity":"0.5","limitOrderId":"oco-l1","limitPrice":"70000","limitTimeInForce":"GTC","limitOrderSequence":"1","stopOrderId":"oco-s1","stopPrice":"58000","stopLimitPrice":"57500","stopOrderSequence":"2"}`,
+		},
+	}); err != nil {
+		t.Fatalf("PlaceOco failed: %v", err)
+	}
+
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "3002-0",
+		Values: map[string]any{
+			"messageType":  "PlaceOrder",
+			"partitionKey": "pair-1",
+			"commandSeq":   "3",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","orderId":"trail-1","userId":"u2","side":"SELL","type":"TRAILING_STOP","timeInForce":"GTC","price":"0","quantity":"0.25","callbackRate":"5","activationPrice":"65000","orderSequence":"3"}`,
+		},
+	}); err != nil {
+		t.Fatalf("PlaceOrder TRAILING_STOP failed: %v", err)
+	}
+
+	snap := c.buildSnapshot("3002-0")
+	encoded, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("json.Marshal snapshot failed: %v", err)
+	}
+	var decoded SnapshotDocument
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal snapshot failed: %v", err)
+	}
+
+	restored := New(nil, nil)
+	restored.restoreSnapshot(decoded)
+	eng := restored.engines["pair-1"]
+	if eng == nil {
+		t.Fatalf("expected pair-1 restored")
+	}
+
+	limitOrd, ok := eng.Book.ActiveOrders["oco-l1"]
+	if !ok || limitOrd.OcoGroupID != "oco-g1" || limitOrd.LinkedOrderID != "oco-s1" {
+		t.Fatalf("expected OCO limit leg links preserved, got %+v", limitOrd)
+	}
+
+	var restoredOcoStop, restoredTrail *orderbook.Order
+	for _, s := range eng.StopOrders {
+		if s.OrderID == "oco-s1" {
+			restoredOcoStop = s
+		}
+		if s.OrderID == "trail-1" {
+			restoredTrail = s
+		}
+	}
+	if restoredOcoStop == nil || restoredOcoStop.OcoGroupID != "oco-g1" || restoredOcoStop.LinkedOrderID != "oco-l1" {
+		t.Fatalf("expected OCO stop leg links preserved, got %+v", restoredOcoStop)
+	}
+	if restoredTrail == nil ||
+		restoredTrail.Type != orderbook.TypeTrailingStop ||
+		restoredTrail.CallbackRate.Cmp(fixed.MustParse("5")) != 0 ||
+		restoredTrail.ActivationPrice.Cmp(fixed.MustParse("65000")) != 0 ||
+		!restoredTrail.TriggerMarketOrder {
+		t.Fatalf("expected TRAILING_STOP metadata preserved, got %+v", restoredTrail)
 	}
 }

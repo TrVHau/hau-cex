@@ -52,6 +52,7 @@ enum OrderType {
   LIMIT
   MARKET
   STOP_LIMIT
+  TRAILING_STOP
 
   @@map("order_type")
 }
@@ -172,9 +173,10 @@ model User {
   preference        UserPreference?
   notifications     Notification[]
   apiKeys           ApiKey[]
-  buyerTrades       Trade[]            @relation("BuyerUser")
-  sellerTrades      Trade[]            @relation("SellerUser")
-  adminAuditLogs    AdminAuditLog[]    @relation("AdminAuditActor")
+  buyerTrades          Trade[]               @relation("BuyerUser")
+  sellerTrades         Trade[]               @relation("SellerUser")
+  adminAuditLogs       AdminAuditLog[]       @relation("AdminAuditActor")
+  webhookSubscriptions WebhookSubscription[]
 
   @@map("users")
 }
@@ -324,6 +326,11 @@ model Order {
   price                  Decimal?    @db.Decimal(38, 18)
   stopPrice              Decimal?    @map("stop_price") @db.Decimal(38, 18)
   quoteBudget            Decimal?    @map("quote_budget") @db.Decimal(38, 18)
+  ocoGroupId             String?     @map("oco_group_id") @db.Uuid
+  linkedOrderId          String?     @map("linked_order_id") @db.Uuid
+  callbackRate           Decimal?    @map("callback_rate") @db.Decimal(10, 4)
+  activationPrice        Decimal?    @map("activation_price") @db.Decimal(38, 18)
+  trailingExtremePrice   Decimal?    @map("trailing_extreme_price") @db.Decimal(38, 18)
   quantity               Decimal     @db.Decimal(38, 18)
   filledQuantity         Decimal     @default(0) @map("filled_quantity") @db.Decimal(38, 18)
   remainingQuantity      Decimal     @map("remaining_quantity") @db.Decimal(38, 18)
@@ -349,6 +356,7 @@ model Order {
   @@index([userId, createdAt(sort: Desc)], map: "idx_orders_user_created")
   @@index([tradingPairId, status], map: "idx_orders_pair_status")
   @@index([lockedAssetId], map: "idx_orders_locked_asset_id")
+  @@index([ocoGroupId], map: "idx_orders_oco_group_id")
   @@map("orders")
 }
 
@@ -570,4 +578,37 @@ model AdminAuditLog {
   @@index([createdAt(sort: Desc)], map: "idx_admin_audit_created")
   @@index([adminUserId, createdAt(sort: Desc)], map: "idx_admin_audit_admin")
   @@map("admin_audit_logs")
+}
+
+model WebhookSubscription {
+  id        String   @id(map: "pk_webhook_subscriptions") @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  url       String   @db.VarChar(500)
+  secret    String   @db.VarChar(128)
+  events    String[]
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_webhook_subscriptions_user")
+  deliveries WebhookDelivery[]
+
+  @@index([userId, isActive], map: "idx_webhook_subscriptions_user_active")
+  @@map("webhook_subscriptions")
+}
+
+model WebhookDelivery {
+  id             String   @id(map: "pk_webhook_deliveries") @default(uuid(7)) @db.Uuid
+  subscriptionId String   @map("subscription_id") @db.Uuid
+  eventType      String   @map("event_type") @db.VarChar(60)
+  payload        Json     @db.JsonB
+  statusCode     Int?     @map("status_code")
+  attemptCount   Int      @default(1) @map("attempt_count")
+  lastError      String?  @map("last_error")
+  deliveredAt    DateTime @default(now()) @map("delivered_at") @db.Timestamptz(6)
+
+  subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade, map: "fk_webhook_deliveries_sub")
+
+  @@index([subscriptionId, deliveredAt(sort: Desc)], map: "idx_webhook_deliveries_sub_delivered")
+  @@map("webhook_deliveries")
 }

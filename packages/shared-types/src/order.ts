@@ -16,6 +16,25 @@ export interface CreateOrderRequestDto {
   stopPrice?: string;
   quantity?: string;
   quoteAmount?: string;
+  callbackRate?: string;
+  activationPrice?: string;
+}
+
+export interface CreateOcoOrderRequestDto {
+  symbol: string;
+  side: OrderSide;
+  quantity: string;
+  limitPrice: string;
+  stopPrice: string;
+  stopLimitPrice: string;
+  timeInForce?: TimeInForce;
+}
+
+export interface OcoOrderResponseDto {
+  ocoGroupId: string;
+  limitOrderId: string;
+  stopOrderId: string;
+  status: string;
 }
 
 export interface AmendOrderRequestDto {
@@ -34,6 +53,11 @@ export interface OrderResponseDto {
   price: string | null;
   stopPrice?: string | null;
   quoteBudget?: string | null;
+  ocoGroupId?: string | null;
+  linkedOrderId?: string | null;
+  callbackRate?: string | null;
+  activationPrice?: string | null;
+  trailingExtremePrice?: string | null;
   quantity: string;
   filledQuantity: string;
   remainingQuantity: string;

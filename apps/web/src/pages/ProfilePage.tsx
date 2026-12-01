@@ -24,6 +24,7 @@ import { ApiKeysPanel } from '../components/profile/ApiKeysPanel';
 import { SecurityTab } from '../components/profile/SecurityTab';
 import { AccountInfoTab } from '../components/profile/AccountInfoTab';
 import { NotificationsTab, SystemPreferencesTab } from '../components/profile/PreferencesTabs';
+import { WebhooksPanel } from '../components/profile/WebhooksPanel';
 import { ChangePasswordModal } from '../components/profile/ChangePasswordModal';
 import { EditProfileModal } from '../components/profile/EditProfileModal';
 import type { UserPreferences } from '../types';
@@ -194,11 +195,14 @@ export function ProfilePage() {
           )}
 
           {activeTab === 'NOTIF' && (
-            <NotificationsTab
-              preferences={preferences}
-              savedMsg={prefsSavedMsg}
-              onSavePref={savePrefPatch}
-            />
+            <div className="space-y-5">
+              <NotificationsTab
+                preferences={preferences}
+                savedMsg={prefsSavedMsg}
+                onSavePref={savePrefPatch}
+              />
+              <WebhooksPanel />
+            </div>
           )}
 
           {activeTab === 'PREF' && (

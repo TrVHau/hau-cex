@@ -333,6 +333,13 @@ func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, 
 		}
 		events = engine.HandlePlaceOrder(command, commandSeq)
 
+	case "PlaceOco":
+		var command message.PlaceOcoCommand
+		if err := json.Unmarshal([]byte(payload), &command); err != nil {
+			return nil, fmt.Errorf("unmarshal PlaceOco: %w", err)
+		}
+		events = engine.HandlePlaceOco(command, commandSeq)
+
 	case "CancelOrder":
 		var command message.CancelOrderCommand
 		if err := json.Unmarshal([]byte(payload), &command); err != nil {

@@ -61,6 +61,8 @@ export interface OrderTriggerPendingPayload {
   orderId: string;
   stopPrice: string;
   triggerDirection: string;
+  ocoGroupId?: string;
+  trailingExtremePrice?: string;
   createdAt: string;
 }
 
@@ -69,6 +71,9 @@ export interface OrderTriggeredPayload {
   market: string;
   orderId: string;
   triggerPrice: string;
+  ocoGroupId?: string;
+  synchronizedQuantity?: string;
+  trailingExtremePrice?: string;
   triggeredAt: string;
 }
 

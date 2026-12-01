@@ -20,6 +20,7 @@ export interface CancelOrderRow {
   trading_pair_id: string;
   status: string;
   market: string;
+  oco_group_id?: string | null;
 }
 
 export interface OrderTradeItem {

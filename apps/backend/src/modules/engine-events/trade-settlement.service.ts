@@ -90,6 +90,8 @@ export class TradeSettlementService implements OnModuleInit {
           userId: true,
           status: true,
           price: true,
+          ocoGroupId: true,
+          linkedOrderId: true,
           filledQuantity: true,
           remainingQuantity: true,
           remainingLockedAmount: true,
@@ -101,6 +103,8 @@ export class TradeSettlementService implements OnModuleInit {
           id: true,
           userId: true,
           status: true,
+          ocoGroupId: true,
+          linkedOrderId: true,
           filledQuantity: true,
           remainingQuantity: true,
         },
@@ -198,6 +202,33 @@ export class TradeSettlementService implements OnModuleInit {
       await tx.order.update({
         where: { id: update.id },
         data: update.data,
+      });
+    }
+
+    if (
+      buyOrder.ocoGroupId &&
+      buyOrder.linkedOrderId &&
+      buyNewRemaining.gt(0)
+    ) {
+      await tx.order.updateMany({
+        where: {
+          id: buyOrder.linkedOrderId,
+          status: OrderStatus.TRIGGER_PENDING,
+        },
+        data: { remainingQuantity: buyNewRemaining },
+      });
+    }
+    if (
+      sellOrder.ocoGroupId &&
+      sellOrder.linkedOrderId &&
+      sellNewRemaining.gt(0)
+    ) {
+      await tx.order.updateMany({
+        where: {
+          id: sellOrder.linkedOrderId,
+          status: OrderStatus.TRIGGER_PENDING,
+        },
+        data: { remainingQuantity: sellNewRemaining },
       });
     }
 

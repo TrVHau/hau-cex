@@ -2,8 +2,10 @@ import apiClient from './client';
 import type {
   AmendOrderRequest,
   CursorPaginatedResponse,
+  OcoOrderResponse,
   Order,
   OrderTrade,
+  PlaceOcoOrderRequest,
   PlaceOrderRequest,
 } from '../types';
 
@@ -18,6 +20,11 @@ export interface RawOrderResponse {
   price: string | null;
   stopPrice?: string | null;
   quoteBudget?: string | null;
+  ocoGroupId?: string | null;
+  linkedOrderId?: string | null;
+  callbackRate?: string | null;
+  activationPrice?: string | null;
+  trailingExtremePrice?: string | null;
   quantity: string;
   filledQuantity?: string;
   filledQty?: string;
@@ -47,6 +54,20 @@ export function normalizeOrder(raw: RawOrderResponse | Record<string, unknown>):
     quoteBudget:
       r.quoteBudget !== undefined && r.quoteBudget !== null
         ? String(r.quoteBudget)
+        : null,
+    ocoGroupId: r.ocoGroupId ?? null,
+    linkedOrderId: r.linkedOrderId ?? null,
+    callbackRate:
+      r.callbackRate !== undefined && r.callbackRate !== null
+        ? String(r.callbackRate)
+        : null,
+    activationPrice:
+      r.activationPrice !== undefined && r.activationPrice !== null
+        ? String(r.activationPrice)
+        : null,
+    trailingExtremePrice:
+      r.trailingExtremePrice !== undefined && r.trailingExtremePrice !== null
+        ? String(r.trailingExtremePrice)
         : null,
     quantity: String(r.quantity ?? '0'),
     filledQty: String(r.filledQty ?? r.filledQuantity ?? '0'),
@@ -132,6 +153,16 @@ export const ordersApi = {
       headers: { 'Idempotency-Key': idempotencyKey },
     });
     return normalizeOrder(res.data);
+  },
+
+  async placeOcoOrder(
+    data: PlaceOcoOrderRequest,
+    idempotencyKey: string,
+  ): Promise<OcoOrderResponse> {
+    const res = await apiClient.post<OcoOrderResponse>('/orders/oco', data, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+    return res.data;
   },
 
   async cancelOrder(orderId: string): Promise<void> {

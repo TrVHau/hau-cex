@@ -41,6 +41,11 @@ export function buildOrderUpdatedPayload(order: {
   status: string;
   price: Prisma.Decimal | null;
   stopPrice: Prisma.Decimal | null;
+  ocoGroupId?: string | null;
+  linkedOrderId?: string | null;
+  callbackRate?: Prisma.Decimal | null;
+  activationPrice?: Prisma.Decimal | null;
+  trailingExtremePrice?: Prisma.Decimal | null;
   quantity: Prisma.Decimal;
   filledQuantity: Prisma.Decimal;
   remainingQuantity: Prisma.Decimal;
@@ -57,6 +62,11 @@ export function buildOrderUpdatedPayload(order: {
     status: order.status,
     price: formatDecimal(order.price),
     stopPrice: formatDecimal(order.stopPrice),
+    ocoGroupId: order.ocoGroupId ?? null,
+    linkedOrderId: order.linkedOrderId ?? null,
+    callbackRate: order.callbackRate ? formatDecimal(order.callbackRate) : null,
+    activationPrice: formatDecimal(order.activationPrice ?? null),
+    trailingExtremePrice: formatDecimal(order.trailingExtremePrice ?? null),
     quantity: formatDecimal(order.quantity),
     filledQuantity: formatDecimal(order.filledQuantity),
     remainingQuantity: formatDecimal(order.remainingQuantity),

@@ -272,12 +272,12 @@ describe('Phase 11 — E2E Trading Scenarios', () => {
       await resetTradingState(ctx);
     });
 
-    it('Alice SELL A@49000, Alice SELL B@50000, Bob BUY 0.15@50000 → A fully matched first, B partial', async () => {
+    it('Alice SELL A@49000, Alice SELL B@50000, Bob BUY 0.08@50000 → A fully matched first, B partial', async () => {
       const sellA = await placeOrder(ctx.app, ctx.aliceToken, {
         symbol: BTC_USDT,
         side: 'SELL',
         price: '49000',
-        quantity: '0.1',
+        quantity: '0.05',
       });
       await waitOrderStatus(ctx.app, ctx.aliceToken, sellA.orderId, 'OPEN');
 
@@ -285,7 +285,7 @@ describe('Phase 11 — E2E Trading Scenarios', () => {
         symbol: BTC_USDT,
         side: 'SELL',
         price: '50000',
-        quantity: '0.1',
+        quantity: '0.05',
       });
       await waitOrderStatus(ctx.app, ctx.aliceToken, sellB.orderId, 'OPEN');
 
@@ -293,7 +293,7 @@ describe('Phase 11 — E2E Trading Scenarios', () => {
         symbol: BTC_USDT,
         side: 'BUY',
         price: '50000',
-        quantity: '0.15',
+        quantity: '0.08',
       });
 
       await waitOrderStatus(ctx.app, ctx.bobToken, buyC.orderId, 'FILLED');
@@ -313,8 +313,8 @@ describe('Phase 11 — E2E Trading Scenarios', () => {
         'PARTIALLY_FILLED',
       );
       expect(bFinal.status).toBe('PARTIALLY_FILLED');
-      expect(parseFloat(bFinal.filledQuantity)).toBeCloseTo(0.05, 5);
-      expect(parseFloat(bFinal.remainingQuantity)).toBeCloseTo(0.05, 5);
+      expect(parseFloat(bFinal.filledQuantity)).toBeCloseTo(0.03, 5);
+      expect(parseFloat(bFinal.remainingQuantity)).toBeCloseTo(0.02, 5);
     });
   });
 
@@ -325,7 +325,7 @@ describe('Phase 11 — E2E Trading Scenarios', () => {
       await resetTradingState(ctx);
     });
 
-    it('Alice SELL first, Bob SELL second (same price) — buyer gets Alice first (FIFO)', async () => {
+    it('Alice SELL first, Bob SELL second (same price) — Bob BUY gets Alice first (FIFO)', async () => {
       const sellA = await placeOrder(ctx.app, ctx.aliceToken, {
         symbol: BTC_USDT,
         side: 'SELL',
@@ -342,7 +342,7 @@ describe('Phase 11 — E2E Trading Scenarios', () => {
       });
       await waitOrderStatus(ctx.app, ctx.bobToken, sellB.orderId, 'OPEN');
 
-      const buyOrder = await placeOrder(ctx.app, ctx.aliceToken, {
+      const buyOrder = await placeOrder(ctx.app, ctx.bobToken, {
         symbol: BTC_USDT,
         side: 'BUY',
         price: '50000',
@@ -351,7 +351,7 @@ describe('Phase 11 — E2E Trading Scenarios', () => {
 
       await waitOrderStatus(
         ctx.app,
-        ctx.aliceToken,
+        ctx.bobToken,
         buyOrder.orderId,
         'FILLED',
       );

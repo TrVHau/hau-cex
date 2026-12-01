@@ -32,16 +32,17 @@ NestJS API (:3000) ──► OpenAPI Swagger (/api/docs) & Metrics (/api/v1/metr
 ## Core Features
 
 ### Spot Trading & Matching Engine
-- Order types: **LIMIT**, **MARKET** (quote-budget `BUY` & base-quantity `SELL`), and **STOP_LIMIT** (`TRIGGER_PENDING` trigger queue on `lastTradePrice`).
+- Order types: **LIMIT**, **MARKET** (quote-budget `BUY` & base-quantity `SELL`), **STOP_LIMIT**, **TRAILING_STOP** (`callbackRate` 0–20% + optional `activationPrice`), and atomic **OCO** (`POST /api/v1/orders/oco` with single-pool wallet lock).
 - Time-In-Force: **GTC**, **IOC**, **FOK**, and **POST_ONLY**.
 - Live order management: **Amend Order** (`PATCH /api/v1/orders/:orderId`), single cancel, and **Cancel All** (`DELETE /api/v1/orders`).
 - **Self-Trade Prevention (`STP`)**: automatically cancels the resting maker order when `buyerUserId == sellerUserId`.
 - Real candlestick Klines (`GET /api/v1/markets/:symbol/klines`) aggregated from settled trades and rendered via TradingView `lightweight-charts`.
 
-### Authentication & Account Security
+### Authentication, Security & Notifications
 - JWT Access + Refresh tokens with session tracking, rotation, and revocation (`sessions` table).
 - **2FA TOTP (RFC 6238)** encrypted at rest with AES-256-GCM (`TOTP_ENCRYPTION_KEY`) and enforced on sensitive flows when enabled.
 - **API Keys (`X-API-KEY`)** with scoped permissions (`READ`, `TRADE`) and SHA-256 hashed secrets.
+- **Outbound Webhooks & Email Alerts**: User-managed HMAC-SHA256 webhooks (`/api/v1/webhooks` with SSRF URL validation, `X-HauCex-Signature`, and retry delivery logs) plus optional SMTP email notifications (`SMTP_HOST`, tested locally via Mailpit).
 - Redis-backed distributed sliding/fixed-window rate limiting + WebSocket room authorization (`user:<userId>`).
 
 ### Wallet, Ledger & Local EVM Blockchain
@@ -116,12 +117,13 @@ Default endpoints:
 - **API Metrics**: http://localhost:3000/api/v1/metrics
 - **Engine Metrics**: http://localhost:9100/metrics
 
-Start the optional monitoring stack (**Prometheus** + **Grafana** with auto-provisioned `HAU-CEX Overview` dashboard):
+Start the optional monitoring & local SMTP stack (**Prometheus** + **Grafana** + **Mailpit**):
 
 ```bash
 docker compose --profile monitoring up -d
 # Prometheus: http://localhost:9090
 # Grafana:    http://localhost:3001 (admin / admin, or anonymous viewer)
+# Mailpit UI: http://localhost:8025 (set SMTP_HOST=mailpit in .env to capture emails)
 ```
 
 Deploy & operate on a **Public EVM Testnet** (Ethereum Sepolia `11155111` or BSC Testnet `97`):

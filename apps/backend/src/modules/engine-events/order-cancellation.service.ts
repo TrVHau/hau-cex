@@ -28,7 +28,19 @@ export class OrderCancellationService {
         id: payload.orderId,
         status: OrderStatus.PENDING,
       },
-      data: { status: OrderStatus.TRIGGER_PENDING },
+      data: {
+        status: OrderStatus.TRIGGER_PENDING,
+        ...(payload.trailingExtremePrice
+          ? {
+              ...(payload.stopPrice
+                ? { stopPrice: new Prisma.Decimal(payload.stopPrice) }
+                : {}),
+              trailingExtremePrice: new Prisma.Decimal(
+                payload.trailingExtremePrice,
+              ),
+            }
+          : {}),
+      },
     });
   }
 
@@ -41,7 +53,26 @@ export class OrderCancellationService {
         id: payload.orderId,
         status: { in: [OrderStatus.PENDING, OrderStatus.TRIGGER_PENDING] },
       },
-      data: { status: OrderStatus.OPEN },
+      data: {
+        status: OrderStatus.OPEN,
+        ...(payload.trailingExtremePrice
+          ? {
+              ...(payload.triggerPrice
+                ? { stopPrice: new Prisma.Decimal(payload.triggerPrice) }
+                : {}),
+              trailingExtremePrice: new Prisma.Decimal(
+                payload.trailingExtremePrice,
+              ),
+            }
+          : {}),
+        ...(payload.ocoGroupId && payload.synchronizedQuantity
+          ? {
+              remainingQuantity: new Prisma.Decimal(
+                payload.synchronizedQuantity,
+              ),
+            }
+          : {}),
+      },
     });
   }
 
@@ -49,6 +80,10 @@ export class OrderCancellationService {
     payload: OrderCancelledPayload,
     tx: PrismaTx,
   ): Promise<void> {
+    if (payload.reasonCode === 'OCO_STOP_TRIGGERED') {
+      await this.transferOcoLockOnTrigger(payload.orderId, tx);
+      return;
+    }
     const terminalStatus =
       payload.reasonCode === 'MARKET_BUDGET_SPENT'
         ? OrderStatus.FILLED
@@ -58,6 +93,74 @@ export class OrderCancellationService {
       terminalStatus,
       tx,
       payload.reasonCode,
+    );
+  }
+
+  private async transferOcoLockOnTrigger(
+    limitOrderId: string,
+    tx: PrismaTx,
+  ): Promise<void> {
+    const target = await tx.order.findUnique({
+      where: { id: limitOrderId },
+      select: { id: true, linkedOrderId: true },
+    });
+    if (!target?.linkedOrderId) {
+      await this.unlockAndCloseOrder(
+        limitOrderId,
+        OrderStatus.CANCELLED,
+        tx,
+        'OCO_STOP_TRIGGERED',
+      );
+      return;
+    }
+
+    const idsToLock = [target.id, target.linkedOrderId].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    await tx.$queryRaw`
+      SELECT id FROM orders
+      WHERE id IN (${Prisma.join(idsToLock.map((id) => Prisma.sql`${id}::uuid`))})
+      ORDER BY id ASC
+      FOR UPDATE
+    `;
+
+    const limitOrder = await tx.order.findUniqueOrThrow({
+      where: { id: limitOrderId },
+      select: {
+        id: true,
+        status: true,
+        remainingLockedAmount: true,
+      },
+    });
+    if (
+      limitOrder.status === OrderStatus.FILLED ||
+      limitOrder.status === OrderStatus.CANCELLED ||
+      limitOrder.status === OrderStatus.REJECTED
+    ) {
+      return;
+    }
+
+    const transferAmount = limitOrder.remainingLockedAmount;
+    await tx.order.update({
+      where: { id: limitOrder.id },
+      data: {
+        status: OrderStatus.CANCELLED,
+        remainingLockedAmount: new Prisma.Decimal(0),
+      },
+    });
+
+    if (transferAmount.greaterThan(0)) {
+      await tx.order.update({
+        where: { id: target.linkedOrderId },
+        data: {
+          lockedAmount: { increment: transferAmount },
+          remainingLockedAmount: { increment: transferAmount },
+        },
+      });
+    }
+
+    this.logger.log(
+      `OCO stop triggered: cancelled limit=${limitOrder.id} and transferred lock ${transferAmount.toString()} -> stop=${target.linkedOrderId}`,
     );
   }
 

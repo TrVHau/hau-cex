@@ -22,6 +22,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { DepositsModule } from './modules/deposits/deposits.module';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MetricsService } from './modules/metrics/metrics.service';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 
 @Injectable()
 class HttpMetricsMiddleware implements NestMiddleware {
@@ -63,6 +64,7 @@ class HttpMetricsMiddleware implements NestMiddleware {
     MarketModule,
     AdminModule,
     DepositsModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [

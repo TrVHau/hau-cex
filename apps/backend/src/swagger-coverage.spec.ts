@@ -20,6 +20,7 @@ import { AuthController } from './modules/auth/auth.controller';
 import { DepositsController } from './modules/deposits/deposits.controller';
 import { MarketController } from './modules/market/market.controller';
 import { MetricsController } from './modules/metrics/metrics.controller';
+import { WebhooksController } from './modules/notifications/webhooks.controller';
 import { OrdersController } from './modules/orders/orders.controller';
 import { LedgerController } from './modules/wallets/ledger.controller';
 import { WalletTransfersController } from './modules/wallets/wallet-transfers.controller';
@@ -50,6 +51,7 @@ describe('OpenAPI Swagger Tag Coverage (P4-3B)', () => {
     AuthController,
     AuthSessionsController,
     WalletTransfersController,
+    WebhooksController,
   ];
 
   it.each(controllers)(

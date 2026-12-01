@@ -237,6 +237,13 @@ export class OrderQueryService {
       price: formatDecimal(order.price),
       stopPrice: formatDecimal(order.stopPrice),
       quoteBudget: formatDecimal(order.quoteBudget),
+      ocoGroupId: order.ocoGroupId ?? null,
+      linkedOrderId: order.linkedOrderId ?? null,
+      callbackRate: order.callbackRate
+        ? formatDecimal(order.callbackRate)
+        : null,
+      activationPrice: formatDecimal(order.activationPrice ?? null),
+      trailingExtremePrice: formatDecimal(order.trailingExtremePrice ?? null),
       quantity: formatDecimal(order.quantity),
       filledQuantity: formatDecimal(order.filledQuantity),
       remainingQuantity: formatDecimal(order.remainingQuantity),

@@ -35,6 +35,7 @@ export const OrderType = {
   LIMIT: 'LIMIT',
   MARKET: 'MARKET',
   STOP_LIMIT: 'STOP_LIMIT',
+  TRAILING_STOP: 'TRAILING_STOP',
 } as const;
 export type OrderType = (typeof OrderType)[keyof typeof OrderType];
 

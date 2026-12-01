@@ -3,6 +3,7 @@ import { Redis } from 'ioredis';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { CreateOcoOrderDto } from './dto/create-oco-order.dto';
 import { AmendOrderDto } from './dto/amend-order.dto';
 import {
   AssetStatus,
@@ -15,6 +16,7 @@ import {
 } from '../../generated/prisma';
 import {
   ENGINE_COMMANDS_STREAM,
+  hashOcoOrderPayload,
   hashOrderPayload,
   IdempotencyConflictException,
   MarketNotFoundException,
@@ -123,27 +125,7 @@ export class OrdersService {
     return { price, qty };
   }
 
-  // đặt lệnh (LIMIT, MARKET & STOP_LIMIT)
-  async placeOrder(
-    userId: string,
-    idempotencyKey: string,
-    dto: CreateOrderDto,
-  ) {
-    const orderId = uuidv7();
-    const normalizedSymbol = dto.symbol.trim().toUpperCase();
-    const isMarket = dto.type === OrderType.MARKET;
-    const isStopLimit = dto.type === OrderType.STOP_LIMIT;
-    const isBuy = dto.side === OrderSide.BUY;
-    const timeInForce =
-      dto.timeInForce ?? (isMarket ? TimeInForce.IOC : TimeInForce.GTC);
-
-    if (isMarket && timeInForce === TimeInForce.POST_ONLY) {
-      throw new ValidationException(
-        'POST_ONLY time-in-force is only allowed for LIMIT orders',
-      );
-    }
-
-    // Đọc sổ lệnh hiện có ở Redis ngoài transaction để ước lượng slippage/liquidity cho lệnh MARKET
+  private async validatePairReady(normalizedSymbol: string) {
     const pairMeta = await this.prismaService.tradingPair.findUnique({
       where: { symbol: normalizedSymbol },
       include: {
@@ -182,9 +164,40 @@ export class OrdersService {
       );
     }
 
-    const cachedBook = isMarket
-      ? await this.getCachedOrderBook(pairMeta.id, pairMeta.symbol)
-      : null;
+    return pairMeta;
+  }
+
+  // đặt lệnh (LIMIT, MARKET, STOP_LIMIT & TRAILING_STOP)
+  async placeOrder(
+    userId: string,
+    idempotencyKey: string,
+    dto: CreateOrderDto,
+  ) {
+    const orderId = uuidv7();
+    const normalizedSymbol = dto.symbol.trim().toUpperCase();
+    const isMarket = dto.type === OrderType.MARKET;
+    const isStopLimit = dto.type === OrderType.STOP_LIMIT;
+    const isTrailingStop = dto.type === OrderType.TRAILING_STOP;
+    const isBuy = dto.side === OrderSide.BUY;
+    const timeInForce =
+      dto.timeInForce ?? (isMarket ? TimeInForce.IOC : TimeInForce.GTC);
+
+    if (isMarket && timeInForce === TimeInForce.POST_ONLY) {
+      throw new ValidationException(
+        'POST_ONLY time-in-force is only allowed for LIMIT orders',
+      );
+    }
+    if (isTrailingStop && timeInForce !== TimeInForce.GTC) {
+      throw new ValidationException(
+        'TRAILING_STOP orders only support GTC timeInForce',
+      );
+    }
+
+    const pairMeta = await this.validatePairReady(normalizedSymbol);
+    const cachedBook =
+      isMarket || isTrailingStop
+        ? await this.getCachedOrderBook(pairMeta.id, pairMeta.symbol)
+        : null;
 
     return this.prismaService.$transaction(
       async (tx) => {
@@ -195,17 +208,126 @@ export class OrdersService {
           isStopLimit && dto.stopPrice
             ? new Prisma.Decimal(dto.stopPrice)
             : null;
+        const callbackRate =
+          isTrailingStop && dto.callbackRate
+            ? new Prisma.Decimal(dto.callbackRate)
+            : null;
+        const activationPrice =
+          isTrailingStop && dto.activationPrice
+            ? new Prisma.Decimal(dto.activationPrice)
+            : null;
         const rawQty = dto.quantity ? new Prisma.Decimal(dto.quantity) : null;
         const rawQuoteAmount = dto.quoteAmount
           ? new Prisma.Decimal(dto.quoteAmount)
           : null;
-        const quoteBudgetMode = Boolean(isMarket && isBuy && rawQuoteAmount);
+        let quoteBudgetMode = Boolean(isMarket && isBuy && rawQuoteAmount);
 
         let quantity: Prisma.Decimal;
         let lockedAmount: Prisma.Decimal;
         let quoteBudget: Prisma.Decimal | null = null;
 
-        if (!isMarket) {
+        if (isTrailingStop) {
+          if (!callbackRate || callbackRate.lte(0) || callbackRate.gt(20)) {
+            throw new ValidationException(
+              'Callback rate must be > 0 and <= 20 (%) for TRAILING_STOP orders',
+            );
+          }
+          if (activationPrice) {
+            if (activationPrice.lte(0)) {
+              throw new ValidationException(
+                'Activation price must be greater than zero',
+              );
+            }
+            if (!activationPrice.mod(pair.tickSize).isZero()) {
+              throw new ValidationException(
+                `Activation price must be a multiple of tick size (${pair.tickSize.toString()})`,
+              );
+            }
+          }
+
+          if (!isBuy) {
+            if (!rawQty || rawQty.lte(0)) {
+              throw new ValidationException(
+                'Quantity must be greater than zero',
+              );
+            }
+            if (!rawQty.mod(pair.stepSize).isZero()) {
+              throw new ValidationException(
+                `Quantity must be a multiple of step size (${pair.stepSize.toString()})`,
+              );
+            }
+            if (rawQty.lt(pair.minQuantity)) {
+              throw new ValidationException(
+                `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
+              );
+            }
+            if (limitPrice) {
+              this.validateLimitConstraints(limitPrice, rawQty, pair);
+            }
+            quantity = rawQty;
+            lockedAmount = rawQty;
+          } else if (limitPrice) {
+            const validated = this.validateLimitConstraints(
+              limitPrice,
+              rawQty,
+              pair,
+            );
+            quantity = validated.qty;
+            lockedAmount = validated.price.mul(quantity);
+          } else if (rawQuoteAmount) {
+            if (rawQuoteAmount.lte(0)) {
+              throw new ValidationException(
+                'Quote amount must be greater than zero',
+              );
+            }
+            if (rawQuoteAmount.lt(pair.minNotional)) {
+              throw new ValidationException(
+                `Order notional must be at least min notional (${pair.minNotional.toString()})`,
+              );
+            }
+            const asks = cachedBook?.asks ?? [];
+            let refPrice: Prisma.Decimal | null =
+              activationPrice ??
+              (asks.length > 0 ? new Prisma.Decimal(asks[0][0]) : null);
+            if (!refPrice) {
+              const lastTrade = await tx.trade.findFirst({
+                where: { tradingPairId: pair.id, settledAt: { not: null } },
+                orderBy: { matchedAt: 'desc' },
+                select: { executionPrice: true },
+              });
+              refPrice = lastTrade?.executionPrice ?? null;
+            }
+            if (!refPrice || refPrice.lte(0)) {
+              throw new ValidationException(
+                `No reference market price available for ${pair.symbol}`,
+              );
+            }
+            const floorPrice = Prisma.Decimal.max(
+              refPrice.mul('0.5'),
+              pair.tickSize,
+            );
+            const upperQty = this.floorToStep(
+              rawQuoteAmount.div(floorPrice),
+              pair.stepSize,
+            );
+            if (upperQty.lt(pair.minQuantity)) {
+              throw new ValidationException(
+                `Budget too small for min quantity (${pair.minQuantity.toString()})`,
+              );
+            }
+            quoteBudgetMode = true;
+            quantity = upperQty;
+            quoteBudget = rawQuoteAmount.toDecimalPlaces(
+              18,
+              Prisma.Decimal.ROUND_DOWN,
+            );
+            lockedAmount = quoteBudget;
+          } else {
+            throw new ValidationException(
+              'BUY TRAILING_STOP requires either quoteAmount or limit price + quantity',
+            );
+          }
+        } else if (!isMarket) {
           if (isStopLimit && !stopPrice) {
             throw new ValidationException(
               'Stop price is required for STOP_LIMIT orders',
@@ -403,6 +525,8 @@ export class OrdersService {
           rawQuoteAmount,
           timeInForce,
           stopPrice,
+          callbackRate,
+          activationPrice,
         );
 
         if (existing) {
@@ -446,7 +570,9 @@ export class OrdersService {
           ? PrismaOrderType.MARKET
           : isStopLimit
             ? PrismaOrderType.STOP_LIMIT
-            : PrismaOrderType.LIMIT;
+            : isTrailingStop
+              ? PrismaOrderType.TRAILING_STOP
+              : PrismaOrderType.LIMIT;
 
         const order = await tx.order.create({
           data: {
@@ -460,6 +586,8 @@ export class OrdersService {
             price: limitPrice,
             stopPrice,
             quoteBudget,
+            callbackRate,
+            activationPrice,
             quantity,
             filledQuantity: new Prisma.Decimal(0),
             remainingQuantity: quantity,
@@ -490,10 +618,22 @@ export class OrdersService {
               orderId: order.id,
               userId,
               side: dto.side,
-              type: isMarket ? 'MARKET' : isStopLimit ? 'STOP_LIMIT' : 'LIMIT',
+              type: isMarket
+                ? 'MARKET'
+                : isStopLimit
+                  ? 'STOP_LIMIT'
+                  : isTrailingStop
+                    ? 'TRAILING_STOP'
+                    : 'LIMIT',
               timeInForce,
               price: (limitPrice ?? new Prisma.Decimal(0)).toFixed(18),
               ...(stopPrice ? { stopPrice: stopPrice.toFixed(18) } : {}),
+              ...(callbackRate
+                ? { callbackRate: callbackRate.toFixed(4) }
+                : {}),
+              ...(activationPrice
+                ? { activationPrice: activationPrice.toFixed(18) }
+                : {}),
               quantity: quantity.toFixed(18),
               maxQuoteBudget: (quoteBudget ?? new Prisma.Decimal(0)).toFixed(
                 18,
@@ -506,6 +646,199 @@ export class OrdersService {
         });
 
         return { orderId: order.id, status: order.status };
+      },
+      { timeout: 10_000 },
+    );
+  }
+
+  async placeOcoOrder(
+    userId: string,
+    idempotencyKey: string,
+    dto: CreateOcoOrderDto,
+  ) {
+    const normalizedSymbol = dto.symbol.trim().toUpperCase();
+    const pairMeta = await this.validatePairReady(normalizedSymbol);
+    const isBuy = dto.side === OrderSide.BUY;
+    const limitTIF = dto.timeInForce ?? TimeInForce.GTC;
+
+    return this.prismaService.$transaction(
+      async (tx) => {
+        const quantity = new Prisma.Decimal(dto.quantity);
+        const limitPrice = new Prisma.Decimal(dto.limitPrice);
+        const stopPrice = new Prisma.Decimal(dto.stopPrice);
+        const stopLimitPrice = new Prisma.Decimal(dto.stopLimitPrice);
+
+        this.validateLimitConstraints(limitPrice, quantity, pairMeta);
+        this.validateLimitConstraints(
+          stopLimitPrice,
+          quantity,
+          pairMeta,
+          stopPrice,
+        );
+
+        if (!isBuy && limitPrice.lte(stopPrice)) {
+          throw new ValidationException(
+            'SELL OCO requires limitPrice > stopPrice',
+          );
+        }
+        if (isBuy && limitPrice.gte(stopPrice)) {
+          throw new ValidationException(
+            'BUY OCO requires limitPrice < stopPrice',
+          );
+        }
+
+        const payloadHash = hashOcoOrderPayload(
+          normalizedSymbol,
+          dto.side.toString(),
+          quantity,
+          limitPrice,
+          stopPrice,
+          stopLimitPrice,
+          limitTIF,
+        );
+
+        const existing = await tx.order.findUnique({
+          where: {
+            userId_idempotencyKey: {
+              userId,
+              idempotencyKey,
+            },
+          },
+        });
+        if (existing) {
+          if (existing.idempotencyPayloadHash !== payloadHash) {
+            throw new IdempotencyConflictException();
+          }
+          return {
+            ocoGroupId: existing.ocoGroupId ?? existing.id,
+            limitOrderId: existing.id,
+            stopOrderId: existing.linkedOrderId ?? '',
+            status: existing.status,
+          };
+        }
+
+        const ocoGroupId = uuidv7();
+        const limitOrderId = uuidv7();
+        const stopOrderId = uuidv7();
+        const lockedAssetId = isBuy
+          ? pairMeta.quoteAssetId
+          : pairMeta.baseAssetId;
+        const totalLockedAmount = isBuy
+          ? Prisma.Decimal.max(limitPrice, stopLimitPrice).mul(quantity)
+          : quantity;
+
+        const wallet = await tx.wallet.findUnique({
+          where: {
+            userId_assetId: {
+              userId,
+              assetId: lockedAssetId,
+            },
+          },
+          select: { id: true },
+        });
+        if (!wallet) {
+          throw new WalletNotFoundException(
+            `user ${userId} and asset ${lockedAssetId}`,
+          );
+        }
+
+        await this.walletBalanceService.moveAvailableToLocked(tx, {
+          walletId: wallet.id,
+          amount: totalLockedAmount,
+          operationId: ocoGroupId,
+          referenceType: ReferenceType.ORDER,
+          referenceId: limitOrderId,
+        });
+
+        const limitOrderSeq = await nextOrderSequence(tx, pairMeta.id);
+        const stopOrderSeq = await nextOrderSequence(tx, pairMeta.id);
+
+        await tx.order.create({
+          data: {
+            id: limitOrderId,
+            userId,
+            tradingPairId: pairMeta.id,
+            side: dto.side,
+            type: PrismaOrderType.LIMIT,
+            timeInForce: limitTIF,
+            status: OrderStatus.PENDING,
+            price: limitPrice,
+            ocoGroupId,
+            linkedOrderId: stopOrderId,
+            quantity,
+            filledQuantity: new Prisma.Decimal(0),
+            remainingQuantity: quantity,
+            lockedAssetId,
+            lockedAmount: totalLockedAmount,
+            remainingLockedAmount: totalLockedAmount,
+            orderSequence: limitOrderSeq,
+            idempotencyKey,
+            idempotencyPayloadHash: payloadHash,
+          },
+        });
+
+        await tx.order.create({
+          data: {
+            id: stopOrderId,
+            userId,
+            tradingPairId: pairMeta.id,
+            side: dto.side,
+            type: PrismaOrderType.STOP_LIMIT,
+            timeInForce: TimeInForce.GTC,
+            status: OrderStatus.PENDING,
+            price: stopLimitPrice,
+            stopPrice,
+            ocoGroupId,
+            linkedOrderId: limitOrderId,
+            quantity,
+            filledQuantity: new Prisma.Decimal(0),
+            remainingQuantity: quantity,
+            lockedAssetId,
+            lockedAmount: new Prisma.Decimal(0),
+            remainingLockedAmount: new Prisma.Decimal(0),
+            orderSequence: stopOrderSeq,
+            idempotencyKey: `${idempotencyKey}:stop`,
+            idempotencyPayloadHash: payloadHash,
+          },
+        });
+
+        const cmdSeq = await nextCommandSequence(tx, pairMeta.id);
+        await tx.outboxEvent.create({
+          data: {
+            messageId: uuidv7(),
+            version: 1,
+            correlationId: ocoGroupId,
+            streamName: ENGINE_COMMANDS_STREAM,
+            messageType: 'PlaceOco',
+            partitionKey: pairMeta.id,
+            commandSequence: cmdSeq,
+            occurredAt: new Date(),
+            payload: {
+              tradingPairId: pairMeta.id,
+              market: pairMeta.symbol,
+              ocoGroupId,
+              userId,
+              side: dto.side,
+              quantity: quantity.toFixed(18),
+              limitOrderId,
+              limitPrice: limitPrice.toFixed(18),
+              limitTimeInForce: limitTIF,
+              limitOrderSequence: limitOrderSeq.toString(),
+              stopOrderId,
+              stopPrice: stopPrice.toFixed(18),
+              stopLimitPrice: stopLimitPrice.toFixed(18),
+              stopOrderSequence: stopOrderSeq.toString(),
+              createdAt: new Date().toISOString(),
+            },
+          },
+        });
+
+        return {
+          ocoGroupId,
+          limitOrderId,
+          stopOrderId,
+          status: OrderStatus.PENDING,
+        };
       },
       { timeout: 10_000 },
     );
@@ -577,7 +910,7 @@ export class OrdersService {
       async (tx: PrismaTx) => {
         const rows = normalizedSymbol
           ? await tx.$queryRaw<CancelOrderRow[]>`
-              SELECT o.id, o.user_id, o.status, o.trading_pair_id, tp.symbol as market
+              SELECT o.id, o.user_id, o.status, o.trading_pair_id, o.oco_group_id, tp.symbol as market
               FROM orders o
               JOIN trading_pairs tp ON tp.id = o.trading_pair_id
               WHERE o.user_id = ${userId}::uuid
@@ -587,7 +920,7 @@ export class OrdersService {
               FOR UPDATE OF o
             `
           : await tx.$queryRaw<CancelOrderRow[]>`
-              SELECT o.id, o.user_id, o.status, o.trading_pair_id, tp.symbol as market
+              SELECT o.id, o.user_id, o.status, o.trading_pair_id, o.oco_group_id, tp.symbol as market
               FROM orders o
               JOIN trading_pairs tp ON tp.id = o.trading_pair_id
               WHERE o.user_id = ${userId}::uuid
@@ -607,7 +940,12 @@ export class OrdersService {
           data: { status: OrderStatus.CANCEL_PENDING },
         });
 
+        const cancelledOcoGroups = new Set<string>();
         for (const row of rows) {
+          if (row.oco_group_id) {
+            if (cancelledOcoGroups.has(row.oco_group_id)) continue;
+            cancelledOcoGroups.add(row.oco_group_id);
+          }
           const cmdSeq = await nextCommandSequence(tx, row.trading_pair_id);
           await tx.outboxEvent.create({
             data: {
@@ -683,11 +1021,12 @@ export class OrdersService {
       }
       if (
         order.type !== PrismaOrderType.LIMIT ||
+        Boolean(order.ocoGroupId) ||
         (order.status !== OrderStatus.OPEN &&
           order.status !== OrderStatus.PARTIALLY_FILLED)
       ) {
         throw new ValidationException(
-          'Only active LIMIT orders (OPEN or PARTIALLY_FILLED) can be amended',
+          'Only standalone active LIMIT orders (OPEN or PARTIALLY_FILLED) can be amended',
         );
       }
 

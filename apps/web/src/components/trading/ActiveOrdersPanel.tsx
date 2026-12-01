@@ -174,6 +174,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
             o.status === 'PARTIALLY_FILLED';
           const canAmend =
             o.type === 'LIMIT' &&
+            !o.ocoGroupId &&
             (o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED');
           let total = '—';
           let filledPct = '0%';
@@ -206,6 +207,16 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
               </td>
               <td className="py-2.5 px-3 text-[#eaecef] font-sans">
                 <span>{o.type}</span>
+                {o.ocoGroupId && (
+                  <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-purple-500/20 text-purple-300">
+                    OCO
+                  </span>
+                )}
+                {o.type === 'TRAILING_STOP' && o.callbackRate && (
+                  <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-[#f5b642]/15 text-[#f5b642]">
+                    {o.callbackRate}%
+                  </span>
+                )}
                 {o.type !== 'MARKET' && o.timeInForce && (
                   <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
                     {o.timeInForce}

@@ -20,6 +20,7 @@ import {
   amendOrder,
   bootstrapE2eContext,
   cancelAllOrders,
+  cancelOrder,
   type E2eContext,
   FEE_RATE,
   getOrder,
@@ -490,8 +491,26 @@ describe('P2 & P3 — Advanced Trading, WebSocket & Admin E2E', () => {
 
       await waitFor(
         async () =>
-          orderEvents.some((e) => e['orderId'] === order.orderId) &&
-          walletEvents.length >= 1,
+          orderEvents.some(
+            (e) => e['orderId'] === order.orderId && e['status'] === 'OPEN',
+          ),
+        10_000,
+      );
+
+      await cancelOrder(ctx.app, ctx.aliceToken, order.orderId);
+      await waitOrderStatus(
+        ctx.app,
+        ctx.aliceToken,
+        order.orderId,
+        'CANCELLED',
+      );
+
+      await waitFor(
+        async () =>
+          orderEvents.some(
+            (e) =>
+              e['orderId'] === order.orderId && e['status'] === 'CANCELLED',
+          ) && walletEvents.length >= 1,
         10_000,
       );
       expect(

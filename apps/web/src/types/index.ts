@@ -153,6 +153,11 @@ export interface Order {
   price: string | null;
   stopPrice?: string | null;
   quoteBudget?: string | null;
+  ocoGroupId?: string | null;
+  linkedOrderId?: string | null;
+  callbackRate?: string | null;
+  activationPrice?: string | null;
+  trailingExtremePrice?: string | null;
   quantity: string;
   filledQty: string;
   remainingQty: string;
@@ -169,6 +174,53 @@ export interface PlaceOrderRequest {
   stopPrice?: string;
   quantity?: string;
   quoteAmount?: string;
+  callbackRate?: string;
+  activationPrice?: string;
+}
+
+export interface PlaceOcoOrderRequest {
+  symbol: string;
+  side: OrderSide;
+  quantity: string;
+  limitPrice: string;
+  stopPrice: string;
+  stopLimitPrice: string;
+  timeInForce?: 'GTC' | 'POST_ONLY';
+}
+
+export interface OcoOrderResponse {
+  ocoGroupId: string;
+  limitOrderId: string;
+  stopOrderId: string;
+  status: OrderStatus;
+}
+
+export type WebhookEventType =
+  | 'ORDER_FILLED'
+  | 'ORDER_CANCELLED'
+  | 'DEPOSIT_CREDITED'
+  | 'WITHDRAWAL_COMPLETED'
+  | 'WITHDRAWAL_FAILED';
+
+export interface WebhookDelivery {
+  id: string;
+  eventType: string;
+  statusCode: number | null;
+  attemptCount: number;
+  lastError: string | null;
+  deliveredAt: string;
+}
+
+export interface WebhookSubscription {
+  id: string;
+  url: string;
+  secretMasked: string;
+  secret?: string;
+  events: WebhookEventType[];
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  recentDeliveries?: WebhookDelivery[];
 }
 
 export interface AmendOrderRequest {

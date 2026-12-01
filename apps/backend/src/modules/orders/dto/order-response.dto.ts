@@ -11,6 +11,11 @@ export type OrderResponseDto = {
   price: string | null;
   stopPrice: string | null;
   quoteBudget: string | null;
+  ocoGroupId: string | null;
+  linkedOrderId: string | null;
+  callbackRate: string | null;
+  activationPrice: string | null;
+  trailingExtremePrice: string | null;
   quantity: string;
   filledQuantity: string;
   remainingQuantity: string;

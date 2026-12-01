@@ -10,6 +10,7 @@ type CommandType string
 const (
 	CommandOpenMarket    CommandType = "OpenMarket"
 	CommandPlaceOrder    CommandType = "PlaceOrder"
+	CommandPlaceOco      CommandType = "PlaceOco"
 	CommandCancelOrder   CommandType = "CancelOrder"
 	CommandAmendOrder    CommandType = "AmendOrder"
 	CommandSuspendMarket CommandType = "SuspendMarket"
@@ -50,12 +51,36 @@ type PlaceOrderCommand struct {
 	Quantity        fixed.Decimal  `json:"quantity"`
 	MaxQuoteBudget  fixed.Decimal  `json:"maxQuoteBudget"`
 	QuoteBudgetMode bool           `json:"quoteBudgetMode"`
+	CallbackRate    fixed.Decimal  `json:"callbackRate,omitempty"`
+	ActivationPrice fixed.Decimal  `json:"activationPrice,omitempty"`
 	OrderSequence   uint64         `json:"orderSequence,string"`
 	CreatedAt       string         `json:"createdAt"`
 }
 
 func (c *PlaceOrderCommand) CommandType() CommandType {
 	return CommandPlaceOrder
+}
+
+type PlaceOcoCommand struct {
+	TradingPairID      string         `json:"tradingPairId"`
+	Market             string         `json:"market"`
+	OcoGroupID         string         `json:"ocoGroupId"`
+	UserID             string         `json:"userId"`
+	Side               orderbook.Side `json:"side"`
+	Quantity           fixed.Decimal  `json:"quantity"`
+	LimitOrderID       string         `json:"limitOrderId"`
+	LimitPrice         fixed.Decimal  `json:"limitPrice"`
+	LimitTimeInForce   string         `json:"limitTimeInForce,omitempty"`
+	LimitOrderSequence uint64         `json:"limitOrderSequence,string"`
+	StopOrderID        string         `json:"stopOrderId"`
+	StopPrice          fixed.Decimal  `json:"stopPrice"`
+	StopLimitPrice     fixed.Decimal  `json:"stopLimitPrice"`
+	StopOrderSequence  uint64         `json:"stopOrderSequence,string"`
+	CreatedAt          string         `json:"createdAt"`
+}
+
+func (c *PlaceOcoCommand) CommandType() CommandType {
+	return CommandPlaceOco
 }
 
 type CancelOrderCommand struct {

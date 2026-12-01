@@ -664,3 +664,13 @@ Integration:
 - [ ] Duplicate command không mutate lại.
 - [ ] Sequence gap phát `EngineFailed(COMMAND_SEQUENCE_GAP)`.
 - [ ] Unit test matching đủ các case chính.
+
+---
+
+## 19. OCO & Trailing Stop Rules (P4-7)
+
+- **OCO**: Hai leg được gắn `OcoGroupID` + `LinkedOrderID`. Partial fill trên Limit leg tự động đồng bộ `RemainingQuantity` cho Stop leg đang chờ (`SynchronizedQuantity` trên `TradeCreated` hoặc event sync). Khi Limit leg khớp hết -> hủy Stop leg (`OCO_PAIRED_FILLED`). Khi Stop leg kích hoạt -> Engine gỡ Limit leg khỏi book trước (`OCO_STOP_TRIGGERED`), nhờ đó Backend chuyển lock nội bộ sang Stop leg mà không cần nhân đôi ký quỹ.
+- **Trailing Stop (`TypeTrailingStop`)**:
+  - `SELL`: theo dõi đỉnh cao nhất `TrailingExtremePrice`; sau khi qua `ActivationPrice` (nếu có), mỗi trade mới cao hơn sẽ nâng đỉnh và đẩy `StopPrice = peak * (1 - callbackRate / 100)`. Nếu `lastPrice <= StopPrice`, lệnh kích hoạt.
+  - `BUY`: theo dõi đáy thấp nhất `TrailingExtremePrice`; nếu `lastPrice >= lowest * (1 + callbackRate / 100)`, lệnh kích hoạt.
+- **Snapshot JSON Recovery**: Các trường `ocoGroupId`, `linkedOrderId`, `callbackRate`, `activationPrice`, `trailingExtremePrice`, `triggerMarketOrder` được serialize cùng `StopOrders` và `ActiveOrders` trong `engine:snapshot:v1`.

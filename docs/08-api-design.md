@@ -544,3 +544,39 @@ API hoàn thành khi:
 5. User xem order history và trade history được.
 6. Admin lock/unlock user, bật/tắt asset, open/suspend market được.
 7. WebSocket chỉ phát event sau transaction commit.
+
+---
+
+## 16. Advanced Orders & Webhooks (P4-7)
+
+### Place OCO Order (`One-Cancels-the-Other`)
+
+```http
+POST /api/v1/orders/oco
+```
+
+- Tạo đồng thời 1 `LIMIT` leg (`OPEN`) + 1 `STOP_LIMIT` leg (`TRIGGER_PENDING`) chung `ocoGroupId`, khóa quỹ 1 lần (`max(limitPrice, stopLimitPrice) * quantity` cho `BUY`, `quantity` cho `SELL`).
+- Rule giá: `SELL` yêu cầu `limitPrice > stopPrice`; `BUY` yêu cầu `limitPrice < stopPrice`.
+- OCO order không hỗ trợ `PATCH /orders/:orderId` (`amend`); cancel một trong hai leg sẽ tự động hủy leg còn lại.
+
+### Place Trailing Stop Order
+
+```http
+POST /api/v1/orders
+```
+
+- `type: "TRAILING_STOP"`, `timeInForce: "GTC"`, `callbackRate` trong `(0, 20]` (%), tùy chọn `activationPrice`, tùy chọn `price` (nếu bỏ trống sẽ kích hoạt thành `MARKET`, `BUY` dùng `quoteAmount`).
+
+### Outbound Notification Webhooks (`HMAC-SHA256`)
+
+```http
+GET    /api/v1/webhooks
+POST   /api/v1/webhooks
+PATCH  /api/v1/webhooks/:webhookId
+DELETE /api/v1/webhooks/:webhookId
+GET    /api/v1/webhooks/:webhookId/deliveries
+POST   /api/v1/webhooks/:webhookId/test
+```
+
+- Chữ ký gửi đi ở header `X-HauCex-Signature: sha256=<hex(HMAC_SHA256(secret, timestamp + "." + rawBody))>` kèm `X-HauCex-Timestamp` và `X-HauCex-Event`.
+- Bảo vệ SSRF mặc định chặn localhost/private IP trừ khi `WEBHOOK_ALLOW_PRIVATE_URLS=true`.
