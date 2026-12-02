@@ -20,9 +20,4 @@ export const depositsApi = {
     });
     return Array.isArray(res.data) ? res.data : [];
   },
-
-  async getDepositById(depositId: string): Promise<DepositIntent> {
-    const res = await apiClient.get<DepositIntent>(`/deposits/${depositId}`);
-    return res.data;
-  },
 };

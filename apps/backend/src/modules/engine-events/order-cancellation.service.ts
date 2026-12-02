@@ -191,34 +191,45 @@ export class OrderCancellationService {
     );
   }
 
+  private isTerminalStatus(status: OrderStatus): boolean {
+    return (
+      status === OrderStatus.FILLED ||
+      status === OrderStatus.CANCELLED ||
+      status === OrderStatus.REJECTED
+    );
+  }
+
+  private async lockOrderForUpdate<TSelect extends Prisma.OrderSelect>(
+    tx: PrismaTx,
+    orderId: string,
+    select: TSelect,
+  ) {
+    await tx.$queryRaw`
+      SELECT id FROM orders
+      WHERE id = ${orderId}::uuid
+      FOR UPDATE
+    `;
+    return tx.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select,
+    });
+  }
+
   async handleOrderAmended(
     payload: OrderAmendedPayload,
     tx: PrismaTx,
   ): Promise<void> {
-    await tx.$queryRaw`
-      SELECT id FROM orders
-      WHERE id = ${payload.orderId}::uuid
-      FOR UPDATE
-    `;
-
-    const order = await tx.order.findUniqueOrThrow({
-      where: { id: payload.orderId },
-      select: {
-        id: true,
-        userId: true,
-        side: true,
-        status: true,
-        lockedAmount: true,
-        remainingLockedAmount: true,
-        lockedAssetId: true,
-      },
+    const order = await this.lockOrderForUpdate(tx, payload.orderId, {
+      id: true,
+      userId: true,
+      side: true,
+      status: true,
+      lockedAmount: true,
+      remainingLockedAmount: true,
+      lockedAssetId: true,
     });
 
-    if (
-      order.status === OrderStatus.FILLED ||
-      order.status === OrderStatus.CANCELLED ||
-      order.status === OrderStatus.REJECTED
-    ) {
+    if (this.isTerminalStatus(order.status)) {
       this.logger.warn(
         `OrderAmended ignored for terminal order ${order.id} (status=${order.status})`,
       );
@@ -250,15 +261,11 @@ export class OrderCancellationService {
       );
     } else if (refund.lessThan(0)) {
       const shortfall = refund.abs();
-      const wallet = await tx.wallet.findUniqueOrThrow({
-        where: {
-          userId_assetId: {
-            userId: order.userId,
-            assetId: order.lockedAssetId,
-          },
-        },
-        select: { id: true },
-      });
+      const wallet = await this.findLockedWalletOrThrow(
+        tx,
+        order.userId,
+        order.lockedAssetId,
+      );
       await this.walletBalance.moveAvailableToLocked(tx, {
         walletId: wallet.id,
         amount: shortfall,
@@ -290,29 +297,16 @@ export class OrderCancellationService {
     payload: AmendOrderRejectedPayload,
     tx: PrismaTx,
   ): Promise<void> {
-    await tx.$queryRaw`
-      SELECT id FROM orders
-      WHERE id = ${payload.orderId}::uuid
-      FOR UPDATE
-    `;
-
-    const order = await tx.order.findUniqueOrThrow({
-      where: { id: payload.orderId },
-      select: {
-        id: true,
-        userId: true,
-        status: true,
-        lockedAmount: true,
-        remainingLockedAmount: true,
-        lockedAssetId: true,
-      },
+    const order = await this.lockOrderForUpdate(tx, payload.orderId, {
+      id: true,
+      userId: true,
+      status: true,
+      lockedAmount: true,
+      remainingLockedAmount: true,
+      lockedAssetId: true,
     });
 
-    if (
-      order.status === OrderStatus.FILLED ||
-      order.status === OrderStatus.CANCELLED ||
-      order.status === OrderStatus.REJECTED
-    ) {
+    if (this.isTerminalStatus(order.status)) {
       this.logger.warn(
         `AmendOrderRejected ignored for terminal order ${order.id} (status=${order.status})`,
       );
@@ -352,29 +346,16 @@ export class OrderCancellationService {
     tx: PrismaTx,
     reasonCode?: string,
   ): Promise<void> {
-    await tx.$queryRaw`
-      SELECT id FROM orders
-      WHERE id = ${orderId}::uuid
-      FOR UPDATE
-    `;
-
-    const order = await tx.order.findUniqueOrThrow({
-      where: { id: orderId },
-      select: {
-        id: true,
-        userId: true,
-        status: true,
-        filledQuantity: true,
-        remainingLockedAmount: true,
-        lockedAssetId: true,
-      },
+    const order = await this.lockOrderForUpdate(tx, orderId, {
+      id: true,
+      userId: true,
+      status: true,
+      filledQuantity: true,
+      remainingLockedAmount: true,
+      lockedAssetId: true,
     });
 
-    if (
-      order.status === OrderStatus.FILLED ||
-      order.status === OrderStatus.CANCELLED ||
-      order.status === OrderStatus.REJECTED
-    ) {
+    if (this.isTerminalStatus(order.status)) {
       this.logger.warn(
         `Order ${order.id} is already in terminal state ${order.status}, ignoring ${terminalStatus} event`,
       );
@@ -415,6 +396,22 @@ export class OrderCancellationService {
     );
   }
 
+  private async findLockedWalletOrThrow(
+    tx: PrismaTx,
+    userId: string,
+    assetId: string,
+  ): Promise<{ id: string }> {
+    return tx.wallet.findUniqueOrThrow({
+      where: {
+        userId_assetId: {
+          userId,
+          assetId,
+        },
+      },
+      select: { id: true },
+    });
+  }
+
   private async unlockOrderLockedAmount(
     tx: PrismaTx,
     userId: string,
@@ -422,15 +419,11 @@ export class OrderCancellationService {
     orderId: string,
     amount: Prisma.Decimal,
   ): Promise<void> {
-    const wallet = await tx.wallet.findUniqueOrThrow({
-      where: {
-        userId_assetId: {
-          userId,
-          assetId: lockedAssetId,
-        },
-      },
-      select: { id: true },
-    });
+    const wallet = await this.findLockedWalletOrThrow(
+      tx,
+      userId,
+      lockedAssetId,
+    );
 
     await this.walletBalance.moveLockedToAvailable(tx, {
       walletId: wallet.id,
@@ -445,19 +438,10 @@ export class OrderCancellationService {
     payload: CancelOrderRejectedPayload,
     tx: PrismaTx,
   ): Promise<void> {
-    await tx.$queryRaw`
-      SELECT id FROM orders
-      WHERE id = ${payload.orderId}::uuid
-      FOR UPDATE
-    `;
-
-    const order = await tx.order.findUniqueOrThrow({
-      where: { id: payload.orderId },
-      select: {
-        id: true,
-        status: true,
-        filledQuantity: true,
-      },
+    const order = await this.lockOrderForUpdate(tx, payload.orderId, {
+      id: true,
+      status: true,
+      filledQuantity: true,
     });
 
     if (order.status !== OrderStatus.CANCEL_PENDING) {

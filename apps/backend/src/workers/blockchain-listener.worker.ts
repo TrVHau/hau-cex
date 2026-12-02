@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import { ethers } from 'ethers';
 import { Redis } from 'ioredis';
-import { queryLogsChunked } from '../common';
+import {
+  BLOCKCHAIN_EVENTS_STREAM,
+  getBlockchainEnvConfig,
+  queryLogsChunked,
+} from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -15,9 +19,6 @@ const VAULT_ABI = [
   'event Deposited(bytes32 indexed accountReference, address indexed depositor, address indexed token, uint256 amount)',
 ];
 
-const BLOCKCHAIN_EVENTS_STREAM = 'stream:blockchain:events';
-const DEFAULT_POLL_INTERVAL_MS = 5000;
-const DEFAULT_LOG_CHUNK_SIZE = 500;
 const REORG_LOOKBACK_BLOCKS = 12;
 const BACKFILL_LOOKBACK_BLOCKS = 50;
 const INITIAL_LOOKBACK_BLOCKS = 100;
@@ -38,30 +39,19 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   private get chainId(): bigint {
-    return BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
+    return getBlockchainEnvConfig().chainId;
   }
 
   private get logChunkSize(): number {
-    return Math.max(
-      1,
-      Number(
-        process.env['BLOCKCHAIN_LOG_CHUNK_SIZE'] ?? DEFAULT_LOG_CHUNK_SIZE,
-      ) || DEFAULT_LOG_CHUNK_SIZE,
-    );
+    return getBlockchainEnvConfig().logChunkSize;
   }
 
   private get pollIntervalMs(): number {
-    return Math.max(
-      1000,
-      Number(
-        process.env['BLOCKCHAIN_POLL_INTERVAL_MS'] ?? DEFAULT_POLL_INTERVAL_MS,
-      ) || DEFAULT_POLL_INTERVAL_MS,
-    );
+    return getBlockchainEnvConfig().pollIntervalMs;
   }
 
   onModuleInit(): void {
-    const rpcUrl = process.env['BLOCKCHAIN_RPC_URL']?.trim();
-    const vaultAddress = process.env['EXCHANGE_VAULT_ADDRESS']?.trim();
+    const { rpcUrl, vaultAddress } = getBlockchainEnvConfig();
 
     if (!rpcUrl || !vaultAddress) {
       this.logger.warn(

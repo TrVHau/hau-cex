@@ -1,28 +1,19 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-
-const rootEnvPath = resolve(__dirname, '../.env');
-if (existsSync(rootEnvPath)) {
-  process.loadEnvFile(rootEnvPath);
-}
+import { loadRootEnv } from './lib/env';
+loadRootEnv();
 
 import bcrypt from 'bcrypt';
 import {
-  PrismaClient,
   UserRole,
   TradingPairStatus,
   LedgerEntryType,
   LedgerBalanceType,
 } from '../apps/backend/src/generated/prisma';
-import { PrismaPg } from '@prisma/adapter-pg';
-import pg from 'pg';
 import { Decimal } from 'decimal.js';
 import Redis from 'ioredis';
 import { v7 as uuidv7 } from 'uuid';
+import { createScriptPrisma } from './lib/prisma';
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const adapter = new PrismaPg(pool);
-const prisma = new PrismaClient({ adapter });
+const { prisma, disconnect } = createScriptPrisma();
 
 async function main() {
   console.log('--- Setting up Trading Bots and Market State ---');
@@ -184,8 +175,7 @@ async function main() {
   }
 
   await redis.quit();
-  await prisma.$disconnect();
-  await pool.end();
+  await disconnect();
 
   console.log('--- Setup Complete! Restart matching-engine, backend-api, and backend-worker before starting pnpm bot ---');
 }

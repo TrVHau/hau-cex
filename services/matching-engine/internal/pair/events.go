@@ -1,7 +1,6 @@
 package pair
 
 import (
-	"sort"
 	"strconv"
 	"time"
 
@@ -178,11 +177,14 @@ func buildOrderRejected(e *PairEngine, cmd message.PlaceOrderCommand, cmdSeq uin
 	return buildOrderRejectedByID(e, cmd.OrderID, cmdSeq, reasonCode)
 }
 
-func buildOrderTriggerPending(e *PairEngine, ord *orderbook.Order, cmdSeq uint64) message.EventEnvelope {
-	trailingExtreme := ""
-	if ord.TrailingExtremePrice.Cmp(fixed.Zero()) > 0 {
-		trailingExtreme = ord.TrailingExtremePrice.String()
+func optionalPositiveString(d fixed.Decimal) string {
+	if d.Cmp(fixed.Zero()) > 0 {
+		return d.String()
 	}
+	return ""
+}
+
+func buildOrderTriggerPending(e *PairEngine, ord *orderbook.Order, cmdSeq uint64) message.EventEnvelope {
 	return envelope(e, "OrderTriggerPending", cmdSeq, OrderTriggerPendingPayload{
 		TradingPairID:        e.PairID,
 		Market:               e.Market,
@@ -190,16 +192,12 @@ func buildOrderTriggerPending(e *PairEngine, ord *orderbook.Order, cmdSeq uint64
 		StopPrice:            ord.StopPrice.String(),
 		TriggerDirection:     string(ord.TriggerDirection),
 		OcoGroupID:           ord.OcoGroupID,
-		TrailingExtremePrice: trailingExtreme,
+		TrailingExtremePrice: optionalPositiveString(ord.TrailingExtremePrice),
 		CreatedAt:            time.Now().UTC(),
 	})
 }
 
 func buildOrderTriggered(e *PairEngine, ord *orderbook.Order, triggerPrice fixed.Decimal, cmdSeq uint64) message.EventEnvelope {
-	trailingExtreme := ""
-	if ord.TrailingExtremePrice.Cmp(fixed.Zero()) > 0 {
-		trailingExtreme = ord.TrailingExtremePrice.String()
-	}
 	return envelope(e, "OrderTriggered", cmdSeq, OrderTriggeredPayload{
 		TradingPairID:        e.PairID,
 		Market:               e.Market,
@@ -207,7 +205,7 @@ func buildOrderTriggered(e *PairEngine, ord *orderbook.Order, triggerPrice fixed
 		TriggerPrice:         triggerPrice.String(),
 		OcoGroupID:           ord.OcoGroupID,
 		SynchronizedQuantity: ord.RemainingQuantity.String(),
-		TrailingExtremePrice: trailingExtreme,
+		TrailingExtremePrice: optionalPositiveString(ord.TrailingExtremePrice),
 		TriggeredAt:          time.Now().UTC(),
 	})
 }
@@ -374,16 +372,7 @@ func envelope(e *PairEngine, messageType string, cmdSeq uint64, payload any) mes
 // bookLevels converts a SideBook into the [][3]string wire format.
 // Bids are sorted descending (best bid first), asks ascending (best ask first).
 func bookLevels(book orderbook.SideBook, descending bool) [][3]string {
-	rawLevels := make([]*orderbook.PriceLevel, 0, len(book.Levels()))
-	for _, level := range book.Levels() {
-		rawLevels = append(rawLevels, level)
-	}
-	sort.Slice(rawLevels, func(i, j int) bool {
-		if descending {
-			return rawLevels[i].Price.Cmp(rawLevels[j].Price) > 0
-		}
-		return rawLevels[i].Price.Cmp(rawLevels[j].Price) < 0
-	})
+	rawLevels := book.SortedLevels(descending)
 
 	levels := make([][3]string, len(rawLevels))
 	for i, level := range rawLevels {

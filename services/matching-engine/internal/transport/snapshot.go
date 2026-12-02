@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
@@ -60,7 +61,7 @@ func (c *Customer) buildSnapshot(streamID string) SnapshotDocument {
 			LastBookSequence:    eng.LastBookSequence,
 			Bids:                bids,
 			Asks:                asks,
-			StopOrders:          append([]*orderbook.Order(nil), eng.StopOrders...),
+			StopOrders:          slices.Clone(eng.StopOrders),
 		})
 	}
 	return SnapshotDocument{

@@ -9,8 +9,8 @@ import {
   CheckCircle2,
   TrendingUp,
   Lock,
+  Check,
 } from 'lucide-react';
-import Decimal from 'decimal.js';
 import { useWallets, useMarkets, useDeposits } from '../hooks/useApi';
 import { useCurrentUser, usePreferences } from '../hooks/useAuth';
 import { DepositModal } from '../components/wallet/DepositModal';
@@ -20,6 +20,7 @@ import { WalletAssetsTable } from '../components/wallet/WalletAssetsTable';
 import { WalletHistorySection } from '../components/wallet/WalletHistorySection';
 import { Button, Badge } from '../components/ui';
 import { formatDisplayCurrency } from '../lib/utils';
+import { computePortfolioValuation } from '../lib/portfolio';
 import { useI18n } from '../lib/i18nContext';
 
 export function WalletPage() {
@@ -64,49 +65,14 @@ export function WalletPage() {
     ]),
   );
 
-  // Tính toán Equity ước lượng
-  let totalEquityUsd = new Decimal(0);
-  let availableEquityUsd = new Decimal(0);
-  let lockedEquityUsd = new Decimal(0);
-
-  balances.forEach((b) => {
-    try {
-      let price: Decimal | null = null;
-      if (b.asset === 'USDT' || b.asset === 'USDC') {
-        price = new Decimal(1);
-      } else {
-        const m = markets.find((item) => item.baseAsset === b.asset && item.quoteAsset === 'USDT');
-        const rawPrice = m?.lastPrice ?? m?.ticker?.lastPrice;
-        if (rawPrice) {
-          price = new Decimal(rawPrice);
-        }
-      }
-
-      if (price) {
-        totalEquityUsd = totalEquityUsd.add(new Decimal(b.total).mul(price));
-        availableEquityUsd = availableEquityUsd.add(new Decimal(b.available).mul(price));
-        lockedEquityUsd = lockedEquityUsd.add(new Decimal(b.locked).mul(price));
-      }
-    } catch {
-      // ignore
-    }
-  });
-
-  const btcMarket = markets.find((m) => m.symbol === 'BTC_USDT');
-  const btcPrice = btcMarket?.lastPrice ?? btcMarket?.ticker?.lastPrice ?? null;
-  let totalBtc = '0.000000';
-  let availBtc = '0.000000';
-  let lockedBtc = '0.000000';
-  try {
-    if (btcPrice && new Decimal(btcPrice).gt(0)) {
-      const p = new Decimal(btcPrice);
-      totalBtc = totalEquityUsd.div(p).toFixed(6);
-      availBtc = availableEquityUsd.div(p).toFixed(6);
-      lockedBtc = lockedEquityUsd.div(p).toFixed(6);
-    }
-  } catch {
-    // ignore
-  }
+  const {
+    totalUsd: totalEquityUsd,
+    availableUsd: availableEquityUsd,
+    lockedUsd: lockedEquityUsd,
+    totalBtc,
+    availableBtc: availBtc,
+    lockedBtc,
+  } = computePortfolioValuation(balances, markets, 6);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -178,8 +144,8 @@ export function WalletPage() {
         <div className="bg-[#14171d] border border-[#232933] rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-[#848e9c]">
             <span className="font-semibold uppercase tracking-wider">{t('wallet.availEquity')}</span>
-            <span className="w-4 h-4 rounded-full bg-[#0ecb81]/20 flex items-center justify-center text-[#0ecb81] text-[10px] font-bold">
-              ✓
+            <span className="w-4 h-4 rounded-full bg-[#0ecb81]/20 flex items-center justify-center text-[#0ecb81]">
+              <Check className="w-3 h-3" />
             </span>
           </div>
           <div className="my-3">

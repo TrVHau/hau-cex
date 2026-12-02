@@ -94,3 +94,39 @@ export const ApiKeyPermission = {
 } as const;
 export type ApiKeyPermission =
   (typeof ApiKeyPermission)[keyof typeof ApiKeyPermission];
+
+export const LedgerEntryType = {
+  INITIAL_BALANCE: 'INITIAL_BALANCE',
+  DEPOSIT: 'DEPOSIT',
+  WITHDRAWAL: 'WITHDRAWAL',
+  INTERNAL_TRANSFER_IN: 'INTERNAL_TRANSFER_IN',
+  INTERNAL_TRANSFER_OUT: 'INTERNAL_TRANSFER_OUT',
+  ORDER_LOCK: 'ORDER_LOCK',
+  ORDER_UNLOCK: 'ORDER_UNLOCK',
+  TRADE_SETTLEMENT: 'TRADE_SETTLEMENT',
+  TRADING_FEE: 'TRADING_FEE',
+} as const;
+export type LedgerEntryType =
+  (typeof LedgerEntryType)[keyof typeof LedgerEntryType];
+
+export const LedgerBalanceType = {
+  AVAILABLE: 'AVAILABLE',
+  LOCKED: 'LOCKED',
+} as const;
+export type LedgerBalanceType =
+  (typeof LedgerBalanceType)[keyof typeof LedgerBalanceType];
+
+export const TradeRole = {
+  MAKER: 'MAKER',
+  TAKER: 'TAKER',
+} as const;
+export type TradeRole = (typeof TradeRole)[keyof typeof TradeRole];
+
+export const WEBHOOK_EVENT_TYPES = [
+  'ORDER_FILLED',
+  'ORDER_CANCELLED',
+  'DEPOSIT_CREDITED',
+  'WITHDRAWAL_COMPLETED',
+  'WITHDRAWAL_FAILED',
+] as const;
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];

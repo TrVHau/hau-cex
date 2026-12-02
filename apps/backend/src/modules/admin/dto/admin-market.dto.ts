@@ -9,8 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-
-const DECIMAL_STR_REGEX = /^\d+(\.\d+)?$/;
+import { POSITIVE_DECIMAL_REGEX } from '../../../common';
 
 export class CreateMarketDto {
   @IsString()
@@ -38,30 +37,38 @@ export class CreateMarketDto {
   quantityPrecision?: number;
 
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'tickSize must be > 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, { message: 'tickSize must be > 0 decimal' })
   tickSize!: string;
 
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'stepSize must be > 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, { message: 'stepSize must be > 0 decimal' })
   stepSize!: string;
 
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'minQuantity must be > 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'minQuantity must be > 0 decimal',
+  })
   minQuantity!: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'minNotional must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'minNotional must be >= 0 decimal',
+  })
   minNotional?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'makerFeeRate must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'makerFeeRate must be >= 0 decimal',
+  })
   makerFeeRate?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'takerFeeRate must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'takerFeeRate must be >= 0 decimal',
+  })
   takerFeeRate?: string;
 }
 
@@ -80,21 +87,29 @@ export class UpdateMarketDto {
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'minQuantity must be > 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'minQuantity must be > 0 decimal',
+  })
   minQuantity?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'minNotional must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'minNotional must be >= 0 decimal',
+  })
   minNotional?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'makerFeeRate must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'makerFeeRate must be >= 0 decimal',
+  })
   makerFeeRate?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'takerFeeRate must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'takerFeeRate must be >= 0 decimal',
+  })
   takerFeeRate?: string;
 }

@@ -4,23 +4,21 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  AssetStatus,
   LedgerEntryType,
   NotificationType,
-  Prisma,
   UserStatus,
 } from '../../generated/prisma';
 import {
   enqueueWalletSnapshotById,
+  findWalletByAssetIdOrThrow,
   formatDecimal,
-  InvalidAmountException,
   ReferenceType,
-  WalletNotFoundException,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { Auth2faService } from '../auth/auth-2fa.service';
 import { WalletBalanceService } from './wallet-balance.service';
 import { CreateTransferDto } from './dto/create-transfer.dto';
+import { validateActiveAssetAmount } from './wallet-withdrawal.helper';
 import { v7 as uuidv7 } from 'uuid';
 
 @Injectable()
@@ -58,23 +56,12 @@ export class WalletTransfersService {
   }
 
   async transferInternal(senderUserId: string, dto: CreateTransferDto) {
-    const symbol = dto.assetSymbol.trim().toUpperCase();
-    const amount = new Prisma.Decimal(dto.amount);
-    if (amount.lessThanOrEqualTo(0)) {
-      throw new InvalidAmountException();
-    }
-
-    const asset = await this.prisma.asset.findUnique({ where: { symbol } });
-    if (!asset || asset.status !== AssetStatus.ACTIVE) {
-      throw new BadRequestException(
-        `Asset ${symbol} is not available for transfer`,
-      );
-    }
-    if (amount.decimalPlaces() > asset.decimals) {
-      throw new BadRequestException(
-        `Amount exceeds max ${asset.decimals} decimals for ${symbol}`,
-      );
-    }
+    const { symbol, amount, asset } = await validateActiveAssetAmount(
+      this.prisma,
+      dto.assetSymbol,
+      dto.amount,
+      { actionLabel: 'transfer' },
+    );
 
     const recipient = await this.prisma.user.findFirst({
       where: {
@@ -107,14 +94,12 @@ export class WalletTransfersService {
         select: { email: true },
       });
 
-      const senderWallet = await tx.wallet.findUnique({
-        where: { userId_assetId: { userId: senderUserId, assetId: asset.id } },
-      });
-      if (!senderWallet) {
-        throw new WalletNotFoundException(
-          `user ${senderUserId} and asset ${symbol}`,
-        );
-      }
+      const senderWallet = await findWalletByAssetIdOrThrow(
+        tx,
+        senderUserId,
+        asset.id,
+        symbol,
+      );
 
       const recipientWallet = await tx.wallet.upsert({
         where: {

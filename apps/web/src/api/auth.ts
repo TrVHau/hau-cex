@@ -3,12 +3,12 @@ import { authStore } from '../store/authStore';
 import type {
   ApiKeyItem,
   ApiKeyPermission,
-  AuthTokens,
   CreatedApiKey,
   NotificationsResponse,
   TwoFactorSetupResponse,
   UserPreferences,
   UserProfile,
+  UserRole,
   UserSession,
 } from '../types';
 
@@ -33,7 +33,7 @@ export interface LoginResponse {
     userId: string;
     email: string;
     fullName?: string | null;
-    role: 'USER' | 'ADMIN' | 'SYSTEM';
+    role: UserRole;
   };
 }
 
@@ -55,11 +55,6 @@ export const authApi = {
 
   async register(data: RegisterRequest): Promise<LoginResponse> {
     const res = await apiClient.post<LoginResponse>('/auth/register', data);
-    return res.data;
-  },
-
-  async refresh(refreshToken: string): Promise<AuthTokens> {
-    const res = await apiClient.post<AuthTokens>('/auth/refresh', { refreshToken });
     return res.data;
   },
 

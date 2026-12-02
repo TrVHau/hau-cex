@@ -338,6 +338,19 @@ export async function waitOrderBook(
   return latest;
 }
 
+export async function waitMarketReady(
+  prisma: PrismaService,
+  marketId: string,
+  timeoutMs = 15_000,
+): Promise<void> {
+  await waitFor(async () => {
+    const mkt = await prisma.tradingPair.findUniqueOrThrow({
+      where: { id: marketId },
+    });
+    return mkt.status === 'READY';
+  }, timeoutMs);
+}
+
 export async function openMarket(
   app: INestApplication<App>,
   prisma: PrismaService,
@@ -349,12 +362,7 @@ export async function openMarket(
     .set('Authorization', `Bearer ${adminToken}`)
     .expect(HttpStatus.OK);
 
-  await waitFor(async () => {
-    const mkt = await prisma.tradingPair.findUniqueOrThrow({
-      where: { id: marketId },
-    });
-    return mkt.status === 'READY';
-  }, 15_000);
+  await waitMarketReady(prisma, marketId);
 }
 
 export async function ensureMarketReady(ctx: E2eContext): Promise<void> {
@@ -367,12 +375,7 @@ export async function ensureMarketReady(ctx: E2eContext): Promise<void> {
     return;
   }
   // RECOVERING — wait for OpenMarketBootstrapService to finish
-  await waitFor(async () => {
-    const current = await ctx.prisma.tradingPair.findUniqueOrThrow({
-      where: { id: ctx.marketId },
-    });
-    return current.status === 'READY';
-  }, 15_000);
+  await waitMarketReady(ctx.prisma, ctx.marketId);
 }
 
 /**
@@ -470,11 +473,36 @@ export async function resetTradingState(ctx: E2eContext): Promise<void> {
       }
     };
 
-    await resetWallet(ctx.aliceId, ctx.usdtId, '7000', '3000');
-    await resetWallet(ctx.aliceId, ctx.btcId, '0.5', '0');
-    await resetWallet(ctx.bobId, ctx.usdtId, '5000', '1998');
-    await resetWallet(ctx.bobId, ctx.btcId, '0.5', '0');
-    await resetWallet(ctx.treasuryId, ctx.usdtId, '1000000', '0');
+    await resetWallet(
+      ctx.aliceId,
+      ctx.usdtId,
+      String(SEED.alice.usdt.avail),
+      String(SEED.alice.usdt.locked),
+    );
+    await resetWallet(
+      ctx.aliceId,
+      ctx.btcId,
+      String(SEED.alice.btc.avail),
+      String(SEED.alice.btc.locked),
+    );
+    await resetWallet(
+      ctx.bobId,
+      ctx.usdtId,
+      String(SEED.bob.usdt.avail),
+      String(SEED.bob.usdt.locked),
+    );
+    await resetWallet(
+      ctx.bobId,
+      ctx.btcId,
+      String(SEED.bob.btc.avail),
+      String(SEED.bob.btc.locked),
+    );
+    await resetWallet(
+      ctx.treasuryId,
+      ctx.usdtId,
+      String(SEED.treasury.usdt.avail),
+      String(SEED.treasury.usdt.locked),
+    );
     await resetWallet(ctx.treasuryId, ctx.btcId, '0', '0');
   });
 

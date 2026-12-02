@@ -1,6 +1,12 @@
 import { expect } from "chai";
-import { ethers as ethersLib } from "ethers";
-import { getEthers, getFactory, getSigners, mine } from "./helpers/contract.js";
+import { AbiCoder, encodeBytes32String, keccak256, parseUnits } from "ethers";
+import {
+  deployMockERC20Fixture,
+  getEthers,
+  getFactory,
+  getSigners,
+  mine,
+} from "./helpers/contract.js";
 
 describe("Reorg & Multi-Confirmation Simulation (P4-6)", () => {
   it("reverts deposit state on chain reorg and cleanly supports re-inclusion with confirmation depth", async () => {
@@ -9,29 +15,26 @@ describe("Reorg & Multi-Confirmation Simulation (P4-6)", () => {
     const ethers = getEthers();
 
     const [admin, user] = await getSigners();
-    const USDT = await getFactory("MockERC20");
-    const Vault = await getFactory("ExchangeVault");
+    const amount = parseUnits("250", 6);
+    const { token: usdt, tokenAddress: usdtAddr } = await deployMockERC20Fixture({
+      admin,
+      mints: [{ to: user.address, amount: amount * 2n }],
+    });
 
-    const usdt = await USDT.deploy("Mock USDT", "USDT", 6, admin.address);
-    await usdt.waitForDeployment();
+    const Vault = await getFactory("ExchangeVault");
     const vault = await Vault.deploy(admin.address);
     await vault.waitForDeployment();
 
-    const usdtAddr = await usdt.getAddress();
     const vaultAddr = await vault.getAddress();
-    const amount = 250n * 10n ** 6n;
-    const ref = ethersLib.encodeBytes32String("reorg-ref-001");
-    const depositKey = ethersLib.keccak256(
-      ethersLib.AbiCoder.defaultAbiCoder().encode(
+    const ref = encodeBytes32String("reorg-ref-001");
+    const depositKey = keccak256(
+      AbiCoder.defaultAbiCoder().encode(
         ["bytes32", "address"],
         [ref, user.address],
       ),
     );
 
     await (await vault.connect(admin).setSupportedToken(usdtAddr, true)).wait();
-    const MINTER_ROLE = await usdt.MINTER_ROLE();
-    await (await usdt.connect(admin).grantRole(MINTER_ROLE, admin.address)).wait();
-    await (await usdt.connect(admin).mint(user.address, amount * 2n)).wait();
     await (await usdt.connect(user).approve(vaultAddr, amount * 2n)).wait();
 
     // Snapshot pre-deposit canonical height

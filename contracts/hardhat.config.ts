@@ -1,32 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HardhatUserConfig } from "hardhat/config";
 import hardhatEthers from "@nomicfoundation/hardhat-ethers";
 
-// ─── Env ─────────────────────────────────────────────────────────────────────
-// Đọc từ .env ở root workspace (../../.env) nhưng giữ nguyên biến CLI truyền vào
-function loadRootEnv(): void {
-  const __dirname = dirname(fileURLToPath(import.meta.url));
-  const envPath = resolve(__dirname, "..", "..", ".env");
-  if (!existsSync(envPath)) return;
-
-  const lines = readFileSync(envPath, "utf8").split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eqIdx = line.indexOf("=");
-    if (eqIdx <= 0) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const rawVal = line.slice(eqIdx + 1).trim();
-    const cleaned = rawVal.replace(/^["']|["']$/g, "");
-    if (!process.env[key] && cleaned) {
-      process.env[key] = cleaned;
-    }
-  }
+// Load root .env when present while preserving CLI env overrides.
+const rootEnvPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".env");
+if (existsSync(rootEnvPath)) {
+  process.loadEnvFile(rootEnvPath);
 }
-
-loadRootEnv();
 
 function cleanEnv(val?: string): string {
   return (val ?? "").trim().replace(/^["']|["']$/g, "");

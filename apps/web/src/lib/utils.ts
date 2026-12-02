@@ -1,5 +1,9 @@
+import axios from 'axios';
 import Decimal from 'decimal.js';
-import type { DepositStatus } from '../types';
+import { isAddress } from 'ethers';
+import type { DepositStatus, OrderStatus, WithdrawalStatus } from '../types';
+
+export type BadgeVariant = 'green' | 'red' | 'yellow' | 'gray' | 'blue' | 'purple';
 
 /**
  * Format một giá trị tài chính với đúng precision.
@@ -25,50 +29,36 @@ export function formatPrice(value: string | null | undefined, tickSize = '0.01')
   }
 }
 
-export function formatQty(value: string | null | undefined, precision = 8): string {
-  return formatDecimal(value, precision);
+interface ApiErrorPayload {
+  code?: string;
+  message?: string | string[];
+  error?: { code?: string; message?: string };
 }
 
-/** So sánh hai Decimal string */
-export function decimalGt(a: string, b: string): boolean {
-  try {
-    return new Decimal(a).gt(new Decimal(b));
-  } catch {
-    return false;
-  }
-}
-
-export function decimalAdd(a: string, b: string): string {
-  try {
-    return new Decimal(a).add(new Decimal(b)).toFixed();
-  } catch {
-    return '0';
-  }
+/** Lấy error code từ AxiosError response (hỗ trợ cả custom { error: { code } } lẫn flat { code }) */
+export function getApiErrorCode(error: unknown): string | undefined {
+  if (!axios.isAxiosError<ApiErrorPayload>(error)) return undefined;
+  return error.response?.data?.error?.code ?? error.response?.data?.code;
 }
 
 /** Parse error message từ backend response (hỗ trợ cả NestJS HttpException lẫn custom { error: { code, message } }) */
 export function parseApiError(error: unknown): string {
-  if (!error || typeof error !== 'object') return 'Đã xảy ra lỗi không xác định';
-  const e = error as {
-    response?: {
-      data?: {
-        message?: string | string[];
-        error?: { code?: string; message?: string };
-      };
-    };
-    message?: string;
-  };
-  const customMsg = e?.response?.data?.error?.message;
-  if (typeof customMsg === 'string' && customMsg.trim()) return customMsg;
-  const msg = e?.response?.data?.message;
-  if (Array.isArray(msg)) return msg.join(', ');
-  if (typeof msg === 'string' && msg.trim()) return msg;
-  if (typeof e?.message === 'string' && e.message.trim()) return e.message;
+  if (axios.isAxiosError<ApiErrorPayload>(error)) {
+    const customMsg = error.response?.data?.error?.message;
+    if (typeof customMsg === 'string' && customMsg.trim()) return customMsg;
+    const msg = error.response?.data?.message;
+    if (Array.isArray(msg)) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+  }
+  if (error instanceof Error && error.message.trim()) return error.message;
   return 'Đã xảy ra lỗi không xác định';
 }
 
 /** Tạo idempotency key ngẫu nhiên */
 export function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
   return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }
 
@@ -111,25 +101,95 @@ export function downloadCsv(
   URL.revokeObjectURL(url);
 }
 
-/** Map DepositStatus sang label và class CSS đồng bộ */
-export function getDepositStatusMeta(status: DepositStatus): { label: string; className: string } {
+/** Map DepositStatus sang label và Badge variant đồng bộ */
+export function getDepositStatusMeta(status: DepositStatus | string): {
+  label: string;
+  variant: BadgeVariant;
+} {
   switch (status) {
     case 'CREDITED':
-      return { label: 'CREDITED', className: 'bg-[#0ecb81]/15 text-[#0ecb81] border-[#0ecb81]/30' };
+      return { label: 'CREDITED', variant: 'green' };
     case 'CONFIRMING':
     case 'DETECTED':
-      return { label: status, className: 'bg-[#3b82f6]/15 text-[#60a5fa] border-[#3b82f6]/30' };
+      return { label: status, variant: 'blue' };
     case 'PENDING':
-      return { label: 'PENDING', className: 'bg-[#f5b642]/15 text-[#f5b642] border-[#f5b642]/30' };
+      return { label: 'PENDING', variant: 'yellow' };
     case 'FAILED':
-      return { label: 'FAILED', className: 'bg-[#f6465d]/15 text-[#f6465d] border-[#f6465d]/30' };
+      return { label: 'FAILED', variant: 'red' };
     case 'EXPIRED':
     default:
-      return { label: status, className: 'bg-[#848e9c]/15 text-[#848e9c] border-[#848e9c]/30' };
+      return { label: status, variant: 'gray' };
   }
 }
 
+export function getOrderStatusVariant(status: OrderStatus | string): BadgeVariant {
+  switch (status) {
+    case 'FILLED':
+      return 'green';
+    case 'TRIGGER_PENDING':
+      return 'purple';
+    case 'OPEN':
+    case 'PARTIALLY_FILLED':
+      return 'blue';
+    case 'PENDING':
+    case 'CANCEL_PENDING':
+      return 'yellow';
+    case 'CANCELLED':
+    case 'REJECTED':
+      return 'red';
+    default:
+      return 'gray';
+  }
+}
+
+export function getWithdrawalStatusVariant(status: WithdrawalStatus | string): BadgeVariant {
+  switch (status) {
+    case 'COMPLETED':
+      return 'green';
+    case 'PENDING':
+      return 'yellow';
+    case 'PROCESSING':
+      return 'blue';
+    case 'FAILED':
+      return 'red';
+    default:
+      return 'gray';
+  }
+}
+
+export function truncateMiddle(value: string, head = 10, tail = 6): string {
+  if (value.length <= head + tail + 3) return value;
+  return tail > 0
+    ? `${value.slice(0, head)}...${value.slice(-tail)}`
+    : `${value.slice(0, head)}...`;
+}
+
+export function isValidEvmAddress(value: string): boolean {
+  return isAddress(value.trim());
+}
+
+export function toDecimalOrNull(value: string | null | undefined): Decimal | null {
+  if (value === null || value === undefined || value.trim() === '') return null;
+  try {
+    return new Decimal(value.trim());
+  } catch {
+    return null;
+  }
+}
+
+export function isPositiveDecimal(value: string | null | undefined): boolean {
+  const dec = toDecimalOrNull(value);
+  return dec !== null && dec.gt(0);
+}
+
 const VND_RATE = new Decimal(import.meta.env.VITE_VND_RATE ?? '25400');
+
+function formatGroupedDecimal(value: Decimal, decimals: number): string {
+  const fixed = value.toFixed(decimals);
+  const [intPart, fracPart] = fixed.split('.');
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return fracPart !== undefined ? `${grouped}.${fracPart}` : grouped;
+}
 
 /** Quy đổi và định dạng giá trị danh mục theo tiền tệ cơ sở (USDT / USD / VND) */
 export function formatDisplayCurrency(
@@ -139,14 +199,9 @@ export function formatDisplayCurrency(
   try {
     const val = usdtAmount instanceof Decimal ? usdtAmount : new Decimal(usdtAmount || '0');
     if (baseCurrency === 'VND') {
-      const vnd = val.mul(VND_RATE);
-      const formatted = Number(vnd.toFixed(0)).toLocaleString('en-US');
-      return `${formatted} VND`;
+      return `${formatGroupedDecimal(val.mul(VND_RATE), 0)} VND`;
     }
-    const formatted = Number(val.toFixed(2)).toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+    const formatted = formatGroupedDecimal(val, 2);
     return baseCurrency === 'USD' ? `$${formatted}` : `${formatted} USDT`;
   } catch {
     return baseCurrency === 'USD' ? '$0.00' : baseCurrency === 'VND' ? '0 VND' : '0.00 USDT';

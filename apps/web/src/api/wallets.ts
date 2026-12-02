@@ -8,21 +8,16 @@ import type {
   LedgerEntry,
   LedgerEntryType,
   WalletBalance,
+  WalletResponseDto,
   WithdrawalItem,
 } from '../types';
 
-interface RawWalletResponse {
-  id?: string;
+type RawWalletResponse = Partial<WalletResponseDto> & {
   asset?: string;
-  assetSymbol?: string;
-  assetName?: string;
   available?: string;
-  availableBalance?: string;
   locked?: string;
-  lockedBalance?: string;
   total?: string;
-  totalBalance?: string;
-}
+};
 
 interface RawLedgerResponse {
   id: string;
@@ -84,17 +79,6 @@ export const walletsApi = {
       nextCursor: paginated?.nextCursor ?? null,
       hasMore: Boolean(paginated?.hasMore),
     };
-  },
-
-  async getLedger(params?: {
-    asset?: string;
-    entryType?: LedgerEntryType;
-    balanceType?: LedgerBalanceType;
-    limit?: number;
-    cursor?: string;
-  }): Promise<LedgerEntry[]> {
-    const res = await walletsApi.getLedgerPaginated(params);
-    return res.items;
   },
 
   async getWithdrawals(): Promise<WithdrawalItem[]> {

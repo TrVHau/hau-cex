@@ -8,16 +8,20 @@ import {
 import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
 import {
+  BLOCKCHAIN_EVENTS_STREAM,
   closeBlockingStreamClient,
+  drainPendingStreamMessages,
+  ensureStreamConsumerGroup,
   getBlockingStreamClient,
-  reclaimStaleStreamMessages,
+  getBlockchainEnvConfig,
+  parseStreamFieldArray,
+  runRedisStreamConsumer,
   toDeterministicUuid,
 } from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { Prisma } from '../generated/prisma';
 import { DepositCreditService } from '../modules/deposits/deposit-credit.service';
 
-const STREAM = 'stream:blockchain:events';
 const GROUP = 'blockchain-deposit-v1';
 const CONSUMER = `deposit-consumer-${hostname()}-${process.pid}`;
 
@@ -63,26 +67,63 @@ export class BlockchainDepositConsumer
   }
 
   async onModuleInit(): Promise<void> {
-    if (!process.env['BLOCKCHAIN_RPC_URL']) {
+    if (!getBlockchainEnvConfig().rpcUrl) {
       this.logger.warn(
         'Deposit consumer disabled (BLOCKCHAIN_RPC_URL not set)',
       );
       return;
     }
 
-    try {
-      await this.redis.xgroup('CREATE', STREAM, GROUP, '0', 'MKSTREAM');
-    } catch (err: unknown) {
-      if (!(err instanceof Error) || !err.message.includes('BUSYGROUP')) {
-        throw err;
-      }
-    }
+    await ensureStreamConsumerGroup(
+      this.redis,
+      BLOCKCHAIN_EVENTS_STREAM,
+      GROUP,
+      '0',
+    );
 
     this.running = true;
-    this.loopPromise = this.consumeLoop();
+    this.loopPromise = runRedisStreamConsumer({
+      baseRedis: this.redis,
+      getStreamReader: () => this.getStreamReader(),
+      stream: BLOCKCHAIN_EVENTS_STREAM,
+      group: GROUP,
+      consumer: CONSUMER,
+      logger: this.logger,
+      isRunning: () => this.running,
+      createGroupOnStart: false,
+      recreateOnNoGroup: false,
+      pendingCount: 10,
+      batchCount: 10,
+      blockMs: 2000,
+      idleTickDelayMs: 0,
+      reclaimEveryTicks: 15,
+      drainFullPelOnReclaim: true,
+      onBatch: (entries) => this.processEntries(entries),
+    });
     this.logger.log(
-      `Blockchain deposit consumer started, stream=${STREAM} group=${GROUP}`,
+      `Blockchain deposit consumer started, stream=${BLOCKCHAIN_EVENTS_STREAM} group=${GROUP}`,
     );
+  }
+
+  private async drainPending(): Promise<void> {
+    await drainPendingStreamMessages({
+      baseRedis: this.redis,
+      getStreamReader: () => this.getStreamReader(),
+      stream: BLOCKCHAIN_EVENTS_STREAM,
+      group: GROUP,
+      consumer: CONSUMER,
+      isRunning: () => this.running,
+      pendingCount: 10,
+      onBatch: (entries) => this.processEntries(entries),
+    });
+  }
+
+  private async processEntries(
+    entries: Array<[string, string[]]>,
+  ): Promise<void> {
+    for (const [streamMsgId, fields] of entries) {
+      await this.processMessage(streamMsgId, fields);
+    }
   }
 
   // BUG-11 fix: use Promise.race with timeout so shutdown is not delayed
@@ -96,108 +137,15 @@ export class BlockchainDepositConsumer
     ]);
   }
 
-  // Drain Pending Entry List (PEL) before consuming new messages.
-  // If the process crashes between creditDeposit() and xack(), those messages
-  // stay in the PEL. On restart we re-process them; idempotency guard prevents
-  // double-credit.
-  private async drainPending(): Promise<void> {
-    const claimed = await reclaimStaleStreamMessages(
-      this.redis,
-      STREAM,
-      GROUP,
-      CONSUMER,
-    );
-    for (const [streamMsgId, fields] of claimed) {
-      await this.processMessage(streamMsgId, fields);
-    }
-
-    while (this.running) {
-      const results = (await this.getStreamReader().xreadgroup(
-        'GROUP',
-        GROUP,
-        CONSUMER,
-        'COUNT',
-        '10',
-        'STREAMS',
-        STREAM,
-        '0', // '0' = pending messages (PEL), not new ones
-      )) as Array<[string, Array<[string, string[]]>]> | null;
-
-      if (!results || !results[0]?.[1]?.length) break;
-
-      for (const [, messages] of results) {
-        for (const [streamMsgId, fields] of messages) {
-          await this.processMessage(streamMsgId, fields);
-        }
-      }
-    }
-  }
-
-  private async consumeLoop(): Promise<void> {
-    // First drain any PEL messages from before last restart
-    try {
-      await this.drainPending();
-    } catch (err) {
-      if (this.running) {
-        this.logger.error('Failed to drain PEL, continuing anyway', err);
-      }
-    }
-
-    let ticks = 0;
-    while (this.running) {
-      try {
-        const results = (await this.getStreamReader().xreadgroup(
-          'GROUP',
-          GROUP,
-          CONSUMER,
-          'COUNT',
-          '10',
-          'BLOCK',
-          '2000',
-          'STREAMS',
-          STREAM,
-          '>',
-        )) as Array<[string, Array<[string, string[]]>]> | null;
-
-        ticks += 1;
-        if (ticks >= 15) {
-          ticks = 0;
-          await this.drainPending();
-        }
-
-        if (!results) continue;
-
-        for (const [, messages] of results) {
-          for (const [streamMsgId, fields] of messages) {
-            await this.processMessage(streamMsgId, fields);
-          }
-        }
-      } catch (err) {
-        if (this.running) {
-          this.logger.error('Consumer loop error', err);
-          await new Promise<void>((resolve) => setTimeout(resolve, 2000));
-        }
-      }
-    }
-  }
-
   private async processMessage(
     streamMsgId: string,
     fields: string[],
   ): Promise<void> {
-    // Parse flat field array → map
-    const fieldMap: Record<string, string> = {};
-    for (let i = 0; i < fields.length; i += 2) {
-      const key = fields[i];
-      const val = fields[i + 1];
-      if (key !== undefined && val !== undefined) {
-        fieldMap[key] = val;
-      }
-    }
+    const fieldMap = parseStreamFieldArray(fields);
 
     const rawPayload = fieldMap['payload'];
     if (!rawPayload) {
-      await this.redis.xack(STREAM, GROUP, streamMsgId);
+      await this.redis.xack(BLOCKCHAIN_EVENTS_STREAM, GROUP, streamMsgId);
       return;
     }
 
@@ -208,15 +156,13 @@ export class BlockchainDepositConsumer
       this.logger.error(
         `Failed to parse payload for stream msg ${streamMsgId}`,
       );
-      await this.redis.xack(STREAM, GROUP, streamMsgId);
+      await this.redis.xack(BLOCKCHAIN_EVENTS_STREAM, GROUP, streamMsgId);
       return;
     }
 
     const p = envelope.payload;
     const messageId = toDeterministicUuid(envelope.messageId ?? streamMsgId);
-    const requiredConfirmations = Number(
-      process.env['BLOCKCHAIN_CONFIRMATIONS'] ?? '1',
-    );
+    const { requiredConfirmations } = getBlockchainEnvConfig();
 
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -260,7 +206,7 @@ export class BlockchainDepositConsumer
         await this.depositCredit.creditDeposit(p.depositId, messageId);
       }
 
-      await this.redis.xack(STREAM, GROUP, streamMsgId);
+      await this.redis.xack(BLOCKCHAIN_EVENTS_STREAM, GROUP, streamMsgId);
     } catch (err) {
       this.logger.error(
         `Error processing stream msg ${streamMsgId} (depositId=${p.depositId})`,

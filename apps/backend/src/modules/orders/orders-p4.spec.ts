@@ -8,7 +8,7 @@ jest.mock('uuid', () => {
 import {
   OrderSide,
   OrderStatus,
-  OrderType as PrismaOrderType,
+  OrderType,
   Prisma,
   TradingPairStatus,
 } from '../../generated/prisma';
@@ -229,7 +229,7 @@ describe('OCO & Trailing Stop Backend Accounting (P4-7A & P4-7B)', () => {
       svc.placeOrder('user-1', 'trail-bad', {
         symbol: 'BTC_USDT',
         side: OrderSide.SELL,
-        type: PrismaOrderType.TRAILING_STOP as never,
+        type: OrderType.TRAILING_STOP,
         quantity: '0.2',
         callbackRate: '25',
       }),
@@ -238,7 +238,7 @@ describe('OCO & Trailing Stop Backend Accounting (P4-7A & P4-7B)', () => {
     const ok = await svc.placeOrder('user-1', 'trail-ok', {
       symbol: 'BTC_USDT',
       side: OrderSide.SELL,
-      type: PrismaOrderType.TRAILING_STOP as never,
+      type: OrderType.TRAILING_STOP,
       quantity: '0.2',
       callbackRate: '2.5',
       activationPrice: '65000',
@@ -255,7 +255,7 @@ describe('OCO & Trailing Stop Backend Accounting (P4-7A & P4-7B)', () => {
     expect(orderCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          type: PrismaOrderType.TRAILING_STOP,
+          type: OrderType.TRAILING_STOP,
           callbackRate: new Prisma.Decimal('2.5'),
           activationPrice: new Prisma.Decimal('65000'),
         }) as unknown,

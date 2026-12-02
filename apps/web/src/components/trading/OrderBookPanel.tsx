@@ -1,7 +1,7 @@
 import { useOrderBook } from '../../hooks/useApi';
 import { Spinner } from '../ui';
 import { useI18n } from '../../lib/i18nContext';
-import { formatPrice, formatQty } from '../../lib/utils';
+import { formatDecimal, formatPrice, toDecimalOrNull } from '../../lib/utils';
 import Decimal from 'decimal.js';
 
 interface Props {
@@ -14,18 +14,19 @@ interface Props {
 interface NormalizedLevel {
   price: string;
   quantity: string;
+  priceDec: Decimal;
+  qtyDec: Decimal;
 }
 
 function normalizeLevels(raw: unknown): NormalizedLevel[] {
   if (!Array.isArray(raw)) return [];
   const list: NormalizedLevel[] = [];
   for (const item of raw) {
+    let price = '';
+    let quantity = '';
     if (Array.isArray(item)) {
-      const price = String(item[0] ?? '');
-      const quantity = String(item[1] ?? '');
-      if (price && quantity && !isNaN(Number(price)) && Number(price) > 0) {
-        list.push({ price, quantity });
-      }
+      price = String(item[0] ?? '');
+      quantity = String(item[1] ?? '');
     } else if (item && typeof item === 'object') {
       const obj = item as {
         price?: string | number;
@@ -33,24 +34,22 @@ function normalizeLevels(raw: unknown): NormalizedLevel[] {
         qty?: string | number;
         amount?: string | number;
       };
-      const price = String(obj.price ?? '');
-      const quantity = String(obj.quantity ?? obj.qty ?? obj.amount ?? '');
-      if (price && quantity && !isNaN(Number(price)) && Number(price) > 0) {
-        list.push({ price, quantity });
-      }
+      price = String(obj.price ?? '');
+      quantity = String(obj.quantity ?? obj.qty ?? obj.amount ?? '');
+    }
+    const priceDec = toDecimalOrNull(price);
+    const qtyDec = toDecimalOrNull(quantity);
+    if (priceDec && qtyDec && priceDec.gt(0) && qtyDec.gt(0)) {
+      list.push({ price, quantity, priceDec, qtyDec });
     }
   }
   return list;
 }
 
-function calculateTotal(price: string, qty: string): string {
-  try {
-    const p = new Decimal(price || 0);
-    const q = new Decimal(qty || 0);
-    return p.mul(q).toFixed(2);
-  } catch {
-    return '0.00';
-  }
+function calculateBarWidth(qtyDec: Decimal, maxQtyDec: Decimal): string {
+  if (maxQtyDec.lte(0)) return '3%';
+  const pct = qtyDec.div(maxQtyDec).mul(100);
+  return `${Decimal.min(100, Decimal.max(3, pct)).toFixed(2)}%`;
 }
 
 export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice }: Props) {
@@ -69,18 +68,18 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
   const normalizedBids = normalizeLevels(orderBook?.bids);
 
   // Sort asks ascending (lowest sell price first)
-  normalizedAsks.sort((a, b) => Number(a.price) - Number(b.price));
+  normalizedAsks.sort((a, b) => a.priceDec.comparedTo(b.priceDec));
   // Sort bids descending (highest buy price first)
-  normalizedBids.sort((a, b) => Number(b.price) - Number(a.price));
+  normalizedBids.sort((a, b) => b.priceDec.comparedTo(a.priceDec));
 
   // Asks hiển thị đảo ngược để giá bán thấp nhất nằm ngay phía trên midPrice
   const asks = normalizedAsks.slice(0, 8).reverse();
   const bids = normalizedBids.slice(0, 8);
 
-  const maxQty = Math.max(
-    ...asks.map((a) => parseFloat(a.quantity) || 0),
-    ...bids.map((b) => parseFloat(b.quantity) || 0),
-    0.01
+  const maxQtyDec = Decimal.max(
+    new Decimal('0.01'),
+    ...asks.map((a) => a.qtyDec),
+    ...bids.map((b) => b.qtyDec),
   );
 
   const bestAsk = normalizedAsks[0]?.price;
@@ -129,8 +128,7 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
           {/* Asks (Sell Orders - Red) */}
           <div className="space-y-0.5 py-1">
             {asks.map((level: NormalizedLevel, idx: number) => {
-              const qty = parseFloat(level.quantity) || 0;
-              const barWidth = Math.min(100, Math.max(3, (qty / maxQty) * 100));
+              const barWidth = calculateBarWidth(level.qtyDec, maxQtyDec);
               return (
                 <div
                   key={`ask-${idx}`}
@@ -140,16 +138,16 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
                 >
                   <div
                     className="absolute right-0 inset-y-0 bg-[#f6465d]/15 pointer-events-none rounded-sm transition-all duration-300"
-                    style={{ width: `${barWidth}%` }}
+                    style={{ width: barWidth }}
                   />
                   <span className="text-[#f6465d] font-semibold relative z-10">
                     {formatPrice(level.price, tickSize)}
                   </span>
                   <span className="text-right text-[#eaecef] relative z-10">
-                    {formatQty(level.quantity, basePrecision)}
+                    {formatDecimal(level.quantity, basePrecision)}
                   </span>
                   <span className="text-right text-[#848e9c] relative z-10">
-                    {calculateTotal(level.price, level.quantity)}
+                    {level.priceDec.mul(level.qtyDec).toFixed(2)}
                   </span>
                 </div>
               );
@@ -172,8 +170,7 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
           {/* Bids (Buy Orders - Green) */}
           <div className="space-y-0.5 py-1">
             {bids.map((level: NormalizedLevel, idx: number) => {
-              const qty = parseFloat(level.quantity) || 0;
-              const barWidth = Math.min(100, Math.max(3, (qty / maxQty) * 100));
+              const barWidth = calculateBarWidth(level.qtyDec, maxQtyDec);
               return (
                 <div
                   key={`bid-${idx}`}
@@ -183,16 +180,16 @@ export function OrderBookPanel({ symbol, tickSize, basePrecision, onSelectPrice 
                 >
                   <div
                     className="absolute right-0 inset-y-0 bg-[#0ecb81]/15 pointer-events-none rounded-sm transition-all duration-300"
-                    style={{ width: `${barWidth}%` }}
+                    style={{ width: barWidth }}
                   />
                   <span className="text-[#0ecb81] font-semibold relative z-10">
                     {formatPrice(level.price, tickSize)}
                   </span>
                   <span className="text-right text-[#eaecef] relative z-10">
-                    {formatQty(level.quantity, basePrecision)}
+                    {formatDecimal(level.quantity, basePrecision)}
                   </span>
                   <span className="text-right text-[#848e9c] relative z-10">
-                    {calculateTotal(level.price, level.quantity)}
+                    {level.priceDec.mul(level.qtyDec).toFixed(2)}
                   </span>
                 </div>
               );

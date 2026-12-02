@@ -19,13 +19,9 @@ import { AdminAssetsTab } from '../components/admin/AdminAssetsTab';
 import { AdminUsersTab } from '../components/admin/AdminUsersTab';
 import { AdminAuditTab } from '../components/admin/AdminAuditTab';
 import { useI18n } from '../lib/i18nContext';
+import { API_DOCS_URL } from '../lib/env';
 
 type AdminTab = 'treasury' | 'markets' | 'assets' | 'users' | 'withdrawals' | 'audit';
-
-const API_DOCS_URL = (() => {
-  const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000/api/v1';
-  return `${apiUrl.replace(/\/api\/v1\/?$/, '')}/api/docs`;
-})();
 
 export function AdminPage() {
   const { t } = useI18n();

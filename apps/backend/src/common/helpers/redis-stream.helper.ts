@@ -90,3 +90,241 @@ export async function ensureStreamConsumerGroup(
     }
   }
 }
+
+export function parseStreamFieldArray(
+  fields?: string[],
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!fields) return result;
+  for (let i = 0; i < fields.length; i += 2) {
+    result[fields[i]] = fields[i + 1] ?? '';
+  }
+  return result;
+}
+
+export interface StreamConsumerLoopOptions {
+  baseRedis: Redis;
+  getStreamReader: () => Redis;
+  stream: string;
+  group: string;
+  consumer: string;
+  logger: Logger;
+  isRunning: () => boolean;
+  createGroupOnStart?: boolean;
+  recreateOnNoGroup?: boolean;
+  pendingCount?: number;
+  batchCount?: number;
+  blockMs?: number;
+  idleTickDelayMs?: number;
+  reclaimEveryTicks?: number;
+  reclaimMinIdleMs?: number;
+  reclaimCount?: number;
+  drainFullPelOnReclaim?: boolean;
+  onBatch: (entries: StreamMessageEntry[]) => Promise<void>;
+}
+
+type StreamReadResult = [string, StreamMessageEntry[]][] | null;
+
+export async function drainPendingStreamMessages(
+  opts: Pick<
+    StreamConsumerLoopOptions,
+    | 'baseRedis'
+    | 'getStreamReader'
+    | 'stream'
+    | 'group'
+    | 'consumer'
+    | 'isRunning'
+    | 'pendingCount'
+    | 'reclaimMinIdleMs'
+    | 'reclaimCount'
+    | 'onBatch'
+  >,
+): Promise<void> {
+  const {
+    baseRedis,
+    getStreamReader,
+    stream,
+    group,
+    consumer,
+    isRunning,
+    pendingCount = 20,
+    reclaimMinIdleMs = 30_000,
+    reclaimCount = 20,
+    onBatch,
+  } = opts;
+
+  const claimed = await reclaimStaleStreamMessages(
+    baseRedis,
+    stream,
+    group,
+    consumer,
+    reclaimMinIdleMs,
+    reclaimCount,
+  );
+  if (claimed.length > 0) {
+    await onBatch(claimed);
+  }
+
+  let lastIds: string[] = [];
+  while (isRunning()) {
+    const results = (await getStreamReader().xreadgroup(
+      'GROUP',
+      group,
+      consumer,
+      'COUNT',
+      String(pendingCount),
+      'STREAMS',
+      stream,
+      '0',
+    )) as StreamReadResult;
+
+    const entries = results?.flatMap(([, messages]) => messages ?? []) ?? [];
+    if (entries.length === 0) break;
+
+    const currentIds = entries.map(([id]) => id);
+    const stalled =
+      lastIds.length === currentIds.length &&
+      currentIds.every((id, idx) => id === lastIds[idx]);
+    if (stalled) break;
+
+    lastIds = currentIds;
+    await onBatch(entries);
+  }
+}
+
+/**
+ * Shared Redis Stream consumer loop supporting startup group creation, PEL drain,
+ * periodic XAUTOCLAIM recovery, NOGROUP recreation after Redis flushes, and XREADGROUP BLOCK.
+ */
+export async function runRedisStreamConsumer(
+  opts: StreamConsumerLoopOptions,
+): Promise<void> {
+  const {
+    baseRedis,
+    getStreamReader,
+    stream,
+    group,
+    consumer,
+    logger,
+    isRunning,
+    createGroupOnStart = true,
+    recreateOnNoGroup = true,
+    pendingCount = 20,
+    batchCount = 20,
+    blockMs = 200,
+    idleTickDelayMs = 50,
+    reclaimEveryTicks = 50,
+    reclaimMinIdleMs = 30_000,
+    reclaimCount = 20,
+    drainFullPelOnReclaim = false,
+    onBatch,
+  } = opts;
+
+  if (createGroupOnStart) {
+    try {
+      await ensureStreamConsumerGroup(baseRedis, stream, group, '0');
+    } catch (error) {
+      logger.error(
+        `Failed to create consumer group ${group} on ${stream}`,
+        error,
+      );
+      return;
+    }
+  }
+
+  try {
+    await drainPendingStreamMessages({
+      baseRedis,
+      getStreamReader,
+      stream,
+      group,
+      consumer,
+      isRunning,
+      pendingCount,
+      reclaimMinIdleMs,
+      reclaimCount,
+      onBatch,
+    });
+  } catch (err) {
+    if (isRunning()) {
+      logger.warn(
+        `Failed to drain pending messages on startup (${stream})`,
+        err,
+      );
+    }
+  }
+
+  let ticks = 0;
+  while (isRunning()) {
+    try {
+      const results = (await getStreamReader().xreadgroup(
+        'GROUP',
+        group,
+        consumer,
+        'COUNT',
+        String(batchCount),
+        'BLOCK',
+        String(blockMs),
+        'STREAMS',
+        stream,
+        '>',
+      )) as StreamReadResult;
+
+      if (results) {
+        const entries = results.flatMap(([, messages]) => messages ?? []);
+        if (entries.length > 0) {
+          await onBatch(entries);
+        }
+      }
+
+      ticks += 1;
+      if (reclaimEveryTicks > 0 && ticks >= reclaimEveryTicks) {
+        ticks = 0;
+        if (drainFullPelOnReclaim) {
+          await drainPendingStreamMessages({
+            baseRedis,
+            getStreamReader,
+            stream,
+            group,
+            consumer,
+            isRunning,
+            pendingCount,
+            reclaimMinIdleMs,
+            reclaimCount,
+            onBatch,
+          });
+        } else {
+          const claimed = await reclaimStaleStreamMessages(
+            baseRedis,
+            stream,
+            group,
+            consumer,
+            reclaimMinIdleMs,
+            reclaimCount,
+          );
+          if (claimed.length > 0) {
+            await onBatch(claimed);
+          }
+        }
+      }
+
+      if (idleTickDelayMs > 0 && isRunning()) {
+        await new Promise((r) => setTimeout(r, idleTickDelayMs));
+      }
+    } catch (error) {
+      if (!isRunning()) break;
+      if (recreateOnNoGroup && isNoGroupError(error)) {
+        logger.warn(
+          `${stream} stream/group missing after flush; recreating consumer group ${group}`,
+        );
+        await ensureStreamConsumerGroup(baseRedis, stream, group, '0').catch(
+          () => undefined,
+        );
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      logger.error(`Error in stream consumer loop (${stream})`, error);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}

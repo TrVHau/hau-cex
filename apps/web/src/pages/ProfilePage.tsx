@@ -19,6 +19,7 @@ import {
   usePreferences,
   useUpdatePreferences,
 } from '../hooks/useAuth';
+import { useCopyToClipboard } from '../hooks/useUiHelpers';
 import { TwoFactorModal } from '../components/profile/TwoFactorModal';
 import { ApiKeysPanel } from '../components/profile/ApiKeysPanel';
 import { SecurityTab } from '../components/profile/SecurityTab';
@@ -40,7 +41,8 @@ export function ProfilePage() {
   const updatePreferences = useUpdatePreferences();
 
   const [activeTab, setActiveTab] = useState<'SECURITY' | 'INFO' | 'NOTIF' | 'PREF'>('SECURITY');
-  const [copiedUserId, setCopiedUserId] = useState(false);
+  const { isCopied, copy } = useCopyToClipboard(2000);
+  const copiedUserId = isCopied('userId');
 
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
@@ -68,9 +70,7 @@ export function ProfilePage() {
     : 'July 2026';
 
   const copyUserId = () => {
-    void navigator.clipboard.writeText(userId);
-    setCopiedUserId(true);
-    setTimeout(() => setCopiedUserId(false), 2000);
+    void copy(userId, 'userId');
   };
 
   return (

@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { Search, Filter } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { Spinner, CoinIcon } from '../ui';
-import { formatDecimal } from '../../lib/utils';
+import { formatDecimal, toDecimalOrNull } from '../../lib/utils';
+import { getAssetUsdtPrice, getUsdtPriceMap } from '../../lib/portfolio';
 import { useI18n } from '../../lib/i18nContext';
 import type { Market, WalletBalance } from '../../types';
 
@@ -13,6 +14,8 @@ interface WalletAssetsTableProps {
   isLoading: boolean;
   onDeposit: (asset: string) => void;
 }
+
+const SMALL_BALANCE_THRESHOLD = new Decimal('0.001');
 
 export function WalletAssetsTable({
   balances,
@@ -27,19 +30,26 @@ export function WalletAssetsTable({
   const [search, setSearch] = useState('');
   const [hideSmall, setHideSmall] = useState(false);
 
+  const usdtPriceMap = getUsdtPriceMap(markets);
+
   const filteredBalances = balances
     .filter((b) => {
       const assetStr = b.asset || '';
       const matchesSearch = assetStr.toLowerCase().includes(search.toLowerCase());
       if (!matchesSearch) return false;
-      if (activeTab === 'AVAILABLE' && parseFloat(b.available) <= 0) return false;
-      if (activeTab === 'LOCKED' && parseFloat(b.locked) <= 0) return false;
-      if (hideSmall && parseFloat(b.total) <= 0.001) return false;
+      const avail = toDecimalOrNull(b.available) ?? new Decimal(0);
+      const locked = toDecimalOrNull(b.locked) ?? new Decimal(0);
+      const total = toDecimalOrNull(b.total) ?? new Decimal(0);
+      if (activeTab === 'AVAILABLE' && avail.lte(0)) return false;
+      if (activeTab === 'LOCKED' && locked.lte(0)) return false;
+      if (hideSmall && total.lte(SMALL_BALANCE_THRESHOLD)) return false;
       return true;
     })
     .sort((a, b) => {
       if (sortBy === 'TOTAL') {
-        return parseFloat(b.total) - parseFloat(a.total);
+        const bTot = toDecimalOrNull(b.total) ?? new Decimal(0);
+        const aTot = toDecimalOrNull(a.total) ?? new Decimal(0);
+        return bTot.comparedTo(aTot);
       }
       return a.asset.localeCompare(b.asset);
     });
@@ -148,15 +158,11 @@ export function WalletAssetsTable({
                     (m) => m.baseAsset === b.asset && m.quoteAsset === 'USDT',
                   );
                   const isUsdStable = b.asset === 'USDT' || b.asset === 'USDC';
-                  const price = isUsdStable
-                    ? '1.00'
-                    : (pairMarket?.lastPrice ?? pairMarket?.ticker?.lastPrice ?? null);
-                  const valUsd = price
-                    ? `$${new Decimal(b.total).mul(new Decimal(price)).toFixed(2)}`
-                    : '—';
-                  const rawChange = pairMarket?.ticker?.priceChange24h;
-                  const changeVal =
-                    rawChange !== null && rawChange !== undefined ? Number(rawChange) : null;
+                  const unitPrice = getAssetUsdtPrice(b.asset, usdtPriceMap);
+                  const totalDec = toDecimalOrNull(b.total);
+                  const valUsd =
+                    unitPrice && totalDec ? `$${totalDec.mul(unitPrice).toFixed(2)}` : '—';
+                  const changeDec = toDecimalOrNull(pairMarket?.ticker?.priceChange24h);
 
                   return (
                     <tr key={b.asset} className="hover:bg-[#1a1e26] transition-colors">
@@ -196,18 +202,18 @@ export function WalletAssetsTable({
                       <td className="py-2.5 px-2 text-right font-bold text-white whitespace-nowrap">{valUsd}</td>
                       <td
                         className={`py-2.5 px-2 text-right font-semibold whitespace-nowrap ${
-                          changeVal === null || Number.isNaN(changeVal)
+                          changeDec === null
                             ? 'text-[#848e9c]'
-                            : changeVal >= 0
+                            : changeDec.gte(0)
                               ? 'text-[#0ecb81]'
                               : 'text-[#f6465d]'
                         }`}
                       >
                         {isUsdStable
                           ? '0.00%'
-                          : changeVal === null || Number.isNaN(changeVal)
+                          : changeDec === null
                             ? '—'
-                            : `${changeVal >= 0 ? '+' : ''}${changeVal.toFixed(2)}%`}
+                            : `${changeDec.gte(0) ? '+' : ''}${changeDec.toFixed(2)}%`}
                       </td>
                       <td className="py-2.5 px-2 text-right font-sans whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">

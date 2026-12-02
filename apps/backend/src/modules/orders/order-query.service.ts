@@ -5,11 +5,8 @@ import { OrderStatus, Prisma } from '../../generated/prisma';
 import {
   buildCursorWhere,
   buildPaginatedResult,
-  decodeCursor,
-  encodeCursor,
   formatDecimal,
   OrderNotFoundException,
-  OrderType,
   PaginatedResponseDto,
 } from '../../common';
 import {
@@ -17,7 +14,6 @@ import {
   OrderResponseDto,
 } from './dto/order-response.dto';
 import { OrderListQueryDto } from './dto/order-list-query.dto';
-import { UserTradesQueryDto } from './dto/user-trades-query.dto';
 import { OrderWithPair, OrderTradeItem } from './types';
 
 @Injectable()
@@ -135,51 +131,26 @@ export class OrderQueryService {
       },
     });
 
-    return trades.map((t) => {
-      const isBuyer = t.buyOrderId === orderId;
-      const isTaker =
-        (isBuyer && t.takerSide === 'BUY') ||
-        (!isBuyer && t.takerSide === 'SELL');
-      return {
-        id: t.id,
-        orderId,
-        side: isBuyer ? 'BUY' : 'SELL',
-        price: formatDecimal(t.executionPrice),
-        quantity: formatDecimal(t.executedQuantity),
-        quoteAmount: formatDecimal(t.quoteAmount),
-        fee: formatDecimal(isBuyer ? t.buyerFeeAmount : t.sellerFeeAmount),
-        role: isTaker ? 'TAKER' : 'MAKER',
-        takerSide: t.takerSide,
-        matchedAt: t.matchedAt.toISOString(),
-      };
-    });
+    return trades.map((t) =>
+      this.toOrderTradeItem(t, t.buyOrderId === orderId, orderId),
+    );
   }
 
   // lấy danh sách lịch sử khớp lệnh của user hiện tại (phân trang cursor theo matchedAt)
   async getUserTrades(
     userId: string,
-    query: UserTradesQueryDto,
+    query: OrderListQueryDto,
   ): Promise<PaginatedResponseDto<OrderTradeItem>> {
     const { symbol, limit = 20, cursor } = query;
     const normalizedSymbol = symbol?.trim().toUpperCase();
-    const decodedCursor = cursor ? decodeCursor(cursor) : null;
-    const cursorDate = decodedCursor ? new Date(decodedCursor.createdAt) : null;
+    const cursorFilter = buildCursorWhere(cursor, 'matchedAt');
 
     const rows = await this.prisma.trade.findMany({
       where: {
         settledAt: { not: null },
         AND: [
           { OR: [{ buyerUserId: userId }, { sellerUserId: userId }] },
-          ...(decodedCursor && cursorDate
-            ? [
-                {
-                  OR: [
-                    { matchedAt: { lt: cursorDate } },
-                    { matchedAt: cursorDate, id: { lt: decodedCursor.id } },
-                  ],
-                },
-              ]
-            : []),
+          ...(cursorFilter ? [cursorFilter] : []),
         ],
         ...(normalizedSymbol && { tradingPair: { symbol: normalizedSymbol } }),
       },
@@ -190,48 +161,65 @@ export class OrderQueryService {
       take: limit + 1,
     });
 
-    const hasMore = rows.length > limit;
-    const sliced = hasMore ? rows.slice(0, limit) : rows;
-    const last = sliced.length > 0 ? sliced[sliced.length - 1] : null;
-
-    return {
-      items: sliced.map((t) => {
+    return buildPaginatedResult(
+      rows,
+      limit,
+      (t) => {
         const isBuyer =
           t.buyerUserId === userId &&
           (t.sellerUserId !== userId || t.takerSide === 'BUY');
-        const isTaker =
-          (isBuyer && t.takerSide === 'BUY') ||
-          (!isBuyer && t.takerSide === 'SELL');
+        return this.toOrderTradeItem(
+          t,
+          isBuyer,
+          isBuyer ? t.buyOrderId : t.sellOrderId,
+        );
+      },
+      (t) => t.matchedAt,
+    );
+  }
 
-        return {
-          id: t.id,
-          orderId: isBuyer ? t.buyOrderId : t.sellOrderId,
-          symbol: t.tradingPair.symbol,
-          side: isBuyer ? 'BUY' : 'SELL',
-          price: formatDecimal(t.executionPrice),
-          quantity: formatDecimal(t.executedQuantity),
-          quoteAmount: formatDecimal(t.quoteAmount),
-          fee: formatDecimal(isBuyer ? t.buyerFeeAmount : t.sellerFeeAmount),
-          role: isTaker ? 'TAKER' : 'MAKER',
-          takerSide: t.takerSide,
-          matchedAt: t.matchedAt.toISOString(),
-        };
-      }),
-      nextCursor:
-        hasMore && last
-          ? encodeCursor({ id: last.id, createdAt: last.matchedAt })
-          : null,
-      hasMore,
+  // ─── Mappers ──────────────────────────────────────────────────────────────
+  private toOrderTradeItem(
+    trade: {
+      id: string;
+      executionPrice: Prisma.Decimal;
+      executedQuantity: Prisma.Decimal;
+      quoteAmount: Prisma.Decimal;
+      buyerFeeAmount: Prisma.Decimal;
+      sellerFeeAmount: Prisma.Decimal;
+      takerSide: string;
+      matchedAt: Date;
+      tradingPair?: { symbol: string };
+    },
+    isBuyer: boolean,
+    orderId: string,
+  ): OrderTradeItem {
+    const isTaker =
+      (isBuyer && trade.takerSide === 'BUY') ||
+      (!isBuyer && trade.takerSide === 'SELL');
+    return {
+      id: trade.id,
+      orderId,
+      ...(trade.tradingPair ? { symbol: trade.tradingPair.symbol } : {}),
+      side: isBuyer ? 'BUY' : 'SELL',
+      price: formatDecimal(trade.executionPrice),
+      quantity: formatDecimal(trade.executedQuantity),
+      quoteAmount: formatDecimal(trade.quoteAmount),
+      fee: formatDecimal(
+        isBuyer ? trade.buyerFeeAmount : trade.sellerFeeAmount,
+      ),
+      role: isTaker ? 'TAKER' : 'MAKER',
+      takerSide: trade.takerSide,
+      matchedAt: trade.matchedAt.toISOString(),
     };
   }
 
-  // ─── Mapper ───────────────────────────────────────────────────────────────
   private toResponseDto(order: OrderWithPair): OrderResponseDto {
     return {
       orderId: order.id,
       symbol: order.tradingPair.symbol,
       side: order.side,
-      type: order.type as unknown as OrderType,
+      type: order.type,
       timeInForce: order.timeInForce,
       status: order.status,
       price: formatDecimal(order.price),

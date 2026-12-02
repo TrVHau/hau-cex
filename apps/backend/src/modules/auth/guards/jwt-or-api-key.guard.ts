@@ -8,7 +8,11 @@ import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import type { Request } from 'express';
 import { ApiKeyPermission } from '../../../generated/prisma';
-import { API_PERMISSION_KEY, type AuthenticatedUser } from '../../../common';
+import {
+  API_PERMISSION_KEY,
+  extractBearerToken,
+  type AuthenticatedUser,
+} from '../../../common';
 import { AuthApiKeysService } from '../auth-api-keys.service';
 
 @Injectable()
@@ -22,13 +26,9 @@ export class JwtOrApiKeyGuard extends AuthGuard('jwt-access') {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<Request>();
-    const authHeader = req.headers['authorization'];
     const apiKeyHeader = req.headers['x-api-key'];
 
-    if (
-      typeof authHeader === 'string' &&
-      authHeader.toLowerCase().startsWith('bearer ')
-    ) {
+    if (extractBearerToken(req.headers['authorization'])) {
       return (await super.canActivate(context)) as boolean;
     }
 

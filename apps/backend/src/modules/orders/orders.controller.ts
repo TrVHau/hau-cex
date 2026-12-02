@@ -30,7 +30,6 @@ import {
 } from '../../common';
 import { ActiveOrderQueryDto } from './dto/active-order-query.dto';
 import { OrderListQueryDto } from './dto/order-list-query.dto';
-import { UserTradesQueryDto } from './dto/user-trades-query.dto';
 import { OrderQueryService } from './order-query.service';
 import { OrdersService } from './orders.service';
 import { AmendOrderDto } from './dto/amend-order.dto';
@@ -97,7 +96,7 @@ export class OrdersController {
   @Get('trades/me')
   getUserTrades(
     @CurrentUser() user: AuthenticatedUser,
-    @Query() query: UserTradesQueryDto,
+    @Query() query: OrderListQueryDto,
   ) {
     return this.orderQueryService.getUserTrades(user.userId, query);
   }

@@ -6,6 +6,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
+import { TOTP_CODE_REGEX } from '../../common';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const TOTP_CIPHER_PREFIX = 'enc:v1:';
@@ -127,7 +128,8 @@ export function verifyTotpCodeWithStep(
   windowSteps = 1,
 ): { valid: boolean; matchedStep: number | null } {
   const trimmed = code.trim();
-  if (!/^\d{6}$/.test(trimmed)) return { valid: false, matchedStep: null };
+  if (!TOTP_CODE_REGEX.test(trimmed))
+    return { valid: false, matchedStep: null };
 
   let secretBuf: Buffer;
   try {
@@ -152,15 +154,6 @@ export function verifyTotpCodeWithStep(
   }
 
   return { valid: false, matchedStep: null };
-}
-
-/** Xác thực mã TOTP 6 chữ số với độ lệch cửa sổ ±windowSteps (mặc định ±30s) */
-export function verifyTotpCode(
-  base32Secret: string,
-  code: string,
-  windowSteps = 1,
-): boolean {
-  return verifyTotpCodeWithStep(base32Secret, code, windowSteps).valid;
 }
 
 /** Tạo otpauth:// URI tương thích Google Authenticator / Authy */

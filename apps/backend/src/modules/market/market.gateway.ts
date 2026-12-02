@@ -12,7 +12,11 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
-import { corsOriginValidator, type AuthenticatedUser } from '../../common';
+import {
+  corsOriginValidator,
+  extractBearerToken,
+  type AuthenticatedUser,
+} from '../../common';
 import { SessionSecurityService } from '../auth/session-security.service';
 import type { JwtAccessPayload } from '../auth/types';
 import type { MarketSubscribePayload, MarketSubscribeResponse } from './types';
@@ -96,18 +100,10 @@ export class MarketGateway
   private extractBearerToken(client: Socket): string | null {
     const authPayload = client.handshake.auth as
       Record<string, unknown> | undefined;
-    const authToken = authPayload?.token;
-    if (typeof authToken === 'string' && authToken.trim()) {
-      return authToken.replace(/^Bearer\s+/i, '').trim();
-    }
-    const header = client.handshake.headers?.authorization;
-    if (
-      typeof header === 'string' &&
-      header.toLowerCase().startsWith('bearer ')
-    ) {
-      return header.slice(7).trim();
-    }
-    return null;
+    return extractBearerToken(
+      client.handshake.headers?.authorization,
+      authPayload?.token,
+    );
   }
 
   @SubscribeMessage('market.subscribe')

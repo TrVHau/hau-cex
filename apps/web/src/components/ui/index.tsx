@@ -1,4 +1,6 @@
-import React, { type ReactNode } from 'react';
+import React, { useEffect, type ReactNode } from 'react';
+import { CheckCircle2, Copy, X } from 'lucide-react';
+import { useCopyToClipboard } from '../../hooks/useUiHelpers';
 
 // ─── Card ──────────────────────────────────────────────────────────────────
 interface CardProps {
@@ -195,8 +197,12 @@ export function Alert({ type, message, onClose, className = '' }: AlertProps) {
     >
       <span>{message}</span>
       {onClose && (
-        <button onClick={onClose} className="ml-4 opacity-70 hover:opacity-100 cursor-pointer">
-          ✕
+        <button
+          type="button"
+          onClick={onClose}
+          className="ml-4 opacity-70 hover:opacity-100 cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
         </button>
       )}
     </div>
@@ -217,6 +223,182 @@ export function LoadingPage() {
   return (
     <div className="flex items-center justify-center min-h-[60vh]">
       <Spinner className="w-8 h-8" />
+    </div>
+  );
+}
+
+// ─── Modal ─────────────────────────────────────────────────────────────────
+interface ModalProps {
+  onClose: () => void;
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  icon?: ReactNode;
+  iconClassName?: string;
+  maxWidthClassName?: string;
+  panelClassName?: string;
+  bodyClassName?: string;
+  backdropClassName?: string;
+  headerBorderClassName?: string;
+  closeIconSize?: 'sm' | 'md';
+  children: ReactNode;
+}
+
+export function Modal({
+  onClose,
+  title,
+  subtitle,
+  icon,
+  iconClassName = 'w-8 h-8 rounded-lg bg-[#f5b642]/15 text-[#f5b642]',
+  maxWidthClassName = 'max-w-md',
+  panelClassName = 'bg-[#14171d] border border-[#232933] rounded-xl',
+  bodyClassName = 'p-5',
+  backdropClassName = 'bg-black/70 backdrop-blur-sm',
+  headerBorderClassName = 'border-[#232933]',
+  closeIconSize = 'sm',
+  children,
+}: ModalProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${backdropClassName}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={`w-full ${maxWidthClassName} max-h-[90vh] overflow-y-auto shadow-2xl relative ${panelClassName}`}>
+        {title !== undefined && (
+          <div className={`flex items-center justify-between px-5 py-4 border-b ${headerBorderClassName}`}>
+            <div className="flex items-center gap-2.5">
+              {icon && (
+                <div className={`flex items-center justify-center shrink-0 ${iconClassName}`}>
+                  {icon}
+                </div>
+              )}
+              <div>
+                <h2 className="text-base font-bold text-white">{title}</h2>
+                {subtitle && <p className="text-xs text-[#848e9c]">{subtitle}</p>}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-[#848e9c] hover:text-white p-1 rounded-lg hover:bg-[#1e232d] cursor-pointer"
+            >
+              <X className={closeIconSize === 'md' ? 'w-5 h-5' : 'w-4 h-4'} />
+            </button>
+          </div>
+        )}
+        <div className={bodyClassName}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+// ─── LoadMoreFooter ────────────────────────────────────────────────────────
+interface LoadMoreFooterProps {
+  hasNextPage?: boolean;
+  isFetchingNextPage: boolean;
+  onLoadMore: () => void;
+  label: string;
+  size?: 'xs' | 'sm';
+  borderClassName?: string;
+}
+
+export function LoadMoreFooter({
+  hasNextPage,
+  isFetchingNextPage,
+  onLoadMore,
+  label,
+  size = 'sm',
+  borderClassName = 'border-[#232933]',
+}: LoadMoreFooterProps) {
+  if (!hasNextPage) return null;
+  return (
+    <div className={`p-3 border-t ${borderClassName} flex justify-center`}>
+      <Button
+        variant="secondary"
+        size={size}
+        onClick={onLoadMore}
+        isLoading={isFetchingNextPage}
+      >
+        {label}
+      </Button>
+    </div>
+  );
+}
+
+// ─── PreferenceToggleRow ───────────────────────────────────────────────────
+interface PreferenceToggleRowProps {
+  title: string;
+  description: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  compact?: boolean;
+}
+
+export function PreferenceToggleRow({
+  title,
+  description,
+  checked,
+  onChange,
+  compact = false,
+}: PreferenceToggleRowProps) {
+  return (
+    <div
+      className={`flex items-center justify-between bg-[#1b2028] rounded-lg border border-[#282f3c] ${
+        compact ? 'p-3' : 'p-3.5'
+      }`}
+    >
+      <div>
+        <div className="text-xs font-semibold text-white">{title}</div>
+        <div className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-[#848e9c]`}>
+          {description}
+        </div>
+      </div>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="accent-[#f5b642] w-4 h-4 cursor-pointer"
+      />
+    </div>
+  );
+}
+
+// ─── CopyableSecretBanner ──────────────────────────────────────────────────
+interface CopyableSecretBannerProps {
+  notice: string;
+  secret: string;
+  copyTitle?: string;
+}
+
+export function CopyableSecretBanner({ notice, secret, copyTitle }: CopyableSecretBannerProps) {
+  const { isCopied, copy } = useCopyToClipboard();
+  return (
+    <div className="p-3 bg-[#0ecb81]/10 border border-[#0ecb81]/30 rounded-lg space-y-1.5 text-xs">
+      <div className="font-semibold text-[#0ecb81]">{notice}</div>
+      <div className="flex items-center justify-between gap-2 bg-[#0e1116] border border-[#232933] rounded px-2.5 py-1.5">
+        <span className="font-mono text-[#eaecef] break-all">{secret}</span>
+        <button
+          type="button"
+          onClick={() => { void copy(secret); }}
+          className="shrink-0 text-[#848e9c] hover:text-white cursor-pointer"
+          title={copyTitle}
+        >
+          {isCopied() ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81]" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" />
+          )}
+        </button>
+      </div>
     </div>
   );
 }

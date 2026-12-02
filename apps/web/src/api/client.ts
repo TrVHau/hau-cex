@@ -3,6 +3,7 @@ import axios, {
   type AxiosResponse,
   type InternalAxiosRequestConfig,
 } from 'axios';
+import type { ApiResponseDto } from '@hau-cex/shared-types';
 import { authStore } from '../store/authStore';
 import { resetSocketConnection, syncSocketAuth } from '../hooks/useWebSocket';
 import {
@@ -10,9 +11,10 @@ import {
   isTokenExpiringSoon,
   shouldBypassProactiveRefresh,
 } from '../lib/authToken';
+import { API_BASE_URL } from '../lib/env';
+import { getApiErrorCode } from '../lib/utils';
 
-const rawUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
-export const API_BASE_URL = rawUrl.endsWith('/api/v1') ? rawUrl : `${rawUrl}/api/v1`;
+export { API_BASE_URL };
 
 export const apiClient: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
@@ -26,7 +28,7 @@ const refreshAccessTokenSingleFlight = createSingleFlightRefresh(async () => {
   if (!refreshToken) {
     throw new Error('NO_REFRESH_TOKEN');
   }
-  const res = await axios.post<{ data: { accessToken: string; refreshToken: string } }>(
+  const res = await axios.post<ApiResponseDto<{ accessToken: string; refreshToken: string }>>(
     `${API_BASE_URL}/auth/refresh`,
     { refreshToken },
   );
@@ -60,7 +62,11 @@ apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) =>
       token = await refreshAccessTokenSingleFlight();
     } catch (refreshError) {
       const status = axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined;
-      if (status === 401 || status === 403 || (refreshError as Error)?.message === 'NO_REFRESH_TOKEN') {
+      if (
+        status === 401 ||
+        status === 403 ||
+        (refreshError instanceof Error && refreshError.message === 'NO_REFRESH_TOKEN')
+      ) {
         clearSessionAndRedirectToLogin();
         return Promise.reject(refreshError);
       }
@@ -93,10 +99,7 @@ apiClient.interceptors.response.use(
 
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
     const reqUrl = originalRequest?.url ?? '';
-    const responseErrorCode =
-      (error.response?.data as { error?: { code?: string }; code?: string } | undefined)
-        ?.error?.code ??
-      (error.response?.data as { code?: string } | undefined)?.code;
+    const responseErrorCode = getApiErrorCode(error);
     const is2faValidationError =
       responseErrorCode === 'INVALID_2FA_CODE' ||
       responseErrorCode === 'TWO_FACTOR_REQUIRED';

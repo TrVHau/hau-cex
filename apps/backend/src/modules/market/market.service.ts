@@ -1,12 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
-import { Prisma } from '../../generated/prisma';
+import { Prisma, type TradingPair } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import {
-  MarketNotFoundException,
-  formatDecimal,
-  ORDERBOOK_CACHE_PREFIX,
-} from '../../common';
+import { formatDecimal, ORDERBOOK_CACHE_PREFIX } from '../../common';
+import { findPairBySymbolOrThrow } from './market.constants';
 import { MarketOrderbookService } from './market-orderbook.service';
 import { MarketKlinesService } from './market-klines.service';
 import {
@@ -17,6 +14,11 @@ import {
   KlineItem,
 } from './types';
 
+type PairWithAssetSymbols = TradingPair & {
+  baseAsset: { symbol: string };
+  quoteAsset: { symbol: string };
+};
+
 @Injectable()
 export class MarketService {
   constructor(
@@ -25,6 +27,52 @@ export class MarketService {
     private readonly orderbookService: MarketOrderbookService,
     private readonly klinesService: MarketKlinesService,
   ) {}
+
+  private computePriceChange24h(
+    lastPrice: Prisma.Decimal | string | null,
+    firstPrice: Prisma.Decimal | string | null,
+  ): string {
+    if (lastPrice === null || firstPrice === null) return '0.00';
+    const lastDec =
+      lastPrice instanceof Prisma.Decimal
+        ? lastPrice
+        : new Prisma.Decimal(lastPrice);
+    const firstDec =
+      firstPrice instanceof Prisma.Decimal
+        ? firstPrice
+        : new Prisma.Decimal(firstPrice);
+    return firstDec.gt(0)
+      ? lastDec.minus(firstDec).div(firstDec).mul(100).toFixed(2)
+      : '0.00';
+  }
+
+  private toMarketDetailResult(
+    pair: PairWithAssetSymbols,
+    lastPrice: string | null,
+    bestBid: string | null,
+    bestAsk: string | null,
+    ticker?: MarketDetailResult['ticker'],
+  ): MarketDetailResult {
+    return {
+      id: pair.id,
+      symbol: pair.symbol,
+      baseAsset: pair.baseAsset.symbol,
+      quoteAsset: pair.quoteAsset.symbol,
+      pricePrecision: pair.pricePrecision,
+      quantityPrecision: pair.quantityPrecision,
+      tickSize: formatDecimal(pair.tickSize),
+      stepSize: formatDecimal(pair.stepSize),
+      minQuantity: formatDecimal(pair.minQuantity),
+      minNotional: formatDecimal(pair.minNotional),
+      makerFeeRate: formatDecimal(pair.makerFeeRate),
+      takerFeeRate: formatDecimal(pair.takerFeeRate),
+      status: pair.status,
+      lastPrice,
+      bestBid,
+      bestAsk,
+      ...(ticker ? { ticker } : {}),
+    };
+  }
 
   async listMarkets(): Promise<MarketDetailResult[]> {
     const pairs = await this.prisma.tradingPair.findMany({
@@ -102,47 +150,23 @@ export class MarketService {
       );
       const lastPrice = lastTradesMap.get(pair.id) ?? null;
       const stat = statsMap.get(pair.id);
-      const firstPrice = stat?.first_price ?? lastPrice;
-      const lastNum = lastPrice !== null ? new Prisma.Decimal(lastPrice) : null;
-      const firstNum =
-        firstPrice !== null ? new Prisma.Decimal(firstPrice) : null;
-      const priceChange24h =
-        lastNum && firstNum && firstNum.gt(0)
-          ? lastNum.minus(firstNum).div(firstNum).mul(100).toFixed(2)
-          : '0.00';
-
-      return {
-        id: pair.id,
-        symbol: pair.symbol,
-        baseAsset: pair.baseAsset.symbol,
-        quoteAsset: pair.quoteAsset.symbol,
-        pricePrecision: pair.pricePrecision,
-        quantityPrecision: pair.quantityPrecision,
-        tickSize: formatDecimal(pair.tickSize),
-        stepSize: formatDecimal(pair.stepSize),
-        minQuantity: formatDecimal(pair.minQuantity),
-        minNotional: formatDecimal(pair.minNotional),
-        makerFeeRate: formatDecimal(pair.makerFeeRate),
-        takerFeeRate: formatDecimal(pair.takerFeeRate),
-        status: pair.status,
+      const priceChange24h = this.computePriceChange24h(
         lastPrice,
-        bestBid,
-        bestAsk,
-        ticker: {
-          volume24h: formatDecimal(stat?.base_vol ?? '0') || '0',
-          quoteVolume24h: formatDecimal(stat?.quote_vol ?? '0') || '0',
-          priceChange24h,
-          high24h: formatDecimal(stat?.high_val ?? lastPrice ?? '0') || '0',
-          low24h: formatDecimal(stat?.low_val ?? lastPrice ?? '0') || '0',
-        },
-      };
+        stat?.first_price ?? lastPrice,
+      );
+
+      return this.toMarketDetailResult(pair, lastPrice, bestBid, bestAsk, {
+        volume24h: formatDecimal(stat?.base_vol ?? '0') || '0',
+        quoteVolume24h: formatDecimal(stat?.quote_vol ?? '0') || '0',
+        priceChange24h,
+        high24h: formatDecimal(stat?.high_val ?? lastPrice ?? '0') || '0',
+        low24h: formatDecimal(stat?.low_val ?? lastPrice ?? '0') || '0',
+      });
     });
   }
 
   async getMarketDetail(symbol: string): Promise<MarketDetailResult> {
-    const normalized = symbol.toUpperCase();
-    const pair = await this.prisma.tradingPair.findUnique({
-      where: { symbol: normalized },
+    const pair = await findPairBySymbolOrThrow(this.prisma, symbol, {
       include: {
         baseAsset: {
           select: { id: true, symbol: true, name: true, decimals: true },
@@ -152,10 +176,6 @@ export class MarketService {
         },
       },
     });
-
-    if (!pair) {
-      throw new MarketNotFoundException();
-    }
 
     const lastTrade = await this.prisma.trade.findFirst({
       where: { tradingPairId: pair.id, settledAt: { not: null } },
@@ -167,36 +187,18 @@ export class MarketService {
       pair.symbol,
     );
 
-    return {
-      id: pair.id,
-      symbol: pair.symbol,
-      baseAsset: pair.baseAsset.symbol,
-      quoteAsset: pair.quoteAsset.symbol,
-      pricePrecision: pair.pricePrecision,
-      quantityPrecision: pair.quantityPrecision,
-      tickSize: formatDecimal(pair.tickSize),
-      stepSize: formatDecimal(pair.stepSize),
-      minQuantity: formatDecimal(pair.minQuantity),
-      minNotional: formatDecimal(pair.minNotional),
-      makerFeeRate: formatDecimal(pair.makerFeeRate),
-      takerFeeRate: formatDecimal(pair.takerFeeRate),
-      status: pair.status,
-      lastPrice: formatDecimal(lastTrade?.executionPrice),
+    return this.toMarketDetailResult(
+      pair,
+      formatDecimal(lastTrade?.executionPrice) ?? null,
       bestBid,
       bestAsk,
-    };
+    );
   }
 
   async getMarketTicker(symbol: string): Promise<MarketTickerResult> {
-    const normalized = symbol.toUpperCase();
-    const pair = await this.prisma.tradingPair.findUnique({
-      where: { symbol: normalized },
+    const pair = await findPairBySymbolOrThrow(this.prisma, symbol, {
       select: { id: true, symbol: true },
     });
-
-    if (!pair) {
-      throw new MarketNotFoundException();
-    }
 
     const lastTrade = await this.prisma.trade.findFirst({
       where: { tradingPairId: pair.id, settledAt: { not: null } },
@@ -231,15 +233,10 @@ export class MarketService {
     });
 
     const lastPriceDec = lastTrade?.executionPrice ?? null;
-    const firstPriceDec = firstTrade24h?.executionPrice ?? lastPriceDec;
-    const priceChange24h =
-      lastPriceDec && firstPriceDec && firstPriceDec.gt(0)
-        ? lastPriceDec
-            .minus(firstPriceDec)
-            .div(firstPriceDec)
-            .mul(100)
-            .toFixed(2)
-        : '0.00';
+    const priceChange24h = this.computePriceChange24h(
+      lastPriceDec,
+      firstTrade24h?.executionPrice ?? lastPriceDec,
+    );
 
     const baseVol = formatDecimal(volume24h._sum.executedQuantity) || '0';
     const quoteVol = formatDecimal(volume24h._sum.quoteAmount) || '0';
@@ -282,15 +279,9 @@ export class MarketService {
     symbol: string,
     limit = 50,
   ): Promise<RecentTradeItem[]> {
-    const normalized = symbol.toUpperCase();
-    const pair = await this.prisma.tradingPair.findUnique({
-      where: { symbol: normalized },
+    const pair = await findPairBySymbolOrThrow(this.prisma, symbol, {
       select: { id: true },
     });
-
-    if (!pair) {
-      throw new MarketNotFoundException();
-    }
 
     const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 100);
 

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Play, Pause, Plus, Pencil } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { adminApi } from '../../api/admin';
-import { Card, Badge, Button, Spinner, PairIcon, Input } from '../ui';
+import { Card, Badge, Button, Spinner, PairIcon, Input, Modal } from '../ui';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { AdminMarket } from '../../types';
@@ -277,16 +277,17 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
       </Card>
 
       {formState && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={handleSubmit}
-            className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-3 shadow-2xl"
-          >
-            <div className="text-sm font-bold text-white">
-              {formState.mode === 'create'
-                ? t('admin.mktModalCreateTitle')
-                : t('admin.mktModalEditTitle', { symbol: formState.symbol ?? '' })}
-            </div>
+        <Modal
+          onClose={() => setFormState(null)}
+          title={
+            formState.mode === 'create'
+              ? t('admin.mktModalCreateTitle')
+              : t('admin.mktModalEditTitle', { symbol: formState.symbol ?? '' })
+          }
+          maxWidthClassName="max-w-md"
+          panelClassName="bg-[#14171d] border border-[#2b3240] rounded-xl"
+        >
+          <form onSubmit={handleSubmit} className="space-y-3">
 
             {formState.mode === 'create' && (
               <>
@@ -403,7 +404,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
               </Button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </>
   );

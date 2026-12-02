@@ -1,7 +1,7 @@
 import { useRecentTrades } from '../../hooks/useApi';
 import { Spinner } from '../ui';
 import { useI18n } from '../../lib/i18nContext';
-import { formatPrice, formatQty, formatTime } from '../../lib/utils';
+import { formatDecimal, formatPrice, formatTime } from '../../lib/utils';
 import type { Trade } from '../../types';
 
 interface Props {
@@ -56,7 +56,7 @@ export function RecentTradesPanel({ symbol, tickSize, basePrecision }: Props) {
                   {formatPrice(t.price, tickSize)}
                 </span>
                 <span className="text-right text-[#eaecef]">
-                  {formatQty(t.quantity, basePrecision)}
+                  {formatDecimal(t.quantity, basePrecision)}
                 </span>
                 <span className="text-right text-[#848e9c] text-[11px]">
                   {rawTime ? formatTime(rawTime) : '—'}

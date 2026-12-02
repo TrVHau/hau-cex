@@ -5,7 +5,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ethers } from 'ethers';
-import { toDeterministicUuid } from '../common';
+import { getBlockchainEnvConfig, toDeterministicUuid } from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { DepositCreditService } from '../modules/deposits/deposit-credit.service';
 
@@ -27,7 +27,7 @@ export class DepositConfirmationWorker
   ) {}
 
   onModuleInit(): void {
-    const rpcUrl = process.env['BLOCKCHAIN_RPC_URL'];
+    const { rpcUrl } = getBlockchainEnvConfig();
     if (!rpcUrl) {
       this.logger.warn(
         'Deposit confirmation worker disabled (BLOCKCHAIN_RPC_URL not set)',
@@ -67,11 +67,7 @@ export class DepositConfirmationWorker
   async pollConfirmations(): Promise<void> {
     if (!this.provider) return;
 
-    const requiredConfirmations = Math.max(
-      1,
-      Number(process.env['BLOCKCHAIN_CONFIRMATIONS'] ?? '1') || 1,
-    );
-    const chainId = BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
+    const { requiredConfirmations, chainId } = getBlockchainEnvConfig();
 
     const pendingDeposits = await this.prisma.deposit.findMany({
       where: {

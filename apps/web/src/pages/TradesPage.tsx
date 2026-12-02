@@ -7,17 +7,22 @@ import {
   TrendingUp,
   Clock,
   Search,
-  Filter,
   FileText,
 } from 'lucide-react';
 import { useInfiniteUserTrades, useMarkets } from '../hooks/useApi';
-import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
-import { formatPrice, formatQty, formatDecimal, formatDateTime, downloadCsv } from '../lib/utils';
+import { useDateRangeFilter, type DateRangeFilter } from '../hooks/useUiHelpers';
+import { Button, Badge, Spinner, CoinIcon, StatCard, LoadMoreFooter } from '../components/ui';
+import {
+  formatPrice,
+  formatDecimal,
+  formatDateTime,
+  downloadCsv,
+  truncateMiddle,
+} from '../lib/utils';
+import { getMarketPrecision } from '../lib/portfolio';
 import { useI18n } from '../lib/i18nContext';
 import type { OrderTrade } from '../types';
 import Decimal from 'decimal.js';
-
-type DateRangeFilter = 'ALL' | '24H' | '7D' | '30D';
 
 export function TradesPage() {
   const { t } = useI18n();
@@ -31,7 +36,7 @@ export function TradesPage() {
   const [sideTab, setSideTab] = useState<'ALL' | 'BUY' | 'SELL'>('ALL');
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'MAKER' | 'TAKER'>('ALL');
   const [symbolFilter, setSymbolFilter] = useState<string>('');
-  const [dateRange, setDateRange] = useState<DateRangeFilter>('ALL');
+  const { dateRange, cycleDateRange, filterByDateRange } = useDateRangeFilter();
   const [search, setSearch] = useState('');
 
   const { data: markets = [] } = useMarkets();
@@ -45,25 +50,7 @@ export function TradesPage() {
   } = useInfiniteUserTrades(symbolFilter || undefined);
   const executedTrades = tradePages?.pages.flatMap((p) => p.items) ?? [];
 
-  const cycleDateRange = () => {
-    const order: DateRangeFilter[] = ['ALL', '24H', '7D', '30D'];
-    setDateRange((prev) => order[(order.indexOf(prev) + 1) % order.length]);
-  };
-
-  const nowMs = new Date().getTime();
-  const rangeMsMap: Record<DateRangeFilter, number | null> = {
-    ALL: null,
-    '24H': 24 * 60 * 60 * 1000,
-    '7D': 7 * 24 * 60 * 60 * 1000,
-    '30D': 30 * 24 * 60 * 60 * 1000,
-  };
-  const maxAgeMs = rangeMsMap[dateRange];
-
-  const dateFilteredTrades = executedTrades.filter((t) => {
-    if (maxAgeMs === null) return true;
-    const ts = new Date(t.matchedAt).getTime();
-    return Number.isFinite(ts) && nowMs - ts <= maxAgeMs;
-  });
+  const dateFilteredTrades = filterByDateRange(executedTrades, (trade) => trade.matchedAt);
 
   const filteredTrades = dateFilteredTrades.filter((t) => {
     if (symbolFilter && t.symbol !== symbolFilter) return false;
@@ -76,15 +63,7 @@ export function TradesPage() {
     return sym.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || oid.toLowerCase().includes(q);
   });
 
-  const getPairMeta = (sym?: string) => {
-    const matched = markets.find((m) => m.symbol === sym);
-    return {
-      tickSize: matched?.tickSize ?? '0.01',
-      basePrec: matched?.basePrecision ?? 8,
-      quotePrec: matched?.quotePrecision ?? 2,
-      quoteAsset: matched?.quoteAsset ?? (sym?.split('_')[1] || 'USDT'),
-    };
-  };
+  const getPairMeta = (sym?: string) => getMarketPrecision(markets, sym);
 
   // Real statistics computed via Decimal.js
   let makerCount = 0;
@@ -187,45 +166,34 @@ export function TradesPage() {
 
       {/* ─── Top 4 Stat Cards (Real execution stats) ─── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('trades.statTotalTrades')}</span>
-            <span className="text-[11px] text-[#848e9c] font-numeric">{dateRangeLabels[dateRange]}</span>
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">
-            {dateFilteredTrades.length}
-          </div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('trades.statMakerRatio')}</span>
+        <StatCard
+          title={t('trades.statTotalTrades')}
+          badge={<span className="text-[11px] text-[#848e9c] font-numeric">{dateRangeLabels[dateRange]}</span>}
+          value={dateFilteredTrades.length}
+        />
+        <StatCard
+          title={t('trades.statMakerRatio')}
+          badge={
             <span className="text-[11px] text-[#848e9c] font-numeric">
               {makerCount}M / {dateFilteredTrades.length - makerCount}T
             </span>
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">{makerPct}%</div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('trades.statVolume')}</span>
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">
-            ${totalQuoteVolume.toFixed(2)}
-          </div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('trades.statBuySell')}</span>
-          </div>
-          <div className="text-lg font-bold font-numeric mt-2">
-            <span className="text-[#0ecb81]">+${buyQuoteVolume.toFixed(2)}</span>
-            <span className="text-[#5e6673] mx-1.5">/</span>
-            <span className="text-[#f6465d]">${sellQuoteVolume.toFixed(2)}</span>
-          </div>
-        </div>
+          }
+          value={`${makerPct}%`}
+        />
+        <StatCard
+          title={t('trades.statVolume')}
+          value={`$${totalQuoteVolume.toFixed(2)}`}
+        />
+        <StatCard
+          title={t('trades.statBuySell')}
+          value={
+            <span className="text-lg">
+              <span className="text-[#0ecb81]">+${buyQuoteVolume.toFixed(2)}</span>
+              <span className="text-[#5e6673] mx-1.5">/</span>
+              <span className="text-[#f6465d]">${sellQuoteVolume.toFixed(2)}</span>
+            </span>
+          }
+        />
       </div>
 
       {/* ─── Trades Table Card ─── */}
@@ -289,14 +257,6 @@ export function TradesPage() {
                 className="bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-1.5 pl-8 pr-3 text-xs text-[#eaecef] placeholder-[#5e6673] outline-none w-56"
               />
             </div>
-            <button
-              type="button"
-              onClick={() => setRoleFilter((r) => (r === 'ALL' ? 'MAKER' : r === 'MAKER' ? 'TAKER' : 'ALL'))}
-              title={t('trades.filterRoleTitle', { role: roleFilter })}
-              className="p-2 rounded-lg bg-[#1b2028] border border-[#282f3c] text-[#848e9c] hover:text-[#eaecef] cursor-pointer"
-            >
-              <Filter className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
 
@@ -360,7 +320,7 @@ export function TradesPage() {
                           {formatPrice(t.price, meta.tickSize)}
                         </td>
                         <td className="py-3 px-4 text-right text-white">
-                          {formatQty(t.quantity, meta.basePrec)}
+                          {formatDecimal(t.quantity, meta.basePrec)}
                         </td>
                         <td className="py-3 px-4 text-right text-[#848e9c]">
                           {formatDecimal(t.fee, 6)}
@@ -369,7 +329,7 @@ export function TradesPage() {
                           {formatDecimal(t.quoteAmount, meta.quotePrec)} {meta.quoteAsset}
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-[#848e9c]">
-                          {(t.orderId ?? t.id).slice(0, 8)}
+                          {truncateMiddle(t.orderId ?? t.id, 8, 0).replace(/\.\.\.$/, '')}
                         </td>
                       </tr>
                     );
@@ -379,18 +339,13 @@ export function TradesPage() {
             </table>
           </div>
         )}
-        {hasNextTrades && (
-          <div className="p-3 border-t border-[#1c212a] flex justify-center">
-            <Button
-              variant="secondary"
-              size="sm"
-              isLoading={fetchingNextTrades}
-              onClick={() => { void fetchNextTrades(); }}
-            >
-              {t('trades.loadMore')}
-            </Button>
-          </div>
-        )}
+        <LoadMoreFooter
+          hasNextPage={hasNextTrades}
+          isFetchingNextPage={fetchingNextTrades}
+          onLoadMore={() => { void fetchNextTrades(); }}
+          label={t('trades.loadMore')}
+          borderClassName="border-[#1c212a]"
+        />
       </div>
 
       {/* ─── Bottom Panels: Pair Insights & Tools ─── */}

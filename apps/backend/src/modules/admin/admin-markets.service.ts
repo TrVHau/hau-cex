@@ -8,12 +8,10 @@ import {
 import { Prisma, TradingPair, TradingPairStatus } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
-  ENGINE_COMMANDS_STREAM,
+  enqueueEngineCommandOutboxEvent,
+  enqueueOpenMarketCommand,
   formatDecimal,
-  nextCommandSequence,
-  PrismaTx,
 } from '../../common';
-import { OpenMarketPayload, SuspendMarketPayload } from '../engine/types';
 import { v7 as uuidv7 } from 'uuid';
 import { AdminAuditService } from './admin-audit.service';
 import { CreateMarketDto, UpdateMarketDto } from './dto/admin-market.dto';
@@ -48,40 +46,6 @@ export class AdminMarketsService {
       status: p.status,
       createdAt: p.createdAt.toISOString(),
     };
-  }
-
-  private async enqueueOpenMarketCommand(
-    tx: PrismaTx,
-    pair: TradingPair,
-  ): Promise<void> {
-    const cmdSeq = await nextCommandSequence(tx, pair.id);
-    const payload: OpenMarketPayload = {
-      tradingPairId: pair.id,
-      market: pair.symbol,
-      baseAssetId: pair.baseAssetId,
-      quoteAssetId: pair.quoteAssetId,
-      pricePrecision: pair.pricePrecision,
-      quantityPrecision: pair.quantityPrecision,
-      tickSize: pair.tickSize.toFixed(18),
-      stepSize: pair.stepSize.toFixed(18),
-      minQuantity: pair.minQuantity.toFixed(18),
-      minNotional: pair.minNotional.toFixed(18),
-      openedAt: new Date().toISOString(),
-    };
-
-    await tx.outboxEvent.create({
-      data: {
-        messageId: uuidv7(),
-        version: 1,
-        correlationId: uuidv7(),
-        streamName: ENGINE_COMMANDS_STREAM,
-        messageType: 'OpenMarket',
-        partitionKey: pair.id,
-        commandSequence: cmdSeq,
-        occurredAt: new Date(),
-        payload: payload as unknown as Prisma.InputJsonValue,
-      },
-    });
   }
 
   /** Liệt kê tất cả trading pairs kèm thông tin cấu hình */
@@ -194,7 +158,7 @@ export class AdminMarketsService {
           data: { tradingPairId: pair.id, lastValue: 0n },
         });
 
-        await this.enqueueOpenMarketCommand(tx, pair);
+        await enqueueOpenMarketCommand(tx, pair);
 
         await this.audit?.record(tx, {
           adminUserId,
@@ -326,7 +290,7 @@ export class AdminMarketsService {
           );
         }
 
-        await this.enqueueOpenMarketCommand(tx, pair);
+        await enqueueOpenMarketCommand(tx, pair);
 
         await this.audit?.record(tx, {
           adminUserId,
@@ -369,26 +333,14 @@ export class AdminMarketsService {
           data: { status: TradingPairStatus.SUSPENDED },
         });
 
-        const cmdSeq = await nextCommandSequence(tx, pair.id);
-
-        const payload: SuspendMarketPayload = {
+        await enqueueEngineCommandOutboxEvent(tx, {
+          messageType: 'SuspendMarket',
           tradingPairId: pair.id,
-          market: pair.symbol,
-          reason: reason ?? 'Admin suspended',
-          suspendedAt: new Date().toISOString(),
-        };
-
-        await tx.outboxEvent.create({
-          data: {
-            messageId: uuidv7(),
-            version: 1,
-            correlationId: uuidv7(),
-            streamName: ENGINE_COMMANDS_STREAM,
-            messageType: 'SuspendMarket',
-            partitionKey: pair.id,
-            commandSequence: cmdSeq,
-            occurredAt: new Date(),
-            payload: payload as unknown as Prisma.InputJsonValue,
+          payload: {
+            tradingPairId: pair.id,
+            market: pair.symbol,
+            reason: reason ?? 'Admin suspended',
+            suspendedAt: new Date().toISOString(),
           },
         });
 

@@ -1,9 +1,16 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { X, Copy, CheckCircle2, ArrowDownRight, RefreshCw, ShieldCheck } from 'lucide-react';
-import { Button, Input, Alert, Spinner, CoinIcon } from '../ui';
+import { Copy, CheckCircle2, ArrowDownRight, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Alert, Badge, Button, CoinIcon, Input, Modal, Spinner } from '../ui';
 import { Web3DepositPanel } from './Web3DepositPanel';
 import { useDepositConfig, useCreateDepositIntent } from '../../hooks/useApi';
-import { parseApiError, formatDateTime, formatDecimal, getDepositStatusMeta } from '../../lib/utils';
+import { useCopyToClipboard } from '../../hooks/useUiHelpers';
+import {
+  formatDateTime,
+  formatDecimal,
+  getDepositStatusMeta,
+  isValidEvmAddress,
+  parseApiError,
+} from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { DepositIntent } from '../../types';
 
@@ -13,8 +20,6 @@ interface DepositModalProps {
   initialAsset?: string;
   deposits: DepositIntent[];
 }
-
-const DEPOSIT_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
 
 export function DepositModal({ onClose, assets, initialAsset, deposits }: DepositModalProps) {
   const { t } = useI18n();
@@ -34,7 +39,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
   const [depositorAddress, setDepositorAddress] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [createdIntent, setCreatedIntent] = useState<DepositIntent | null>(null);
-  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const { isCopied, copy } = useCopyToClipboard();
 
   const {
     data: config,
@@ -51,16 +56,6 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
     ? (deposits.find((d) => d.depositId === createdIntent.depositId) ?? createdIntent)
     : null;
 
-  const handleCopy = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(key);
-      window.setTimeout(() => setCopiedField(null), 1800);
-    } catch {
-      // ignore clipboard permission errors
-    }
-  };
-
   const handleAssetChange = (asset: string) => {
     setSelectedAsset(asset);
     setCreatedIntent(null);
@@ -71,7 +66,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = depositorAddress.trim();
-    if (!DEPOSIT_ADDRESS_REGEX.test(trimmed)) {
+    if (!isValidEvmAddress(trimmed)) {
       setValidationError(t('wallet.invalidEvmAddr'));
       return;
     }
@@ -94,11 +89,11 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
       </div>
       <button
         type="button"
-        onClick={() => handleCopy(key, value)}
+        onClick={() => { void copy(value, key); }}
         className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#1e232d] text-[#848e9c] hover:text-white cursor-pointer"
         title={t('wallet.copyTitle')}
       >
-        {copiedField === key ? (
+        {isCopied(key) ? (
           <>
             <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81]" />
             <span className="text-[#0ecb81]">{t('wallet.copied')}</span>
@@ -114,30 +109,15 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-[#14171d] border border-[#232933] rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#232933]">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-[#0ecb81]/15 flex items-center justify-center text-[#0ecb81]">
-              <ArrowDownRight className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-[#eaecef]">{t('wallet.depositModalTitle')}</h2>
-              <p className="text-xs text-[#848e9c]">{t('wallet.depositModalDesc')}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-[#848e9c] hover:text-white p-1 rounded-lg hover:bg-[#1e232d] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+    <Modal
+      onClose={onClose}
+      title={t('wallet.depositModalTitle')}
+      subtitle={t('wallet.depositModalDesc')}
+      icon={<ArrowDownRight className="w-4 h-4" />}
+      iconClassName="w-8 h-8 rounded-lg bg-[#0ecb81]/15 text-[#0ecb81]"
+      maxWidthClassName="max-w-lg"
+      bodyClassName="p-5 space-y-4"
+    >
           {/* Asset selector */}
           <div>
             <label className="text-xs font-medium text-[#848e9c] block mb-2">{t('wallet.selectAsset')}</label>
@@ -250,9 +230,9 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                         <div className="text-xs text-[#848e9c]">{t('wallet.depositIdLabel')}</div>
                         <div className="text-xs font-mono text-[#eaecef]">{liveIntent.depositId}</div>
                       </div>
-                      <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${statusMeta.className}`}>
+                      <Badge variant={statusMeta.variant} size="sm">
                         {statusMeta.label}
-                      </span>
+                      </Badge>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-xs">
@@ -312,10 +292,8 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
                   {t('wallet.done')}
                 </Button>
               </div>
-            </div>
-          )}
         </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 }

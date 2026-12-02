@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, Matches } from 'class-validator';
+import { IsEthereumAddress, IsNotEmpty, IsString } from 'class-validator';
 
 export class CreateDepositIntentDto {
   @IsString()
@@ -6,7 +6,7 @@ export class CreateDepositIntentDto {
   asset!: string;
 
   @IsString()
-  @Matches(/^0x[a-fA-F0-9]{40}$/, {
+  @IsEthereumAddress({
     message: 'depositorAddress must be a valid Ethereum address',
   })
   depositorAddress!: string;

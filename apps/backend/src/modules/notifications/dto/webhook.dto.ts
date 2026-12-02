@@ -8,16 +8,12 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import {
+  WEBHOOK_EVENT_TYPES,
+  type WebhookEventType,
+} from '@hau-cex/shared-types';
 
-export const WEBHOOK_EVENT_TYPES = [
-  'ORDER_FILLED',
-  'ORDER_CANCELLED',
-  'DEPOSIT_CREDITED',
-  'WITHDRAWAL_COMPLETED',
-  'WITHDRAWAL_FAILED',
-] as const;
-
-export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+export { WEBHOOK_EVENT_TYPES, type WebhookEventType };
 
 export class CreateWebhookDto {
   @IsString()

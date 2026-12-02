@@ -122,35 +122,14 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    if (user.twoFactorEnabled) {
-      if (!user.twoFactorSecret) {
-        throw new ForbiddenException('2FA configuration is invalid');
-      }
-      if (!dto.totpCode?.trim()) {
-        throw new UnauthorizedException({
-          code: 'TWO_FACTOR_REQUIRED',
-          message: 'Two-factor authentication code is required',
-        });
-      }
-      await this.auth2faService.verifyUserTotpOrThrow(
-        user.id,
-        user.twoFactorSecret,
-        dto.totpCode,
-      );
-    }
+    await this.auth2faService.verifyEnabled2faChallenge(user, dto.totpCode);
 
     await this.prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
     });
 
-    return this._createSessionAndIssueTokens({
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      fullName: user.fullName,
-      twoFactorEnabled: user.twoFactorEnabled,
-    });
+    return this._createSessionAndIssueTokens(this.toSessionUserInfo(user));
   }
 
   async refresh(dto: RefreshDto): Promise<TokensResponse> {
@@ -228,17 +207,7 @@ export class AuthService {
 
     await this.sessionSecurity.markSessionRevoked(session.id);
 
-    return {
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        fullName: user.fullName,
-        twoFactorEnabled: user.twoFactorEnabled,
-      },
-    };
+    return this.formatTokensResponse(tokens, user);
   }
 
   async logout(sessionId: string): Promise<{ message: string }> {
@@ -253,28 +222,9 @@ export class AuthService {
   async getMe(userId: string) {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        role: true,
-        status: true,
-        twoFactorEnabled: true,
-        createdAt: true,
-        lastLoginAt: true,
-      },
+      select: AuthService.USER_PROFILE_SELECT,
     });
-    return {
-      userId: user.id,
-      id: user.id,
-      email: user.email,
-      fullName: user.fullName,
-      role: user.role,
-      status: user.status,
-      twoFactorEnabled: user.twoFactorEnabled,
-      createdAt: user.createdAt,
-      lastLoginAt: user.lastLoginAt,
-    };
+    return this.toUserProfile(user);
   }
 
   async changePassword(
@@ -335,28 +285,64 @@ export class AuthService {
       data: {
         fullName: dto.fullName !== undefined ? dto.fullName : undefined,
       },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        role: true,
-        status: true,
-        twoFactorEnabled: true,
-        createdAt: true,
-        lastLoginAt: true,
-      },
+      select: AuthService.USER_PROFILE_SELECT,
     });
 
+    return this.toUserProfile(updated);
+  }
+
+  private static readonly USER_PROFILE_SELECT = {
+    id: true,
+    email: true,
+    fullName: true,
+    role: true,
+    status: true,
+    twoFactorEnabled: true,
+    createdAt: true,
+    lastLoginAt: true,
+  } as const;
+
+  private toUserProfile(user: {
+    id: string;
+    email: string;
+    fullName: string | null;
+    role: UserInfo['role'];
+    status: UserStatus;
+    twoFactorEnabled: boolean;
+    createdAt: Date;
+    lastLoginAt: Date | null;
+  }) {
     return {
-      userId: updated.id,
-      id: updated.id,
-      email: updated.email,
-      fullName: updated.fullName,
-      role: updated.role,
-      status: updated.status,
-      twoFactorEnabled: updated.twoFactorEnabled,
-      createdAt: updated.createdAt,
-      lastLoginAt: updated.lastLoginAt,
+      userId: user.id,
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      status: user.status,
+      twoFactorEnabled: user.twoFactorEnabled,
+      createdAt: user.createdAt,
+      lastLoginAt: user.lastLoginAt,
+    };
+  }
+
+  private toSessionUserInfo(user: UserInfo): UserInfo {
+    return {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      fullName: user.fullName,
+      twoFactorEnabled: user.twoFactorEnabled,
+    };
+  }
+
+  private formatTokensResponse(
+    tokens: GeneratedTokens,
+    user: UserInfo,
+  ): TokensResponse {
+    return {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      user: this.toSessionUserInfo(user),
     };
   }
 
@@ -374,11 +360,7 @@ export class AuthService {
       },
     });
 
-    return {
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-      user,
-    };
+    return this.formatTokensResponse(tokens, user);
   }
 
   private async _generateTokens(user: UserInfo): Promise<GeneratedTokens> {

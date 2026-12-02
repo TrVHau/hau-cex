@@ -9,15 +9,14 @@ import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
 import {
   closeBlockingStreamClient,
-  ensureStreamConsumerGroup,
   getBlockingStreamClient,
-  isNoGroupError,
   MARKET_EVENTS_STREAM,
-  reclaimStaleStreamMessages,
+  parseStreamFieldArray,
+  runRedisStreamConsumer,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { EmailService } from './email.service';
-import { type WebhookEventType } from './dto/webhook.dto';
+import type { WebhookEventType } from '@hau-cex/shared-types';
 import { WebhooksService } from './webhooks.service';
 
 const NOTIFICATION_CONSUMER_GROUP = 'notification-dispatcher-v1';
@@ -67,130 +66,42 @@ export class NotificationDispatcherConsumer
   }
 
   private async consumeLoop(): Promise<void> {
-    try {
-      await ensureStreamConsumerGroup(
-        this.redis,
-        MARKET_EVENTS_STREAM,
-        NOTIFICATION_CONSUMER_GROUP,
-        '0',
-      );
-    } catch (err) {
-      this.logger.error('Failed to create notification consumer group', err);
-      return;
-    }
-
-    await this.drainPending();
-
-    let ticks = 0;
-    while (this.running) {
-      try {
-        await this.processBatch('>', '500');
-        ticks += 1;
-        if (ticks >= 20) {
-          ticks = 0;
-          await this.reclaimAndProcessStale();
+    await runRedisStreamConsumer({
+      baseRedis: this.redis,
+      getStreamReader: () => this.getStreamReader(),
+      stream: MARKET_EVENTS_STREAM,
+      group: NOTIFICATION_CONSUMER_GROUP,
+      consumer: this.consumerName,
+      logger: this.logger,
+      isRunning: () => this.running,
+      pendingCount: 20,
+      batchCount: 20,
+      blockMs: 500,
+      idleTickDelayMs: 0,
+      reclaimEveryTicks: 20,
+      drainFullPelOnReclaim: false,
+      onBatch: async (entries) => {
+        for (const [msgId, fieldArray] of entries) {
+          try {
+            await this.handleStreamMessage(fieldArray);
+            await this.redis.xack(
+              MARKET_EVENTS_STREAM,
+              NOTIFICATION_CONSUMER_GROUP,
+              msgId,
+            );
+          } catch (err) {
+            this.logger.error(
+              `Error dispatching notification msg ${msgId}`,
+              err,
+            );
+          }
         }
-      } catch (err) {
-        if (!this.running) break;
-        if (isNoGroupError(err)) {
-          await ensureStreamConsumerGroup(
-            this.redis,
-            MARKET_EVENTS_STREAM,
-            NOTIFICATION_CONSUMER_GROUP,
-            '0',
-          ).catch(() => undefined);
-          await new Promise((r) => setTimeout(r, 250));
-          continue;
-        }
-        this.logger.error('Error in notification dispatcher loop', err);
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-    }
-  }
-
-  private async drainPending(): Promise<void> {
-    await this.reclaimAndProcessStale();
-    while (this.running) {
-      const processed = await this.processBatch('0', undefined);
-      if (processed === 0) break;
-    }
-  }
-
-  private async reclaimAndProcessStale(): Promise<void> {
-    const claimed = await reclaimStaleStreamMessages(
-      this.redis,
-      MARKET_EVENTS_STREAM,
-      NOTIFICATION_CONSUMER_GROUP,
-      this.consumerName,
-    );
-    for (const [msgId, fieldArray] of claimed) {
-      try {
-        await this.handleStreamMessage(fieldArray);
-        await this.redis.xack(
-          MARKET_EVENTS_STREAM,
-          NOTIFICATION_CONSUMER_GROUP,
-          msgId,
-        );
-      } catch (err) {
-        this.logger.error(
-          `Error processing reclaimed notification msg ${msgId}`,
-          err,
-        );
-      }
-    }
-  }
-
-  private async processBatch(
-    streamId: '>' | '0',
-    blockMs?: string,
-  ): Promise<number> {
-    const args: Array<string> = [
-      'GROUP',
-      NOTIFICATION_CONSUMER_GROUP,
-      this.consumerName,
-      'COUNT',
-      '20',
-    ];
-    if (blockMs) {
-      args.push('BLOCK', blockMs);
-    }
-    args.push('STREAMS', MARKET_EVENTS_STREAM, streamId);
-
-    const result = (await this.getStreamReader().xreadgroup(
-      ...(args as Parameters<Redis['xreadgroup']>),
-    )) as Array<[string, Array<[string, string[]]>]> | null;
-
-    if (!result || !result[0]?.[1]?.length) return 0;
-
-    let count = 0;
-    for (const [, messages] of result) {
-      for (const [msgId, fieldArray] of messages) {
-        count += 1;
-        try {
-          await this.handleStreamMessage(fieldArray);
-          await this.redis.xack(
-            MARKET_EVENTS_STREAM,
-            NOTIFICATION_CONSUMER_GROUP,
-            msgId,
-          );
-        } catch (err) {
-          this.logger.error(`Error dispatching notification msg ${msgId}`, err);
-        }
-      }
-    }
-    return count;
-  }
-
-  private parseFieldArray(fieldArray: string[]): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (let i = 0; i < fieldArray.length; i += 2) {
-      out[fieldArray[i]] = fieldArray[i + 1] ?? '';
-    }
-    return out;
+      },
+    });
   }
 
   async handleStreamMessage(fieldArray: string[]): Promise<void> {
-    const fields = this.parseFieldArray(fieldArray);
+    const fields = parseStreamFieldArray(fieldArray);
     const messageType = fields['messageType'];
     if (
       messageType !== 'OrderUpdated' &&

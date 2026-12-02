@@ -1,45 +1,18 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { cancelAllOrdersForSymbol, loginAccount } from './lib/api-client';
+import { getApiBaseUrl, loadRootEnv } from './lib/env';
 
-const rootEnvPath = resolve(__dirname, '../.env');
-if (existsSync(rootEnvPath)) {
-  process.loadEnvFile(rootEnvPath);
-}
+loadRootEnv();
 
-const API_BASE_URL = process.env.API_URL || 'http://localhost:3000/api/v1';
+const API_BASE_URL = getApiBaseUrl();
 const SYMBOL = process.env.BOT_SYMBOL?.trim().toUpperCase();
 
 async function cancelAllForBot(email: string, password: string) {
   console.log(`Logging in ${email} to cancel active orders...`);
-  const res = await fetch(`${API_BASE_URL}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Login failed for ${email} (${res.status}): ${await res.text()}`);
-  }
-
-  const json = (await res.json()) as { data?: { accessToken: string }; accessToken?: string };
-  const token = (json.data ?? json).accessToken;
-
-  const query = SYMBOL ? `?symbol=${encodeURIComponent(SYMBOL)}` : '';
-  const cancelRes = await fetch(`${API_BASE_URL}/orders${query}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-
-  if (!cancelRes.ok) {
-    throw new Error(`CancelAll failed for ${email} (${cancelRes.status}): ${await cancelRes.text()}`);
-  }
-
-  const cancelJson = (await cancelRes.json()) as {
-    data?: { cancelledCount?: number };
-    cancelledCount?: number;
-  };
-  const count = (cancelJson.data ?? cancelJson).cancelledCount ?? 0;
-  console.log(`[${email}] Cancelled ${count} active order(s)${SYMBOL ? ` on ${SYMBOL}` : ''}.`);
+  const { accessToken } = await loginAccount(API_BASE_URL, email, password);
+  const count = await cancelAllOrdersForSymbol(API_BASE_URL, accessToken, SYMBOL);
+  console.log(
+    `[${email}] Cancelled ${count} active order(s)${SYMBOL ? ` on ${SYMBOL}` : ''}.`,
+  );
 }
 
 async function main() {

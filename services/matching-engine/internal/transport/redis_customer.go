@@ -44,7 +44,7 @@ func New(redisClient *redis.Client, pub *publisher.Publisher) *Customer {
 // publishes events, then ACKs. Blocks until ctx is cancelled.
 func (c *Customer) Run(ctx context.Context) error {
 	err := c.redis.XGroupCreateMkStream(ctx, EngineCommandsStream, CommandGroup, "0").Err()
-	if err != nil && err.Error() != "BUSYGROUP Consumer Group name already exists" {
+	if err != nil && !redis.HasErrorPrefix(err, "BUSYGROUP") {
 		return fmt.Errorf("create consumer group: %w", err)
 	}
 
@@ -290,6 +290,19 @@ func filterReplayMessages(msgs []redis.XMessage, pendingIDs map[string]struct{})
 	return out
 }
 
+func unmarshalAndHandle[T any](
+	payload string,
+	cmdName string,
+	handler func(T, uint64) []message.EventEnvelope,
+	cmdSeq uint64,
+) ([]message.EventEnvelope, error) {
+	var command T
+	if err := json.Unmarshal([]byte(payload), &command); err != nil {
+		return nil, fmt.Errorf("unmarshal %s: %w", cmdName, err)
+	}
+	return handler(command, cmdSeq), nil
+}
+
 func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, error) {
 	// 1. Extract fields from Redis message
 	messageType, ok := msg.Values["messageType"].(string)
@@ -332,56 +345,22 @@ func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, 
 	}
 
 	// 5. Dispatch to the correct handler
-	var events []message.EventEnvelope
-
 	switch messageType {
 	case "OpenMarket":
-		var command message.OpenMarketCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal OpenMarket: %w", err)
-		}
-		events = engine.HandleOpenMarket(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleOpenMarket, commandSeq)
 	case "PlaceOrder":
-		var command message.PlaceOrderCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal PlaceOrder: %w", err)
-		}
-		events = engine.HandlePlaceOrder(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandlePlaceOrder, commandSeq)
 	case "PlaceOco":
-		var command message.PlaceOcoCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal PlaceOco: %w", err)
-		}
-		events = engine.HandlePlaceOco(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandlePlaceOco, commandSeq)
 	case "CancelOrder":
-		var command message.CancelOrderCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal CancelOrder: %w", err)
-		}
-		events = engine.HandleCancelOrder(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleCancelOrder, commandSeq)
 	case "AmendOrder":
-		var command message.AmendOrderCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal AmendOrder: %w", err)
-		}
-		events = engine.HandleAmendOrder(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleAmendOrder, commandSeq)
 	case "SuspendMarket":
-		var command message.SuspendMarketCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal SuspendMarket: %w", err)
-		}
-		events = engine.HandleSuspendMarket(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleSuspendMarket, commandSeq)
 	default:
 		return nil, fmt.Errorf("unknown message type: %s", messageType)
 	}
-
-	return events, nil
 }
 
 func (c *Customer) findInFlightEvents(msg redis.XMessage) []message.EventEnvelope {

@@ -18,6 +18,7 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { formatUnits, isHexString, parseUnits } from "ethers";
 
 import type { HardhatRuntimeEnvironment } from "hardhat/types";
 
@@ -40,15 +41,15 @@ const TOKEN_CONFIGS: TokenConfig[] = [
     name: "Mock USDT",
     symbol: "USDT",
     decimals: 6,
-    faucetClaimAmount: 1_000n * 10n ** 6n,   // 1,000 USDT
-    faucetCooldown: 86_400n,                   // 1 ngày
+    faucetClaimAmount: parseUnits("1000", 6), // 1,000 USDT
+    faucetCooldown: 86_400n,                 // 1 ngày
   },
   {
     name: "Mock USDC",
     symbol: "USDC",
     decimals: 6,
-    faucetClaimAmount: 1_000n * 10n ** 6n,   // 1,000 USDC
-    faucetCooldown: 86_400n,                   // 1 ngày
+    faucetClaimAmount: parseUnits("1000", 6), // 1,000 USDC
+    faucetCooldown: 86_400n,                 // 1 ngày
   },
 ];
 
@@ -123,7 +124,7 @@ async function main(hre: HardhatRuntimeEnvironment): Promise<void> {
 
     console.log(`  ${cfg.symbol} (${tokenAddr})`);
     console.log(`    MINTER_ROLE → Faucet ✓`);
-    console.log(`    Claim: ${cfg.faucetClaimAmount / 10n ** BigInt(cfg.decimals)} ${cfg.symbol} / ${Number(cfg.faucetCooldown) / 3600}h ✓`);
+    console.log(`    Claim: ${formatUnits(cfg.faucetClaimAmount, cfg.decimals)} ${cfg.symbol} / ${Number(cfg.faucetCooldown) / 3600}h ✓`);
   }
 
   // ─── 4. Deploy ExchangeVault ──────────────────────────────────────────────
@@ -143,7 +144,7 @@ async function main(hre: HardhatRuntimeEnvironment): Promise<void> {
   }
 
   const hotWalletKey = process.env["HOT_WALLET_PRIVATE_KEY"]?.trim();
-  if (hotWalletKey && /^0x[0-9a-fA-F]{64}$/.test(hotWalletKey)) {
+  if (hotWalletKey && isHexString(hotWalletKey, 32)) {
     const hotWalletAddr = new ethers.Wallet(hotWalletKey).address;
     if (hotWalletAddr.toLowerCase() !== deployerAddr.toLowerCase()) {
       const RELAYER_ROLE = await (vault as any).RELAYER_ROLE() as string;

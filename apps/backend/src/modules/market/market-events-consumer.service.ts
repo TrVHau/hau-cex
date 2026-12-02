@@ -8,10 +8,9 @@ import {
 import { Redis } from 'ioredis';
 import {
   closeBlockingStreamClient,
-  ensureStreamConsumerGroup,
   getBlockingStreamClient,
-  isNoGroupError,
-  reclaimStaleStreamMessages,
+  parseStreamFieldArray,
+  runRedisStreamConsumer,
 } from '../../common';
 import { MarketGateway } from './market.gateway';
 import {
@@ -69,106 +68,24 @@ export class MarketEventsConsumerService
   }
 
   private async consumeLoop(): Promise<void> {
-    try {
-      await ensureStreamConsumerGroup(
-        this.redis,
-        MARKET_EVENTS_STREAM,
-        MARKET_CONSUMER_GROUP,
-        '0',
-      );
-    } catch (error) {
-      this.logger.error('Failed to create market events consumer group', error);
-      return;
-    }
-
-    // BUG-10 fix: drain PEL (messages unacked from previous instance) before
-    // consuming new ones. Critical for DepositUpdated delivery after restart.
-    await this.drainPending();
-
-    let ticks = 0;
-    while (this.running) {
-      try {
-        await this.processBatch();
-        ticks += 1;
-        if (ticks >= 50) {
-          ticks = 0;
-          const claimed = await reclaimStaleStreamMessages(
-            this.redis,
-            MARKET_EVENTS_STREAM,
-            MARKET_CONSUMER_GROUP,
-            this.consumerName,
-          );
-          if (claimed.length > 0) {
-            await this.processBatchResult([[MARKET_EVENTS_STREAM, claimed]]);
-          }
-        }
-      } catch (error) {
-        if (!this.running) break;
-        if (isNoGroupError(error)) {
-          this.logger.warn(
-            'Market events stream/group missing after flush; recreating consumer group',
-          );
-          await ensureStreamConsumerGroup(
-            this.redis,
-            MARKET_EVENTS_STREAM,
-            MARKET_CONSUMER_GROUP,
-            '0',
-          ).catch(() => undefined);
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          continue;
-        }
-        this.logger.error('Error reading market events stream', error);
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-
-  private async drainPending(): Promise<void> {
-    const claimed = await reclaimStaleStreamMessages(
-      this.redis,
-      MARKET_EVENTS_STREAM,
-      MARKET_CONSUMER_GROUP,
-      this.consumerName,
-    );
-    if (claimed.length > 0) {
-      await this.processBatchResult([[MARKET_EVENTS_STREAM, claimed]]);
-    }
-
-    while (this.running) {
-      const result = (await this.getStreamReader().xreadgroup(
-        'GROUP',
-        MARKET_CONSUMER_GROUP,
-        this.consumerName,
-        'COUNT',
-        '50',
-        'STREAMS',
-        MARKET_EVENTS_STREAM,
-        '0', // pending messages only
-      )) as RedisStreamReadResult;
-
-      if (!result || !result[0]?.[1]?.length) break;
-
-      await this.processBatchResult(result);
-    }
-  }
-
-  private async processBatch(): Promise<void> {
-    const result = (await this.getStreamReader().xreadgroup(
-      'GROUP',
-      MARKET_CONSUMER_GROUP,
-      this.consumerName,
-      'COUNT',
-      '20',
-      'BLOCK',
-      '200',
-      'STREAMS',
-      MARKET_EVENTS_STREAM,
-      '>',
-    )) as RedisStreamReadResult;
-
-    if (!result) return;
-    await this.processBatchResult(result);
+    await runRedisStreamConsumer({
+      baseRedis: this.redis,
+      getStreamReader: () => this.getStreamReader(),
+      stream: MARKET_EVENTS_STREAM,
+      group: MARKET_CONSUMER_GROUP,
+      consumer: this.consumerName,
+      logger: this.logger,
+      isRunning: () => this.running,
+      pendingCount: 50,
+      batchCount: 20,
+      blockMs: 200,
+      idleTickDelayMs: 50,
+      reclaimEveryTicks: 50,
+      drainFullPelOnReclaim: false,
+      onBatch: async (entries) => {
+        await this.processBatchResult([[MARKET_EVENTS_STREAM, entries]]);
+      },
+    });
   }
 
   private async processBatchResult(
@@ -181,12 +98,7 @@ export class MarketEventsConsumerService
     for (const [, messages] of result) {
       for (const [msgId, fieldArray] of messages) {
         ackIds.push(msgId);
-        const fields: Record<string, string> = {};
-        if (fieldArray) {
-          for (let i = 0; i < fieldArray.length; i += 2) {
-            fields[fieldArray[i]] = fieldArray[i + 1] ?? '';
-          }
-        }
+        const fields = parseStreamFieldArray(fieldArray);
 
         try {
           const messageType = fields.messageType;

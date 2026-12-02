@@ -1,17 +1,25 @@
 import { expect } from "chai";
-import { ethers as ethersLib } from "ethers";
-import { getSigners, getFactory, assertReverts, assertEmitted } from "./helpers/contract.js";
+import { ZeroAddress } from "ethers";
+import {
+  assertEmitted,
+  assertReverts,
+  deployMockERC20Fixture,
+  getFactory,
+  getSigners,
+} from "./helpers/contract.js";
 
 describe("MockERC20", () => {
   // ─── Deploy helper ──────────────────────────────────────────────────────────
   async function deploy(name: string, symbol: string, decimals: number) {
     const [admin, minter, user1, user2] = await getSigners();
-    const Factory = await getFactory("MockERC20");
-    const token   = await Factory.deploy(name, symbol, decimals, admin.address);
-    await token.waitForDeployment();
-    const MINTER_ROLE = await token.MINTER_ROLE();
-    await (await token.connect(admin).grantRole(MINTER_ROLE, minter.address)).wait();
-    return { token, admin, minter, user1, user2, MINTER_ROLE };
+    const { token, minterRole } = await deployMockERC20Fixture({
+      name,
+      symbol,
+      decimals,
+      admin,
+      extraMinters: [minter.address],
+    });
+    return { token, admin, minter, user1, user2, MINTER_ROLE: minterRole };
   }
 
   // ─── Metadata ───────────────────────────────────────────────────────────────
@@ -59,7 +67,7 @@ describe("MockERC20", () => {
     it("mint emits Transfer từ address(0)", async () => {
       const { token, minter, user1 } = await deploy("Mock USDT", "USDT", 6);
       const receipt = await (await token.connect(minter).mint(user1.address, 500n)).wait();
-      assertEmitted(receipt, token, "Transfer", [ethersLib.ZeroAddress, user1.address, 500n]);
+      assertEmitted(receipt, token, "Transfer", [ZeroAddress, user1.address, 500n]);
     });
 
     it("totalSupply tăng sau mint", async () => {

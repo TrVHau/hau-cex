@@ -7,6 +7,7 @@ import {
   Matches,
 } from 'class-validator';
 import { OrderSide, TimeInForce } from '../../../generated/prisma';
+import { POSITIVE_DECIMAL_REGEX } from '../../../common';
 
 export class CreateOcoOrderDto {
   @IsString()
@@ -17,25 +18,25 @@ export class CreateOcoOrderDto {
   side!: OrderSide;
 
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Quantity must be a valid positive decimal string',
   })
   quantity!: string;
 
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Limit price must be a valid positive decimal string',
   })
   limitPrice!: string;
 
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Stop price must be a valid positive decimal string',
   })
   stopPrice!: string;
 
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Stop limit price must be a valid positive decimal string',
   })
   stopLimitPrice!: string;

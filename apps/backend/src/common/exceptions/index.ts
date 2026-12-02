@@ -1,4 +1,3 @@
-export * from './asset-not-found.exception';
 export * from './idempotency-conflict.exception';
 export * from './insufficient-balance.exception';
 export * from './invalid-amount.exception';

@@ -2,8 +2,34 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { Prisma } from '../../generated/prisma';
-import { MarketNotFoundException, ORDERBOOK_CACHE_PREFIX } from '../../common';
+import { readCachedOrderBook } from '../../common';
+import { findPairBySymbolOrThrow } from './market.constants';
 import { BestBidAsk, CachedOrderBook, OrderBookResult } from './types';
+
+function emptyOrderBook(symbol: string): OrderBookResult {
+  return {
+    symbol,
+    bookSequence: '0',
+    bids: [],
+    asks: [],
+    updatedAt: null,
+  };
+}
+
+function sortOrderBookLevels(
+  levels: [string, string, string][] | undefined,
+  descending: boolean,
+  limit?: number,
+): [string, string][] {
+  if (!levels || levels.length === 0) return [];
+  const sorted = [...levels].sort((a, b) =>
+    descending
+      ? new Prisma.Decimal(b[0]).comparedTo(new Prisma.Decimal(a[0]))
+      : new Prisma.Decimal(a[0]).comparedTo(new Prisma.Decimal(b[0])),
+  );
+  const sliced = limit !== undefined ? sorted.slice(0, limit) : sorted;
+  return sliced.map((item) => [item[0], item[1]]);
+}
 
 @Injectable()
 export class MarketOrderbookService {
@@ -13,102 +39,55 @@ export class MarketOrderbookService {
   ) {}
 
   async getOrderBook(symbol: string, depth = 50): Promise<OrderBookResult> {
-    const normalized = symbol.toUpperCase();
-    const pair = await this.prisma.tradingPair.findUnique({
-      where: { symbol: normalized },
+    const pair = await findPairBySymbolOrThrow(this.prisma, symbol, {
       select: { id: true, symbol: true },
     });
 
-    if (!pair) {
-      throw new MarketNotFoundException();
-    }
-
     const safeDepth = Math.min(Math.max(1, Number(depth) || 50), 100);
-
-    const cachedStr = await this.redis.get(
-      `${ORDERBOOK_CACHE_PREFIX}${pair.symbol}`,
+    const cached = await readCachedOrderBook<CachedOrderBook>(
+      this.redis,
+      pair.symbol,
     );
-    if (!cachedStr) {
-      return {
-        symbol: pair.symbol,
-        bookSequence: '0',
-        bids: [],
-        asks: [],
-        updatedAt: null,
-      };
+    if (!cached) {
+      return emptyOrderBook(pair.symbol);
     }
 
-    try {
-      const cached = JSON.parse(cachedStr) as unknown as CachedOrderBook;
-
-      const sortedBids = [...(cached.bids || [])]
-        .sort((a, b) =>
-          new Prisma.Decimal(b[0]).comparedTo(new Prisma.Decimal(a[0])),
-        )
-        .slice(0, safeDepth)
-        .map((item) => [item[0], item[1]] as [string, string]);
-
-      const sortedAsks = [...(cached.asks || [])]
-        .sort((a, b) =>
-          new Prisma.Decimal(a[0]).comparedTo(new Prisma.Decimal(b[0])),
-        )
-        .slice(0, safeDepth)
-        .map((item) => [item[0], item[1]] as [string, string]);
-
-      return {
-        symbol: pair.symbol,
-        bookSequence: cached.bookSequence || '0',
-        bids: sortedBids,
-        asks: sortedAsks,
-        updatedAt: cached.changedAt || null,
-      };
-    } catch {
-      return {
-        symbol: pair.symbol,
-        bookSequence: '0',
-        bids: [],
-        asks: [],
-        updatedAt: null,
-      };
-    }
+    return {
+      symbol: pair.symbol,
+      bookSequence: cached.bookSequence || '0',
+      bids: sortOrderBookLevels(cached.bids, true, safeDepth),
+      asks: sortOrderBookLevels(cached.asks, false, safeDepth),
+      updatedAt: cached.changedAt || null,
+    };
   }
 
   async getBestBidAsk(symbol: string): Promise<BestBidAsk> {
-    try {
-      const cachedStr = await this.redis.get(
-        `${ORDERBOOK_CACHE_PREFIX}${symbol.toUpperCase()}`,
-      );
-      return this.extractBestBidAsk(cachedStr);
-    } catch {
-      return { bestBid: null, bestAsk: null };
-    }
+    const cached = await readCachedOrderBook<CachedOrderBook>(
+      this.redis,
+      symbol,
+    );
+    return this.extractBestBidAskFromSnapshot(cached);
   }
 
   extractBestBidAsk(cachedStr: string | null): BestBidAsk {
     if (!cachedStr) return { bestBid: null, bestAsk: null };
-
     try {
       const cached = JSON.parse(cachedStr) as unknown as CachedOrderBook;
-
-      let bestBid: string | null = null;
-      if (cached.bids && cached.bids.length > 0) {
-        const sorted = [...cached.bids].sort((a, b) =>
-          new Prisma.Decimal(b[0]).comparedTo(new Prisma.Decimal(a[0])),
-        );
-        bestBid = sorted[0]?.[0] ?? null;
-      }
-
-      let bestAsk: string | null = null;
-      if (cached.asks && cached.asks.length > 0) {
-        const sorted = [...cached.asks].sort((a, b) =>
-          new Prisma.Decimal(a[0]).comparedTo(new Prisma.Decimal(b[0])),
-        );
-        bestAsk = sorted[0]?.[0] ?? null;
-      }
-
-      return { bestBid, bestAsk };
+      return this.extractBestBidAskFromSnapshot(cached);
     } catch {
       return { bestBid: null, bestAsk: null };
     }
+  }
+
+  private extractBestBidAskFromSnapshot(
+    cached: CachedOrderBook | null,
+  ): BestBidAsk {
+    if (!cached) return { bestBid: null, bestAsk: null };
+    const bids = sortOrderBookLevels(cached.bids, true, 1);
+    const asks = sortOrderBookLevels(cached.asks, false, 1);
+    return {
+      bestBid: bids[0]?.[0] ?? null,
+      bestAsk: asks[0]?.[0] ?? null,
+    };
   }
 }

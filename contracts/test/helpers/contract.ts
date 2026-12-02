@@ -44,6 +44,41 @@ export async function getFactory(name: string): Promise<any> {
   return _ethers().getContractFactory(name);
 }
 
+export interface DeployMockErc20Options {
+  name?: string;
+  symbol?: string;
+  decimals?: number;
+  admin: HardhatEthersSigner;
+  extraMinters?: string[];
+  mints?: Array<{ to: string; amount: bigint }>;
+}
+
+export async function deployMockERC20Fixture(opts: DeployMockErc20Options) {
+  const Factory = await getFactory("MockERC20");
+  const token = await Factory.deploy(
+    opts.name ?? "Mock USDT",
+    opts.symbol ?? "USDT",
+    opts.decimals ?? 6,
+    opts.admin.address,
+  );
+  await token.waitForDeployment();
+  const minterRole = await token.MINTER_ROLE();
+
+  const grantAdminForMint = (opts.mints?.length ?? 0) > 0;
+  const minters = new Set(opts.extraMinters ?? []);
+  if (grantAdminForMint) {
+    minters.add(opts.admin.address);
+  }
+  for (const addr of minters) {
+    await (await token.connect(opts.admin).grantRole(minterRole, addr)).wait();
+  }
+  for (const { to, amount } of opts.mints ?? []) {
+    await (await token.connect(opts.admin).mint(to, amount)).wait();
+  }
+
+  return { token, tokenAddress: await token.getAddress(), minterRole };
+}
+
 // ─── Time helpers ─────────────────────────────────────────────────────────────
 
 export async function increaseTime(seconds: number | bigint) {

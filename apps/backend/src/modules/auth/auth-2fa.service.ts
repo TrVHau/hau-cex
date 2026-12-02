@@ -145,6 +145,24 @@ export class Auth2faService {
       select: { twoFactorEnabled: true, twoFactorSecret: true },
     });
 
+    await this.verifyEnabled2faChallenge(
+      {
+        id: userId,
+        twoFactorEnabled: user.twoFactorEnabled,
+        twoFactorSecret: user.twoFactorSecret,
+      },
+      totpCode,
+    );
+  }
+
+  async verifyEnabled2faChallenge(
+    user: {
+      id: string;
+      twoFactorEnabled: boolean;
+      twoFactorSecret: string | null;
+    },
+    totpCode?: string,
+  ): Promise<void> {
     if (!user.twoFactorEnabled) return;
 
     if (!user.twoFactorSecret) {
@@ -157,7 +175,7 @@ export class Auth2faService {
       });
     }
 
-    await this.verifyUserTotpOrThrow(userId, user.twoFactorSecret, totpCode);
+    await this.verifyUserTotpOrThrow(user.id, user.twoFactorSecret, totpCode);
   }
 
   async verifyUserTotpOrThrow(

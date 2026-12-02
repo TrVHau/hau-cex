@@ -46,15 +46,6 @@ export interface OrderRejectedPayload {
   rejectedAt: string;
 }
 
-export interface OrderBookChangedPayload {
-  tradingPairId: string;
-  market: string;
-  bookSequence: string;
-  bids: [string, string, string][];
-  asks: [string, string, string][];
-  changedAt: string;
-}
-
 export interface OrderTriggerPendingPayload {
   tradingPairId: string;
   market: string;

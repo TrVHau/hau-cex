@@ -4,37 +4,27 @@ import type {
   CursorPaginatedResponse,
   OcoOrderResponse,
   Order,
+  OrderResponseDto,
   OrderTrade,
   PlaceOcoOrderRequest,
   PlaceOrderRequest,
 } from '../types';
 
-export interface RawOrderResponse {
+export type RawOrderResponse = Partial<
+  Omit<OrderResponseDto, 'symbol' | 'side' | 'type' | 'status' | 'price' | 'quantity' | 'createdAt' | 'updatedAt'>
+> & {
   id?: string;
-  orderId?: string;
   symbol: string;
-  side: 'BUY' | 'SELL';
+  side: Order['side'];
   type: Order['type'];
-  timeInForce?: 'GTC' | 'IOC' | 'FOK' | 'POST_ONLY';
   status: Order['status'];
   price: string | null;
-  stopPrice?: string | null;
-  quoteBudget?: string | null;
-  ocoGroupId?: string | null;
-  linkedOrderId?: string | null;
-  callbackRate?: string | null;
-  activationPrice?: string | null;
-  trailingExtremePrice?: string | null;
   quantity: string;
-  filledQuantity?: string;
   filledQty?: string;
-  remainingQuantity?: string;
   remainingQty?: string;
-  lockedAmount?: string;
-  remainingLockedAmount?: string;
   createdAt: string;
   updatedAt: string;
-}
+};
 
 export function normalizeOrder(raw: RawOrderResponse | Record<string, unknown>): Order {
   const r = raw as RawOrderResponse;
@@ -122,11 +112,6 @@ export const ordersApi = {
     return extractOrdersList(res.data).map(normalizeOrder);
   },
 
-  async getOrderTrades(orderId: string): Promise<OrderTrade[]> {
-    const res = await apiClient.get<OrderTrade[]>(`/orders/${orderId}/trades`);
-    return Array.isArray(res.data) ? res.data : [];
-  },
-
   async getUserTradesPaginated(params?: {
     symbol?: string;
     limit?: number;
@@ -141,11 +126,6 @@ export const ordersApi = {
       nextCursor: raw?.nextCursor ?? null,
       hasMore: Boolean(raw?.hasMore),
     };
-  },
-
-  async getMyExecutedTrades(symbol?: string): Promise<OrderTrade[]> {
-    const page = await ordersApi.getUserTradesPaginated({ symbol, limit: 50 });
-    return page.items;
   },
 
   async placeOrder(data: PlaceOrderRequest, idempotencyKey: string): Promise<Order> {

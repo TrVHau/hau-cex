@@ -1,7 +1,8 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Lock, Unlock } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { Card, Badge, Button, Spinner } from '../ui';
+import { useCursorInfiniteQuery } from '../../hooks/useApi';
+import { Card, Badge, Button, Spinner, LoadMoreFooter } from '../ui';
 import { parseApiError, formatDateTime } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 
@@ -20,12 +21,9 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
     hasNextPage: hasNextUsers,
     isFetchingNextPage: fetchingNextUsers,
     fetchNextPage: fetchNextUsers,
-  } = useInfiniteQuery({
+  } = useCursorInfiniteQuery({
     queryKey: ['admin', 'users'],
-    queryFn: ({ pageParam }) => adminApi.getUsers({ cursor: pageParam, limit: 20 }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
+    queryFn: (cursor) => adminApi.getUsers({ cursor, limit: 20 }),
   });
 
   const lockUser = useMutation({
@@ -149,18 +147,12 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
             </table>
           </div>
 
-          {hasNextUsers && (
-            <div className="p-3 border-t border-[#232933] flex justify-center">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void fetchNextUsers()}
-                isLoading={fetchingNextUsers}
-              >
-                {t('admin.usrLoadMore')}
-              </Button>
-            </div>
-          )}
+          <LoadMoreFooter
+            hasNextPage={hasNextUsers}
+            isFetchingNextPage={fetchingNextUsers}
+            onLoadMore={() => { void fetchNextUsers(); }}
+            label={t('admin.usrLoadMore')}
+          />
         </>
       )}
     </Card>

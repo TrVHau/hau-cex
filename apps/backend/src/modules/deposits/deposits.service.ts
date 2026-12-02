@@ -4,6 +4,12 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import type { Deposit } from '../../generated/prisma';
+import {
+  type BlockchainEnvConfig,
+  formatDecimal,
+  getBlockchainEnvConfig,
+} from '../../common';
 import { CreateDepositIntentDto } from './dto/create-deposit-intent.dto';
 import { randomBytes } from 'node:crypto';
 
@@ -11,23 +17,7 @@ import { randomBytes } from 'node:crypto';
 export class DepositsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private get chainId(): bigint {
-    return BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
-  }
-
-  private get vaultAddress(): string {
-    return (process.env['EXCHANGE_VAULT_ADDRESS'] ?? '').toLowerCase();
-  }
-
-  private get faucetAddress(): string {
-    return (process.env['TOKEN_FAUCET_ADDRESS'] ?? '').toLowerCase();
-  }
-
-  private get requiredConfirmations(): number {
-    return Number(process.env['BLOCKCHAIN_CONFIRMATIONS'] ?? '1');
-  }
-
-  async getDepositConfig(assetSymbol: string) {
+  private async findDepositableAssetOrThrow(assetSymbol: string) {
     const asset = await this.prisma.asset.findFirst({
       where: { symbol: assetSymbol.toUpperCase(), depositEnabled: true },
     });
@@ -41,35 +31,53 @@ export class DepositsService {
         `Asset ${assetSymbol} has no contract address configured`,
       );
     }
+    return asset;
+  }
+
+  private toDepositDto(
+    d: Deposit & { asset: { symbol: string } },
+    env: BlockchainEnvConfig,
+  ) {
+    return {
+      depositId: d.id,
+      asset: d.asset.symbol,
+      chainId: String(d.chainId),
+      tokenAddress: d.tokenAddress,
+      vaultAddress: env.vaultAddress,
+      accountReference: d.accountReference,
+      status: d.status,
+      amount: formatDecimal(d.amount),
+      txHash: d.txHash ?? null,
+      blockNumber: d.blockNumber ? String(d.blockNumber) : null,
+      confirmationCount: d.confirmationCount,
+      expiresAt: d.expiresAt.toISOString(),
+      creditedAt: d.creditedAt?.toISOString() ?? null,
+      createdAt: d.createdAt.toISOString(),
+    };
+  }
+
+  async getDepositConfig(assetSymbol: string) {
+    const env = getBlockchainEnvConfig();
+    const asset = await this.findDepositableAssetOrThrow(assetSymbol);
     return {
       asset: asset.symbol,
-      chainId: String(this.chainId),
-      tokenAddress: asset.contractAddress.toLowerCase(),
-      vaultAddress: this.vaultAddress,
-      faucetAddress: this.faucetAddress,
+      chainId: String(env.chainId),
+      tokenAddress: asset.contractAddress!.toLowerCase(),
+      vaultAddress: env.vaultAddress,
+      faucetAddress: env.faucetAddress,
       decimals: asset.decimals,
-      requiredConfirmations: this.requiredConfirmations,
+      requiredConfirmations: env.requiredConfirmations,
     };
   }
 
   async createIntent(userId: string, dto: CreateDepositIntentDto) {
-    const asset = await this.prisma.asset.findFirst({
-      where: { symbol: dto.asset.toUpperCase(), depositEnabled: true },
-    });
-    if (!asset) {
-      throw new NotFoundException(
-        `Asset ${dto.asset} not found or deposit not enabled`,
-      );
-    }
-    if (!asset.contractAddress) {
-      throw new BadRequestException(
-        `Asset ${dto.asset} has no contract address configured`,
-      );
-    }
+    const env = getBlockchainEnvConfig();
+    const asset = await this.findDepositableAssetOrThrow(dto.asset);
 
     const accountReference = '0x' + randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 24 * 3600 * 1000);
     const depositorAddress = dto.depositorAddress.toLowerCase();
+    const tokenAddress = asset.contractAddress!.toLowerCase();
 
     const deposit = await this.prisma.deposit.create({
       data: {
@@ -77,8 +85,8 @@ export class DepositsService {
         assetId: asset.id,
         accountReference,
         depositorAddress,
-        tokenAddress: asset.contractAddress.toLowerCase(),
-        chainId: this.chainId,
+        tokenAddress,
+        chainId: env.chainId,
         status: 'PENDING',
         expiresAt,
       },
@@ -87,10 +95,10 @@ export class DepositsService {
     return {
       depositId: deposit.id,
       asset: asset.symbol,
-      chainId: String(this.chainId),
-      tokenAddress: asset.contractAddress.toLowerCase(),
-      vaultAddress: this.vaultAddress,
-      faucetAddress: this.faucetAddress,
+      chainId: String(env.chainId),
+      tokenAddress,
+      vaultAddress: env.vaultAddress,
+      faucetAddress: env.faucetAddress,
       decimals: asset.decimals,
       accountReference,
       status: 'PENDING',
@@ -101,6 +109,7 @@ export class DepositsService {
   }
 
   async getMyDeposits(userId: string, assetSymbol?: string) {
+    const env = getBlockchainEnvConfig();
     const deposits = await this.prisma.deposit.findMany({
       where: {
         userId,
@@ -113,46 +122,17 @@ export class DepositsService {
       take: 50,
     });
 
-    return deposits.map((d) => ({
-      depositId: d.id,
-      asset: d.asset.symbol,
-      chainId: String(d.chainId),
-      tokenAddress: d.tokenAddress,
-      vaultAddress: this.vaultAddress,
-      accountReference: d.accountReference,
-      status: d.status,
-      amount: d.amount ? String(d.amount) : null,
-      txHash: d.txHash ?? null,
-      blockNumber: d.blockNumber ? String(d.blockNumber) : null,
-      confirmationCount: d.confirmationCount,
-      expiresAt: d.expiresAt.toISOString(),
-      creditedAt: d.creditedAt?.toISOString() ?? null,
-      createdAt: d.createdAt.toISOString(),
-    }));
+    return deposits.map((d) => this.toDepositDto(d, env));
   }
 
   async getDepositById(userId: string, depositId: string) {
+    const env = getBlockchainEnvConfig();
     const deposit = await this.prisma.deposit.findFirst({
       where: { id: depositId, userId },
       include: { asset: { select: { symbol: true } } },
     });
     if (!deposit) throw new NotFoundException('Deposit not found');
 
-    return {
-      depositId: deposit.id,
-      asset: deposit.asset.symbol,
-      chainId: String(deposit.chainId),
-      tokenAddress: deposit.tokenAddress,
-      vaultAddress: this.vaultAddress,
-      accountReference: deposit.accountReference,
-      status: deposit.status,
-      amount: deposit.amount ? String(deposit.amount) : null,
-      txHash: deposit.txHash ?? null,
-      blockNumber: deposit.blockNumber ? String(deposit.blockNumber) : null,
-      confirmationCount: deposit.confirmationCount,
-      expiresAt: deposit.expiresAt.toISOString(),
-      creditedAt: deposit.creditedAt?.toISOString() ?? null,
-      createdAt: deposit.createdAt.toISOString(),
-    };
+    return this.toDepositDto(deposit, env);
   }
 }

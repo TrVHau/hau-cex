@@ -5,7 +5,6 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
-  AssetStatus,
   LedgerEntryType,
   NotificationType,
   Prisma,
@@ -15,20 +14,20 @@ import {
   buildWithdrawalUpdatedPayload,
   enqueuePrivateOutboxEvent,
   enqueueWalletSnapshotById,
+  findWalletByAssetIdOrThrow,
   formatDecimal,
-  InvalidAmountException,
   ReferenceType,
-  WalletNotFoundException,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { Auth2faService } from '../auth/auth-2fa.service';
 import { WalletBalanceService } from './wallet-balance.service';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
+import {
+  formatWithdrawalBase,
+  refundAndCloseWithdrawalTx,
+  validateActiveAssetAmount,
+} from './wallet-withdrawal.helper';
 import { v7 as uuidv7 } from 'uuid';
-
-type WithdrawalWithAsset = Prisma.WithdrawalGetPayload<{
-  include: { asset: { select: { symbol: true } } };
-}>;
 
 @Injectable()
 export class WalletWithdrawalsService {
@@ -46,31 +45,16 @@ export class WalletWithdrawalsService {
       take: 50,
     });
 
-    return rows.map((w) => this.toItem(w));
+    return rows.map((w) => formatWithdrawalBase(w));
   }
 
   async requestWithdrawal(userId: string, dto: CreateWithdrawalDto) {
-    const symbol = dto.assetSymbol.trim().toUpperCase();
-    const amount = new Prisma.Decimal(dto.amount);
-    if (amount.lessThanOrEqualTo(0)) {
-      throw new InvalidAmountException();
-    }
-
-    const asset = await this.prisma.asset.findUnique({ where: { symbol } });
-    if (
-      !asset ||
-      asset.status !== AssetStatus.ACTIVE ||
-      !asset.withdrawalEnabled
-    ) {
-      throw new BadRequestException(
-        `Asset ${symbol} is not available for withdrawal`,
-      );
-    }
-    if (amount.decimalPlaces() > asset.decimals) {
-      throw new BadRequestException(
-        `Amount exceeds max ${asset.decimals} decimals for ${symbol}`,
-      );
-    }
+    const { symbol, amount, asset } = await validateActiveAssetAmount(
+      this.prisma,
+      dto.assetSymbol,
+      dto.amount,
+      { actionLabel: 'withdrawal', requireWithdrawalEnabled: true },
+    );
     if (asset.minWithdrawal.gt(0) && amount.lt(asset.minWithdrawal)) {
       throw new BadRequestException(
         `Minimum withdrawal amount for ${symbol} is ${formatDecimal(asset.minWithdrawal)}`,
@@ -95,12 +79,12 @@ export class WalletWithdrawalsService {
         WHERE user_id = ${userId}::uuid AND asset_id = ${asset.id}::uuid
         FOR UPDATE
       `;
-      const wallet = await tx.wallet.findUnique({
-        where: { userId_assetId: { userId, assetId: asset.id } },
-      });
-      if (!wallet) {
-        throw new WalletNotFoundException(`user ${userId} and asset ${symbol}`);
-      }
+      const wallet = await findWalletByAssetIdOrThrow(
+        tx,
+        userId,
+        asset.id,
+        symbol,
+      );
 
       if (asset.dailyWithdrawalLimit && asset.dailyWithdrawalLimit.gt(0)) {
         const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -165,7 +149,7 @@ export class WalletWithdrawalsService {
       return row;
     });
 
-    return this.toItem(created);
+    return formatWithdrawalBase(created);
   }
 
   async cancelWithdrawal(userId: string, withdrawalId: string) {
@@ -196,70 +180,19 @@ export class WalletWithdrawalsService {
         );
       }
 
-      const wallet = await tx.wallet.findUnique({
-        where: { userId_assetId: { userId, assetId: row.assetId } },
-      });
-      if (!wallet) {
-        throw new WalletNotFoundException(
-          `user ${userId} and asset ${row.assetId}`,
-        );
-      }
-
-      const refundAmount = new Prisma.Decimal(row.amount);
-      await this.walletBalanceService.creditAvailable(tx, {
-        walletId: wallet.id,
-        amount: refundAmount,
-        entryType: LedgerEntryType.WITHDRAWAL,
-        referenceType: ReferenceType.WITHDRAWAL,
-        referenceId: row.id,
-        operationId,
-      });
-
-      const saved = await tx.withdrawal.update({
-        where: { id: row.id },
-        data: {
-          status: WithdrawalStatus.CANCELLED,
-          processedAt: new Date(),
-        },
-        include: { asset: { select: { symbol: true } } },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId,
-          type: NotificationType.WALLET,
-          title: `Đã huỷ rút ${saved.asset.symbol}`,
-          message: `Lệnh rút ${formatDecimal(refundAmount)} ${saved.asset.symbol} đã được huỷ và hoàn lại vào số dư khả dụng.`,
-        },
-      });
-
-      await enqueuePrivateOutboxEvent(tx, {
-        messageType: 'WithdrawalUpdated',
+      return refundAndCloseWithdrawalTx(tx, this.walletBalanceService, {
+        withdrawalId: row.id,
         userId,
-        correlationId: saved.id,
-        payload: buildWithdrawalUpdatedPayload(saved),
+        assetId: row.assetId,
+        amount: row.amount,
+        operationId,
+        nextStatus: WithdrawalStatus.CANCELLED,
+        notificationTitle: (symbol) => `Đã huỷ rút ${symbol}`,
+        notificationMessage: (symbol, refundAmount) =>
+          `Lệnh rút ${formatDecimal(refundAmount)} ${symbol} đã được huỷ và hoàn lại vào số dư khả dụng.`,
       });
-      await enqueueWalletSnapshotById(tx, wallet.id);
-
-      return saved;
     });
 
-    return this.toItem(updated);
-  }
-
-  private toItem(w: WithdrawalWithAsset) {
-    return {
-      id: w.id,
-      assetSymbol: w.asset.symbol,
-      toAddress: w.toAddress,
-      amount: formatDecimal(w.amount),
-      fee: formatDecimal(w.fee),
-      netAmount: formatDecimal(w.amount.minus(w.fee)),
-      status: w.status,
-      txHash: w.txHash,
-      failureReason: w.failureReason,
-      processedAt: w.processedAt?.toISOString() ?? null,
-      createdAt: w.createdAt.toISOString(),
-    };
+    return formatWithdrawalBase(updated);
   }
 }

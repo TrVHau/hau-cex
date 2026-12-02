@@ -3,11 +3,12 @@ import {
   AssetStatus,
   OrderSide,
   OrderStatus,
+  OrderType,
   Prisma,
   TimeInForce,
   TradingPairStatus,
 } from '../../generated/prisma';
-import { OrderType, PrismaTx, ValidationException } from '../../common';
+import { PrismaTx, ValidationException } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { OrdersService } from './orders.service';

@@ -1,44 +1,20 @@
 import { useState } from 'react';
-import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Landmark, Receipt, TrendingUp } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { adminApi } from '../../api/admin';
-import { useMarkets } from '../../hooks/useApi';
-import { Card, Badge, Button, Spinner, CoinIcon } from '../ui';
-import { formatDateTime, formatDecimal } from '../../lib/utils';
+import { useCursorInfiniteQuery, useMarkets } from '../../hooks/useApi';
+import { Card, Badge, Spinner, CoinIcon, LoadMoreFooter } from '../ui';
+import { formatDateTime, formatDecimal, truncateMiddle } from '../../lib/utils';
+import { estimateAssetUsdValue, getUsdtPriceMap } from '../../lib/portfolio';
 import { useI18n } from '../../lib/i18nContext';
-
-function estimateUsdValue(
-  amountStr: string,
-  symbol: string,
-  priceMap: Map<string, Decimal>,
-): Decimal {
-  try {
-    const amount = new Decimal(amountStr);
-    if (amount.isZero()) return new Decimal(0);
-    if (symbol === 'USDT' || symbol === 'USDC') return amount;
-    const price = priceMap.get(symbol);
-    return price ? amount.mul(price) : new Decimal(0);
-  } catch {
-    return new Decimal(0);
-  }
-}
 
 export function AdminTreasuryTab() {
   const { t } = useI18n();
   const [assetFilter, setAssetFilter] = useState<string>('');
   const { data: publicMarkets = [] } = useMarkets();
 
-  const usdtPriceMap = new Map<string, Decimal>();
-  publicMarkets.forEach((m) => {
-    if (m.quoteAsset === 'USDT' && m.ticker?.lastPrice) {
-      try {
-        usdtPriceMap.set(m.baseAsset, new Decimal(m.ticker.lastPrice));
-      } catch {
-        // ignore invalid price
-      }
-    }
-  });
+  const usdtPriceMap = getUsdtPriceMap(publicMarkets);
 
   const { data: treasuryOverview, isLoading: loadingTreasury } = useQuery({
     queryKey: ['admin', 'treasury', 'overview'],
@@ -52,17 +28,14 @@ export function AdminTreasuryTab() {
     isFetchingNextPage: fetchingNextLedger,
     hasNextPage: hasNextLedger,
     fetchNextPage: fetchNextLedger,
-  } = useInfiniteQuery({
+  } = useCursorInfiniteQuery({
     queryKey: ['admin', 'treasury', 'ledger', assetFilter],
-    queryFn: ({ pageParam }) =>
+    queryFn: (cursor) =>
       adminApi.getTreasuryLedger({
         assetSymbol: assetFilter || undefined,
-        cursor: pageParam,
+        cursor,
         limit: 20,
       }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
   });
 
   const treasuryWallets = treasuryOverview?.wallets ?? [];
@@ -73,10 +46,10 @@ export function AdminTreasuryTab() {
   let totalFeesUsd = new Decimal(0);
   treasuryWallets.forEach((w) => {
     totalBalanceUsd = totalBalanceUsd.add(
-      estimateUsdValue(w.totalBalance, w.assetSymbol, usdtPriceMap),
+      estimateAssetUsdValue(w.totalBalance, w.assetSymbol, usdtPriceMap),
     );
     totalFeesUsd = totalFeesUsd.add(
-      estimateUsdValue(w.totalFeesCollected, w.assetSymbol, usdtPriceMap),
+      estimateAssetUsdValue(w.totalFeesCollected, w.assetSymbol, usdtPriceMap),
     );
   });
 
@@ -183,7 +156,7 @@ export function AdminTreasuryTab() {
                   </tr>
                 ) : (
                   treasuryWallets.map((w) => {
-                    const feeUsd = estimateUsdValue(
+                    const feeUsd = estimateAssetUsdValue(
                       w.totalFeesCollected,
                       w.assetSymbol,
                       usdtPriceMap,
@@ -334,7 +307,7 @@ export function AdminTreasuryTab() {
                             className="py-3 px-4 text-right font-mono text-[11px] text-[#848e9c]"
                             title={`${entry.referenceType}: ${entry.referenceId}`}
                           >
-                            {entry.referenceType} #{entry.referenceId.slice(0, 8)}
+                            {entry.referenceType} #{truncateMiddle(entry.referenceId, 8, 0)}
                           </td>
                         </tr>
                       );
@@ -344,18 +317,12 @@ export function AdminTreasuryTab() {
               </table>
             </div>
 
-            {hasNextLedger && (
-              <div className="p-3 border-t border-[#232933] flex justify-center">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void fetchNextLedger()}
-                  isLoading={fetchingNextLedger}
-                >
-                  {t('admin.loadMoreEntries')}
-                </Button>
-              </div>
-            )}
+            <LoadMoreFooter
+              hasNextPage={hasNextLedger}
+              isFetchingNextPage={fetchingNextLedger}
+              onLoadMore={() => { void fetchNextLedger(); }}
+              label={t('admin.loadMoreEntries')}
+            />
           </>
         )}
       </Card>

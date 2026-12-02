@@ -1,28 +1,11 @@
 import apiClient from './client';
 import type { Market, OrderBook, Trade, Ticker, Kline } from '../types';
 
-interface RawMarketResponse {
-  id: string;
-  symbol: string;
-  baseAsset: string;
-  quoteAsset: string;
-  status: Market['status'];
-  makerFeeRate: string;
-  takerFeeRate: string;
-  tickSize: string;
-  stepSize?: string;
-  minQuantity?: string;
+type RawMarketResponse = Omit<Market, 'minOrderQty' | 'basePrecision' | 'quotePrecision'> & {
   minOrderQty?: string;
-  minNotional?: string;
-  pricePrecision?: number;
-  quantityPrecision?: number;
   basePrecision?: number;
   quotePrecision?: number;
-  lastPrice?: string | null;
-  bestBid?: string | null;
-  bestAsk?: string | null;
-  ticker?: Ticker;
-}
+};
 
 function normalizeMarket(raw: RawMarketResponse): Market {
   const lastPrice = raw.lastPrice ?? raw.ticker?.lastPrice ?? null;
@@ -46,9 +29,9 @@ function normalizeMarket(raw: RawMarketResponse): Market {
     quotePrecision: raw.quotePrecision ?? raw.pricePrecision ?? 2,
     pricePrecision: raw.pricePrecision,
     quantityPrecision: raw.quantityPrecision,
-    lastPrice,
-    bestBid,
-    bestAsk,
+    lastPrice: lastPrice ?? null,
+    bestBid: bestBid ?? null,
+    bestAsk: bestAsk ?? null,
     ticker: raw.ticker ?? {
       symbol: raw.symbol,
       lastPrice,

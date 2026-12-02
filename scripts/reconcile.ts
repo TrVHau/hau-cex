@@ -13,22 +13,18 @@
  *   npx tsx ../../scripts/reconcile.ts
  */
 
-import { config } from 'dotenv';
-import { resolve } from 'node:path';
+import { loadRootEnv } from './lib/env';
+loadRootEnv();
 
-config({ path: resolve(__dirname, '../.env') });
-config({ path: resolve(__dirname, '../../.env') });
-
-import { PrismaClient, LedgerBalanceType } from '../apps/backend/src/generated/prisma';
-import { PrismaPg } from '@prisma/adapter-pg';
-import pg from 'pg';
+import { LedgerBalanceType } from '../apps/backend/src/generated/prisma';
 import { Decimal } from 'decimal.js';
 import { ethers } from 'ethers';
+import { ERC20_BALANCE_OF_ABI, withJsonRpcProvider } from './lib/evm';
+import { createScriptPrisma } from './lib/prisma';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+const { prisma, disconnect } = createScriptPrisma();
 
 const EPSILON = new Decimal('0.000001');
 
@@ -137,39 +133,41 @@ async function reconcile(): Promise<void> {
   const vaultAddress = process.env['EXCHANGE_VAULT_ADDRESS']?.trim();
   if (!process.argv.includes('--skip-chain') && rpcUrl && vaultAddress) {
     console.log('\nOn-chain ExchangeVault solvency:');
-    const provider = new ethers.JsonRpcProvider(rpcUrl);
     try {
-      const assetsWithContracts = await prisma.asset.findMany({
-        where: { contractAddress: { not: null } },
-        select: { symbol: true, decimals: true, contractAddress: true },
-        orderBy: { symbol: 'asc' },
-      });
-      const erc20Abi = ['function balanceOf(address owner) view returns (uint256)'];
-      for (const asset of assetsWithContracts) {
-        if (!asset.contractAddress) continue;
-        const token = new ethers.Contract(asset.contractAddress, erc20Abi, provider);
-        const rawBal = (await token.balanceOf(vaultAddress)) as bigint;
-        const onChain = new Decimal(ethers.formatUnits(rawBal, asset.decimals));
-        const dbLiability = assetMap.get(asset.symbol) ?? new Decimal(0);
-        const diff = onChain.minus(dbLiability);
-        if (diff.lt(EPSILON.negated())) {
-          failures++;
-          console.log(
-            `  ❌ ${asset.symbol}: vault=${onChain.toFixed(8)} < db_liabilities=${dbLiability.toFixed(8)} (shortfall=${diff.toFixed(8)})`,
+      await withJsonRpcProvider(rpcUrl, async (provider) => {
+        const assetsWithContracts = await prisma.asset.findMany({
+          where: { contractAddress: { not: null } },
+          select: { symbol: true, decimals: true, contractAddress: true },
+          orderBy: { symbol: 'asc' },
+        });
+        for (const asset of assetsWithContracts) {
+          if (!asset.contractAddress) continue;
+          const token = new ethers.Contract(
+            asset.contractAddress,
+            ERC20_BALANCE_OF_ABI,
+            provider,
           );
-        } else {
-          console.log(
-            `  ✅ ${asset.symbol}: vault=${onChain.toFixed(8)} >= db_liabilities=${dbLiability.toFixed(8)}`,
-          );
+          const rawBal = (await token.balanceOf(vaultAddress)) as bigint;
+          const onChain = new Decimal(ethers.formatUnits(rawBal, asset.decimals));
+          const dbLiability = assetMap.get(asset.symbol) ?? new Decimal(0);
+          const diff = onChain.minus(dbLiability);
+          if (diff.lt(EPSILON.negated())) {
+            failures++;
+            console.log(
+              `  ❌ ${asset.symbol}: vault=${onChain.toFixed(8)} < db_liabilities=${dbLiability.toFixed(8)} (shortfall=${diff.toFixed(8)})`,
+            );
+          } else {
+            console.log(
+              `  ✅ ${asset.symbol}: vault=${onChain.toFixed(8)} >= db_liabilities=${dbLiability.toFixed(8)}`,
+            );
+          }
         }
-      }
+      });
     } catch (err) {
       failures++;
       console.log(
         `  ❌ Vault RPC check failed: ${err instanceof Error ? err.message : String(err)}`,
       );
-    } finally {
-      provider.destroy();
     }
   } else {
     console.log(
@@ -193,4 +191,4 @@ reconcile()
     console.error('Fatal error:', err);
     process.exitCode = 1;
   })
-  .finally(() => prisma.$disconnect().then(() => pool.end()));
+  .finally(() => disconnect());

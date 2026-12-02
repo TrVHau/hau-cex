@@ -79,22 +79,10 @@ export class SessionSecurityService {
 
   async markSessionRevoked(sessionId: string): Promise<void> {
     if (!sessionId) return;
-    try {
-      const pipe = this.redis.pipeline();
-      pipe.del(`${SESSION_VALID_PREFIX}${sessionId}`);
-      pipe.set(
-        `${SESSION_REVOKED_PREFIX}${sessionId}`,
-        '1',
-        'EX',
-        this.revocationTtlSec,
-      );
-      await pipe.exec();
-    } catch (err) {
-      this.logger.warn(
-        `Failed to mark session ${sessionId} revoked in Redis`,
-        err,
-      );
-    }
+    await this.applyRedisRevocations(
+      { sessionIds: [sessionId] },
+      `Failed to mark session ${sessionId} revoked in Redis`,
+    );
   }
 
   async revokeOtherUserSessions(
@@ -118,32 +106,18 @@ export class SessionSecurityService {
       data: { revokedAt: new Date() },
     });
 
-    await this.markMultipleSessionsRevoked(ids);
+    await this.applyRedisRevocations(
+      { sessionIds: ids },
+      'Failed to mark revoked sessions in Redis',
+    );
     return ids.length;
   }
 
   async markUserLocked(userId: string, sessionIds: string[]): Promise<void> {
-    try {
-      const pipe = this.redis.pipeline();
-      pipe.set(
-        `${USER_LOCKED_PREFIX}${userId}`,
-        '1',
-        'EX',
-        this.revocationTtlSec,
-      );
-      for (const sid of sessionIds) {
-        pipe.del(`${SESSION_VALID_PREFIX}${sid}`);
-        pipe.set(
-          `${SESSION_REVOKED_PREFIX}${sid}`,
-          '1',
-          'EX',
-          this.revocationTtlSec,
-        );
-      }
-      await pipe.exec();
-    } catch (err) {
-      this.logger.warn(`Failed to mark user ${userId} locked in Redis`, err);
-    }
+    await this.applyRedisRevocations(
+      { lockUserId: userId, sessionIds },
+      `Failed to mark user ${userId} locked in Redis`,
+    );
   }
 
   async clearUserLocked(userId: string): Promise<void> {
@@ -154,13 +128,22 @@ export class SessionSecurityService {
     }
   }
 
-  private async markMultipleSessionsRevoked(
-    sessionIds: string[],
+  private async applyRedisRevocations(
+    params: { lockUserId?: string; sessionIds: string[] },
+    errorMessage: string,
   ): Promise<void> {
-    if (sessionIds.length === 0) return;
+    if (!params.lockUserId && params.sessionIds.length === 0) return;
     try {
       const pipe = this.redis.pipeline();
-      for (const sid of sessionIds) {
+      if (params.lockUserId) {
+        pipe.set(
+          `${USER_LOCKED_PREFIX}${params.lockUserId}`,
+          '1',
+          'EX',
+          this.revocationTtlSec,
+        );
+      }
+      for (const sid of params.sessionIds) {
         pipe.del(`${SESSION_VALID_PREFIX}${sid}`);
         pipe.set(
           `${SESSION_REVOKED_PREFIX}${sid}`,
@@ -171,7 +154,7 @@ export class SessionSecurityService {
       }
       await pipe.exec();
     } catch (err) {
-      this.logger.warn('Failed to mark revoked sessions in Redis', err);
+      this.logger.warn(errorMessage, err);
     }
   }
 }

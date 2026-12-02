@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma';
 import { MARKET_EVENTS_STREAM } from '../constants';
 import { PrismaTx } from '../types';
@@ -20,7 +20,7 @@ export async function enqueuePrivateOutboxEvent(
 ): Promise<void> {
   await tx.outboxEvent.create({
     data: {
-      messageId: randomUUID(),
+      messageId: uuidv7(),
       version: 1,
       correlationId: params.correlationId,
       streamName: MARKET_EVENTS_STREAM,
