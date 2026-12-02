@@ -5,6 +5,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ethers } from 'ethers';
+import { toDeterministicUuid } from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { DepositCreditService } from '../modules/deposits/deposit-credit.service';
 
@@ -160,7 +161,7 @@ export class DepositConfirmationWorker
 
       await this.depositCredit.creditDeposit(
         deposit.id,
-        `confirm-${deposit.id}-${deposit.txHash}`,
+        toDeterministicUuid(`confirm-${deposit.id}-${deposit.txHash}`),
       );
     }
   }

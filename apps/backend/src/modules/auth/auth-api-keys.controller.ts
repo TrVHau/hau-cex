@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -39,7 +40,7 @@ export class AuthApiKeysController {
   @ApiOperation({ summary: 'Revoke an API key by ID' })
   revokeApiKey(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.apiKeysService.revokeApiKey(user.userId, id);
   }

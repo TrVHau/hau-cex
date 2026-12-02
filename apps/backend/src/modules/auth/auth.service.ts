@@ -78,9 +78,10 @@ export class AuthService {
     if (dto.password !== dto.confirmPassword) {
       throw new UnprocessableEntityException('Passwords do not match');
     }
+    const email = dto.email.trim().toLowerCase();
 
     const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
     if (existing) {
       throw new ConflictException('Email already exists');
@@ -88,7 +89,7 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.password, this.bcryptSaltRounds);
     const user = await this.prisma.user.create({
-      data: { email: dto.email, passwordHash, fullName: dto.fullName ?? null },
+      data: { email, passwordHash, fullName: dto.fullName ?? null },
       select: {
         id: true,
         email: true,
@@ -102,8 +103,9 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<TokensResponse> {
+    const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
 
     // Không phân biệt lỗi email/password để tránh user enumeration
@@ -206,10 +208,13 @@ export class AuthService {
     const tokens = await this._generateTokens(user);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.session.update({
-        where: { id: session.id },
+      const revoked = await tx.session.updateMany({
+        where: { id: session.id, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+      if (revoked.count !== 1) {
+        throw new UnauthorizedException('Session has been revoked');
+      }
 
       await tx.session.create({
         data: {

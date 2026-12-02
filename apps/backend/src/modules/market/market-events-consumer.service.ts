@@ -8,7 +8,10 @@ import {
 import { Redis } from 'ioredis';
 import {
   closeBlockingStreamClient,
+  ensureStreamConsumerGroup,
   getBlockingStreamClient,
+  isNoGroupError,
+  reclaimStaleStreamMessages,
 } from '../../common';
 import { MarketGateway } from './market.gateway';
 import {
@@ -67,37 +70,54 @@ export class MarketEventsConsumerService
 
   private async consumeLoop(): Promise<void> {
     try {
-      await this.redis.xgroup(
-        'CREATE',
+      await ensureStreamConsumerGroup(
+        this.redis,
         MARKET_EVENTS_STREAM,
         MARKET_CONSUMER_GROUP,
-        // BUG-10 fix: use '0' so the group processes existing messages when first
-        // created (e.g. after Redis flush). Orderbook/trade messages are idempotent
-        // broadcasts; DepositUpdated needs delivery so we cannot afford '$'.
         '0',
-        'MKSTREAM',
       );
     } catch (error) {
-      if (!String(error).includes('BUSYGROUP')) {
-        this.logger.error(
-          'Failed to create market events consumer group',
-          error,
-        );
-        return;
-      }
+      this.logger.error('Failed to create market events consumer group', error);
+      return;
     }
 
     // BUG-10 fix: drain PEL (messages unacked from previous instance) before
     // consuming new ones. Critical for DepositUpdated delivery after restart.
     await this.drainPending();
 
+    let ticks = 0;
     while (this.running) {
       try {
         await this.processBatch();
-      } catch (error) {
-        if (this.running) {
-          this.logger.error('Error reading market events stream', error);
+        ticks += 1;
+        if (ticks >= 50) {
+          ticks = 0;
+          const claimed = await reclaimStaleStreamMessages(
+            this.redis,
+            MARKET_EVENTS_STREAM,
+            MARKET_CONSUMER_GROUP,
+            this.consumerName,
+          );
+          if (claimed.length > 0) {
+            await this.processBatchResult([[MARKET_EVENTS_STREAM, claimed]]);
+          }
         }
+      } catch (error) {
+        if (!this.running) break;
+        if (isNoGroupError(error)) {
+          this.logger.warn(
+            'Market events stream/group missing after flush; recreating consumer group',
+          );
+          await ensureStreamConsumerGroup(
+            this.redis,
+            MARKET_EVENTS_STREAM,
+            MARKET_CONSUMER_GROUP,
+            '0',
+          ).catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
+        this.logger.error('Error reading market events stream', error);
       }
 
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -105,6 +125,16 @@ export class MarketEventsConsumerService
   }
 
   private async drainPending(): Promise<void> {
+    const claimed = await reclaimStaleStreamMessages(
+      this.redis,
+      MARKET_EVENTS_STREAM,
+      MARKET_CONSUMER_GROUP,
+      this.consumerName,
+    );
+    if (claimed.length > 0) {
+      await this.processBatchResult([[MARKET_EVENTS_STREAM, claimed]]);
+    }
+
     while (this.running) {
       const result = (await this.getStreamReader().xreadgroup(
         'GROUP',

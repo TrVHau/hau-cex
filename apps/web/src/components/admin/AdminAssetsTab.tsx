@@ -299,7 +299,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form
             onSubmit={handleSubmit}
-            className="w-full max-w-md bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-3 shadow-2xl"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-3 shadow-2xl"
           >
             <div className="text-sm font-bold text-white">
               {formState.mode === 'create'

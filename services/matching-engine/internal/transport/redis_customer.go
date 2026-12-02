@@ -29,6 +29,7 @@ type Customer struct {
 	lastSnapshotStreamID  string
 	lastAckedStreamID     string
 	commandsSinceSnapshot int
+	hasUnackedState       bool
 }
 
 func New(redisClient *redis.Client, pub *publisher.Publisher) *Customer {
@@ -71,9 +72,11 @@ func (c *Customer) Run(ctx context.Context) error {
 		).Result()
 
 		if err != nil {
-			// Context cancelled — persist snapshot before exit
+			// Context cancelled — persist snapshot before exit only when no unpublished command mutation exists
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				c.saveSnapshot(ctx)
+				if !c.hasUnackedState {
+					c.saveSnapshot(ctx)
+				}
 				return nil
 			}
 			// No new messages — continue polling
@@ -84,10 +87,23 @@ func (c *Customer) Run(ctx context.Context) error {
 		}
 
 		for _, stream := range result {
+			batchFailed := false
 			for _, msg := range stream.Messages {
 				if err := c.dispatch(ctx, msg); err != nil {
-					// Message stays in PEL; log and continue — do NOT ACK
+					// Keep failed command in PEL and stop advancing the stream batch; retry drainPending first.
 					log.Printf("failed to process msg %s: %v", msg.ID, err)
+					batchFailed = true
+					break
+				}
+			}
+			if batchFailed {
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(200 * time.Millisecond):
+				}
+				if err := c.drainPending(ctx); err != nil {
+					log.Printf("drainPending retry failed: %v", err)
 				}
 			}
 		}
@@ -126,7 +142,7 @@ func (c *Customer) drainPending(ctx context.Context) error {
 		for _, stream := range result {
 			for _, msg := range stream.Messages {
 				if err := c.dispatch(ctx, msg); err != nil {
-					log.Printf("failed to process pending msg %s: %v", msg.ID, err)
+					return err
 				}
 			}
 		}
@@ -368,6 +384,20 @@ func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, 
 	return events, nil
 }
 
+func (c *Customer) findInFlightEvents(msg redis.XMessage) []message.EventEnvelope {
+	pairID, _ := msg.Values["partitionKey"].(string)
+	cmdSeqStr, _ := msg.Values["commandSeq"].(string)
+	cmdSeq, err := strconv.ParseUint(cmdSeqStr, 10, 64)
+	if err != nil || pairID == "" {
+		return nil
+	}
+	eng, ok := c.engines[pairID]
+	if !ok || eng.InFlight == nil || eng.InFlight.CommandSequence != cmdSeq {
+		return nil
+	}
+	return eng.InFlight.Events
+}
+
 func (c *Customer) dispatch(
 	ctx context.Context,
 	msg redis.XMessage,
@@ -377,15 +407,27 @@ func (c *Customer) dispatch(
 	if err != nil {
 		return err
 	}
+	if len(events) > 0 {
+		c.hasUnackedState = true
+	} else if c.hasUnackedState {
+		// Retry of an in-memory committed command whose prior PublishBatch/ACK did not complete
+		if cached := c.findInFlightEvents(msg); len(cached) > 0 {
+			events = cached
+		}
+	}
 	metrics.Global.ObserveCommandDuration(time.Since(cmdStart))
 
 	// Complete publish + ACK with a bounded detached context so SIGTERM does not split state & stream ACK
 	ioCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
-	// Nil return from handler means duplicate commandSeq — ACK and move on
+	// Nil return from handler with no pending InFlight batch means already-published duplicate — ACK and move on
 	if len(events) == 0 {
-		return c.ack(ioCtx, msg.ID)
+		if err := c.ack(ioCtx, msg.ID); err != nil {
+			return err
+		}
+		c.hasUnackedState = false
+		return nil
 	}
 
 	// Publish events — ACK only after successful publish
@@ -396,6 +438,7 @@ func (c *Customer) dispatch(
 	if err := c.ack(ioCtx, msg.ID); err != nil {
 		return err
 	}
+	c.hasUnackedState = false
 
 	metrics.Global.CommandsTotal.Add(1)
 	for _, ev := range events {

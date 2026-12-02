@@ -5,6 +5,7 @@ import { Button } from '../ui';
 import { PasswordRequirements } from '../ui/PasswordRequirements';
 import { validateStrongPassword } from '../../lib/passwordPolicy';
 import { useI18n } from '../../lib/i18nContext';
+import { parseApiError } from '../../lib/utils';
 
 interface ChangePasswordModalProps {
   onClose: () => void;
@@ -27,7 +28,7 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
     setPasswordError(null);
     setPasswordSuccess(null);
 
-    const pwdError = validateStrongPassword(newPassword);
+    const pwdError = validateStrongPassword(newPassword, t);
     if (pwdError) {
       setPasswordError(pwdError);
       return;
@@ -55,16 +56,13 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
         onClose();
       }, 1500);
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { message?: string } } };
-      setPasswordError(
-        axiosErr.response?.data?.message || t('profile.pwdChangeFailed'),
-      );
+      setPasswordError(parseApiError(err) || t('profile.pwdChangeFailed'));
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-[#14171d] border border-[#2b3240] rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
+      <div className="bg-[#14171d] border border-[#2b3240] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative">
         <div className="flex items-center justify-between pb-4 border-b border-[#232933]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#f5b642]/10 text-[#f5b642] flex items-center justify-center">

@@ -10,6 +10,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
+import { JwtService } from '@nestjs/jwt';
 import { Redis } from 'ioredis';
 import {
   RATE_LIMIT_KEY,
@@ -23,9 +24,20 @@ const DEFAULT_RATE_LIMIT: RateLimitOptions = {
   keyBy: 'ip',
 };
 
+const RATE_LIMIT_LUA = `
+local c = redis.call('INCR', KEYS[1])
+if c == 1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+elseif redis.call('TTL', KEYS[1]) == -1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return c
+`;
+
 @Injectable()
 export class RedisRateLimitGuard implements CanActivate {
   private readonly logger = new Logger(RedisRateLimitGuard.name);
+  private readonly jwtService = new JwtService();
 
   constructor(
     private readonly reflector: Reflector,
@@ -56,9 +68,21 @@ export class RedisRateLimitGuard implements CanActivate {
     const redisKey = `rl:${routeTag}:${subject}`;
 
     try {
-      const count = await this.redis.incr(redisKey);
-      if (count === 1) {
-        await this.redis.expire(redisKey, opts.windowSeconds);
+      let count: number;
+      if (typeof this.redis.eval === 'function') {
+        count = Number(
+          await this.redis.eval(
+            RATE_LIMIT_LUA,
+            1,
+            redisKey,
+            String(opts.windowSeconds),
+          ),
+        );
+      } else {
+        count = await this.redis.incr(redisKey);
+        if (count === 1) {
+          await this.redis.expire(redisKey, opts.windowSeconds);
+        }
       }
 
       const remaining = Math.max(0, opts.limit - count);
@@ -104,15 +128,39 @@ export class RedisRateLimitGuard implements CanActivate {
       if (userReq.user?.userId) {
         return `u:${userReq.user.userId}`;
       }
-      const cred =
-        (typeof req.headers['authorization'] === 'string' &&
-          req.headers['authorization']) ||
-        (typeof req.headers['x-api-key'] === 'string' &&
-          req.headers['x-api-key']) ||
-        '';
-      if (cred) {
+      const authHeader =
+        typeof req.headers['authorization'] === 'string'
+          ? req.headers['authorization'].trim()
+          : '';
+      const bearerMatch = /^bearer\s+(.+)$/i.exec(authHeader);
+      if (bearerMatch) {
+        const token = bearerMatch[1].trim();
+        const secret = process.env['JWT_ACCESS_SECRET'];
+        if (secret) {
+          try {
+            const payload = this.jwtService.verify<{ sub?: string }>(token, {
+              secret,
+            });
+            if (typeof payload.sub === 'string' && payload.sub) {
+              return `u:${payload.sub}`;
+            }
+          } catch {
+            // Fall through to normalized token digest
+          }
+        }
         const digest = createHash('sha256')
-          .update(cred)
+          .update(`bearer:${token}`)
+          .digest('hex')
+          .slice(0, 16);
+        return `cred:${digest}`;
+      }
+      const apiKey =
+        typeof req.headers['x-api-key'] === 'string'
+          ? req.headers['x-api-key'].trim()
+          : '';
+      if (apiKey) {
+        const digest = createHash('sha256')
+          .update(`apikey:${apiKey}`)
           .digest('hex')
           .slice(0, 16);
         return `cred:${digest}`;

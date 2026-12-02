@@ -12,7 +12,12 @@ import { Button, Input } from '../ui';
 import { usePlaceOcoOrder, usePlaceOrder } from '../../hooks/useApi';
 import { usePreferences, useUpdatePreferences } from '../../hooks/useAuth';
 import { useI18n } from '../../lib/i18nContext';
-import { formatDecimal, parseApiError } from '../../lib/utils';
+import { formatDecimal, formatPrice, parseApiError } from '../../lib/utils';
+import {
+  computeBuyOcoRefPrice,
+  estimateBuyTotal,
+  estimateSellTotal,
+} from '../../lib/realtimeOrderHelpers';
 
 interface Props {
   market: Market;
@@ -53,10 +58,10 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const [prevSelectedSeq, setPrevSelectedSeq] = useState(selectedPrice?.seq ?? 0);
 
   // Buy form state
-  const [buyPrice, setBuyPrice] = useState(market.lastPrice ?? '60000');
-  const [buyStopPrice, setBuyStopPrice] = useState(market.lastPrice ?? '60000');
+  const [buyPrice, setBuyPrice] = useState(market.lastPrice ?? '');
+  const [buyStopPrice, setBuyStopPrice] = useState(market.lastPrice ?? '');
   const [buyOcoStopLimitPrice, setBuyOcoStopLimitPrice] = useState(
-    market.lastPrice ?? '60000',
+    market.lastPrice ?? '',
   );
   const [buyCallbackRate, setBuyCallbackRate] = useState('1.5');
   const [buyActivationPrice, setBuyActivationPrice] = useState('');
@@ -64,10 +69,10 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const [buyQuoteAmount, setBuyQuoteAmount] = useState('');
 
   // Sell form state
-  const [sellPrice, setSellPrice] = useState(market.lastPrice ?? '60000');
-  const [sellStopPrice, setSellStopPrice] = useState(market.lastPrice ?? '60000');
+  const [sellPrice, setSellPrice] = useState(market.lastPrice ?? '');
+  const [sellStopPrice, setSellStopPrice] = useState(market.lastPrice ?? '');
   const [sellOcoStopLimitPrice, setSellOcoStopLimitPrice] = useState(
-    market.lastPrice ?? '60000',
+    market.lastPrice ?? '',
   );
   const [sellCallbackRate, setSellCallbackRate] = useState('1.5');
   const [sellActivationPrice, setSellActivationPrice] = useState('');
@@ -88,14 +93,20 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
   if (market.symbol !== prevSymbol) {
     setPrevSymbol(market.symbol);
-    if (market.lastPrice) {
-      setBuyPrice(market.lastPrice);
-      setBuyStopPrice(market.lastPrice);
-      setBuyOcoStopLimitPrice(market.lastPrice);
-      setSellPrice(market.lastPrice);
-      setSellStopPrice(market.lastPrice);
-      setSellOcoStopLimitPrice(market.lastPrice);
-    }
+    const defaultPrice = market.lastPrice ?? '';
+    setBuyPrice(defaultPrice);
+    setBuyStopPrice(defaultPrice);
+    setBuyOcoStopLimitPrice(defaultPrice);
+    setSellPrice(defaultPrice);
+    setSellStopPrice(defaultPrice);
+    setSellOcoStopLimitPrice(defaultPrice);
+    setBuyActivationPrice('');
+    setSellActivationPrice('');
+    setBuyQty('');
+    setBuyQuoteAmount('');
+    setSellQty('');
+    setErrorMsg(null);
+    setSuccessMsg(null);
   }
 
   if (selectedPrice && selectedPrice.seq !== prevSelectedSeq) {
@@ -120,9 +131,16 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         setBuyQuoteAmount(quoteDec.toFixed());
         return;
       }
-      const refPrice = new Decimal(
-        orderType !== 'MARKET' ? buyPrice || market.lastPrice || '0' : market.bestAsk || market.lastPrice || '0',
-      );
+      let refPrice: Decimal;
+      if (orderType === 'OCO') {
+        refPrice = computeBuyOcoRefPrice(buyPrice || market.lastPrice || '0', buyOcoStopLimitPrice);
+      } else {
+        refPrice = new Decimal(
+          orderType !== 'MARKET'
+            ? buyPrice || market.lastPrice || '0'
+            : market.bestAsk || market.lastPrice || '0',
+        );
+      }
       if (refPrice.lte(0)) return;
       const rawQty = avail.mul(ratio).div(refPrice);
       const stepped = floorStep(rawQty, market.stepSize ?? market.minOrderQty);
@@ -382,33 +400,25 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
     await executeOrder(payload);
   };
 
-  const buyLimitTotal = (() => {
-    try {
-      if (orderType !== 'MARKET' && buyPrice && buyQty) {
-        return new Decimal(buyPrice).mul(new Decimal(buyQty)).toFixed(2);
-      }
-      if (orderType === 'MARKET' && marketBuyMode === 'BASE' && buyQty && (market.bestAsk || market.lastPrice)) {
-        return new Decimal(buyQty).mul(new Decimal(market.bestAsk || market.lastPrice || '0')).toFixed(2);
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  })();
+  const quotePrec = market.quotePrecision ?? 2;
 
-  const sellEstimatedTotal = (() => {
-    try {
-      if (orderType !== 'MARKET' && sellPrice && sellQty) {
-        return new Decimal(sellPrice).mul(new Decimal(sellQty)).toFixed(2);
-      }
-      if (orderType === 'MARKET' && sellQty && (market.bestBid || market.lastPrice)) {
-        return new Decimal(sellQty).mul(new Decimal(market.bestBid || market.lastPrice || '0')).toFixed(2);
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  })();
+  const buyLimitTotal = estimateBuyTotal({
+    orderType,
+    marketBuyMode,
+    buyPrice,
+    buyOcoStopLimitPrice,
+    buyQty,
+    marketRefPrice: market.bestAsk || market.lastPrice,
+    quotePrec,
+  });
+
+  const sellEstimatedTotal = estimateSellTotal({
+    orderType,
+    sellPrice,
+    sellQty,
+    marketRefPrice: market.bestBid || market.lastPrice,
+    quotePrec,
+  });
 
   return (
     <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col gap-3 relative">
@@ -477,9 +487,9 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             ))}
           </div>
         ) : orderType === 'TRAILING_STOP' ? (
-          <span className="text-[11px] text-[#f5b642]">Dynamic Trail -&gt; Market</span>
+          <span className="text-[11px] text-[#f5b642]">{t('order.trailingHint')}</span>
         ) : (
-          <span className="text-[11px] text-[#0ecb81]">Immediate Execution (IOC)</span>
+          <span className="text-[11px] text-[#0ecb81]">{t('order.immediateIoc')}</span>
         )}
       </div>
 
@@ -500,7 +510,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         {/* BUY COLUMN */}
         <form onSubmit={(e) => { void handleBuySubmit(e); }} className="space-y-3">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-[#848e9c]">Available</span>
+            <span className="text-[#848e9c]">{t('order.available')}</span>
             <span className="text-[#eaecef] font-numeric font-medium">
               {formatDecimal(availQuote, market.quotePrecision)} {market.quoteAsset}
             </span>
@@ -509,7 +519,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
           {orderType === 'TRAILING_STOP' ? (
             <div className="space-y-3">
               <Input
-                label="CALLBACK RATE (%)"
+                label={t('order.callbackRateLabel')}
                 type="number"
                 step="0.1"
                 min="0.1"
@@ -519,11 +529,11 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                 suffix="%"
               />
               <Input
-                label="ACTIVATION PRICE (OPT)"
+                label={t('order.activationPriceLabel')}
                 type="number"
                 step="any"
                 min="0"
-                placeholder="Immediate"
+                placeholder={t('order.immediatePlaceholder')}
                 value={buyActivationPrice}
                 onChange={(e) => setBuyActivationPrice(e.target.value)}
                 suffix={market.quoteAsset}
@@ -532,7 +542,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
           ) : orderType === 'OCO' ? (
             <div className="space-y-3">
               <Input
-                label="LIMIT PRICE (DIP BUY)"
+                label={t('order.limitPriceLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -542,7 +552,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
               />
               <div className="grid grid-cols-2 gap-2">
                 <Input
-                  label="STOP TRIGGER"
+                  label={t('order.stopTriggerLabel')}
                   type="number"
                   step="any"
                   min="0"
@@ -551,7 +561,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                   suffix={market.quoteAsset}
                 />
                 <Input
-                  label="STOP-LIMIT PRICE"
+                  label={t('order.stopLimitPriceLabel')}
                   type="number"
                   step="any"
                   min="0"
@@ -565,7 +575,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             <div className="space-y-3">
               {orderType === 'STOP_LIMIT' && (
                 <Input
-                  label="STOP PRICE"
+                  label={t('order.stopPriceLabel')}
                   type="number"
                   step="any"
                   min="0"
@@ -575,7 +585,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                 />
               )}
               <Input
-                label={orderType === 'STOP_LIMIT' ? 'LIMIT PRICE' : 'PRICE'}
+                label={orderType === 'STOP_LIMIT' ? t('order.limitPriceLabel') : t('order.priceLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -586,10 +596,10 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             </div>
           ) : (
             <div className="space-y-2">
-              <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between">
-                <span>PRICE</span>
-                <span className="text-[#eaecef] font-medium">
-                  Market Best ({market.bestAsk ? `${market.bestAsk} ${market.quoteAsset}` : 'Market'})
+              <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between gap-2">
+                <span>{t('order.priceLabel')}</span>
+                <span className="text-[#eaecef] font-medium font-numeric text-right truncate">
+                  {t('order.marketBest')} ({market.bestAsk ? `${formatPrice(market.bestAsk, market.tickSize)} ${market.quoteAsset}` : t('order.market')})
                 </span>
               </div>
               <div className="flex items-center justify-between text-[11px] bg-[#0b0e11] p-1 rounded border border-[#232933]">
@@ -600,7 +610,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                     marketBuyMode === 'QUOTE' ? 'bg-[#1e232d] text-[#f5b642]' : 'text-[#848e9c]'
                   }`}
                 >
-                  Total ({market.quoteAsset})
+                  {t('order.totalTab', { asset: market.quoteAsset })}
                 </button>
                 <button
                   type="button"
@@ -609,7 +619,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                     marketBuyMode === 'BASE' ? 'bg-[#1e232d] text-[#f5b642]' : 'text-[#848e9c]'
                   }`}
                 >
-                  Amount ({market.baseAsset})
+                  {t('order.amountTab', { asset: market.baseAsset })}
                 </button>
               </div>
             </div>
@@ -618,7 +628,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
           {orderType === 'TRAILING_STOP' ||
           (orderType === 'MARKET' && marketBuyMode === 'QUOTE') ? (
             <Input
-              label={`BUDGET (${market.quoteAsset})`}
+              label={t('order.budgetLabel', { asset: market.quoteAsset })}
               type="number"
               step="any"
               min="0"
@@ -628,7 +638,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             />
           ) : (
             <Input
-              label="AMOUNT"
+              label={t('order.amountLabel')}
               type="number"
               step="any"
               min="0"
@@ -640,7 +650,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
           {buyLimitTotal && (
             <div className="flex items-center justify-between text-[11px] text-[#848e9c]">
-              <span>Est. Total</span>
+              <span>{t('order.estTotal')}</span>
               <span className="font-numeric text-[#eaecef]">
                 ~{buyLimitTotal} {market.quoteAsset}
               </span>
@@ -668,14 +678,14 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             isLoading={placeOrder.isPending || placeOcoOrder.isPending}
             className="w-full mt-2 font-bold tracking-wide"
           >
-            BUY {market.baseAsset}
+            {t('order.buyBtn', { asset: market.baseAsset })}
           </Button>
         </form>
 
         {/* SELL COLUMN */}
         <form onSubmit={(e) => { void handleSellSubmit(e); }} className="space-y-3">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-[#848e9c]">Available</span>
+            <span className="text-[#848e9c]">{t('order.available')}</span>
             <span className="text-[#eaecef] font-numeric font-medium">
               {formatDecimal(availBase, market.basePrecision)} {market.baseAsset}
             </span>
@@ -684,7 +694,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
           {orderType === 'TRAILING_STOP' ? (
             <div className="space-y-3">
               <Input
-                label="CALLBACK RATE (%)"
+                label={t('order.callbackRateLabel')}
                 type="number"
                 step="0.1"
                 min="0.1"
@@ -694,11 +704,11 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                 suffix="%"
               />
               <Input
-                label="ACTIVATION PRICE (OPT)"
+                label={t('order.activationPriceLabel')}
                 type="number"
                 step="any"
                 min="0"
-                placeholder="Immediate"
+                placeholder={t('order.immediatePlaceholder')}
                 value={sellActivationPrice}
                 onChange={(e) => setSellActivationPrice(e.target.value)}
                 suffix={market.quoteAsset}
@@ -707,7 +717,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
           ) : orderType === 'OCO' ? (
             <div className="space-y-3">
               <Input
-                label="LIMIT PRICE (TAKE PROFIT)"
+                label={t('order.limitPriceLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -717,7 +727,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
               />
               <div className="grid grid-cols-2 gap-2">
                 <Input
-                  label="STOP TRIGGER"
+                  label={t('order.stopTriggerLabel')}
                   type="number"
                   step="any"
                   min="0"
@@ -726,7 +736,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                   suffix={market.quoteAsset}
                 />
                 <Input
-                  label="STOP-LIMIT PRICE"
+                  label={t('order.stopLimitPriceLabel')}
                   type="number"
                   step="any"
                   min="0"
@@ -740,7 +750,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             <div className="space-y-3">
               {orderType === 'STOP_LIMIT' && (
                 <Input
-                  label="STOP PRICE"
+                  label={t('order.stopPriceLabel')}
                   type="number"
                   step="any"
                   min="0"
@@ -750,7 +760,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                 />
               )}
               <Input
-                label={orderType === 'STOP_LIMIT' ? 'LIMIT PRICE' : 'PRICE'}
+                label={orderType === 'STOP_LIMIT' ? t('order.limitPriceLabel') : t('order.priceLabel')}
                 type="number"
                 step="any"
                 min="0"
@@ -760,16 +770,16 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
               />
             </div>
           ) : (
-            <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between">
-              <span>PRICE</span>
-              <span className="text-[#eaecef] font-medium">
-                Market Best ({market.bestBid ? `${market.bestBid} ${market.quoteAsset}` : 'Market'})
+            <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between gap-2">
+              <span>{t('order.priceLabel')}</span>
+              <span className="text-[#eaecef] font-medium font-numeric text-right truncate">
+                {t('order.marketBest')} ({market.bestBid ? `${formatPrice(market.bestBid, market.tickSize)} ${market.quoteAsset}` : t('order.market')})
               </span>
             </div>
           )}
 
           <Input
-            label="AMOUNT"
+            label={t('order.amountLabel')}
             type="number"
             step="any"
             min="0"
@@ -780,7 +790,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
           {sellEstimatedTotal && (
             <div className="flex items-center justify-between text-[11px] text-[#848e9c]">
-              <span>Est. Total</span>
+              <span>{t('order.estTotal')}</span>
               <span className="font-numeric text-[#eaecef]">
                 ~{sellEstimatedTotal} {market.quoteAsset}
               </span>
@@ -808,7 +818,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
             isLoading={placeOrder.isPending || placeOcoOrder.isPending}
             className="w-full mt-2 font-bold tracking-wide"
           >
-            SELL {market.baseAsset}
+            {t('order.sellBtn', { asset: market.baseAsset })}
           </Button>
         </form>
       </div>
@@ -816,7 +826,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
       {/* Confirmation Modal (UserPreference.confirmOrder) */}
       {pendingOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-sm bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-4 shadow-2xl">
+          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-4 shadow-2xl">
             <div className="flex items-center gap-2 text-sm font-bold text-white">
               <ShieldCheck className="w-4 h-4 text-[#f5b642]" />
               <span>{t('order.confirmTitle')}</span>

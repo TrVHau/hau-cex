@@ -12,9 +12,18 @@ import {
   Prisma,
   TradingPairStatus,
 } from '../../generated/prisma';
-import { ValidationException, type PrismaTx } from '../../common';
+import { BadRequestException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import {
+  decodeCursor,
+  nextCommandSequence,
+  ValidationException,
+  type PrismaTx,
+} from '../../common';
 import { OrderCancellationService } from '../engine-events/order-cancellation.service';
 import type { WalletBalanceService } from '../wallets/wallet-balance.service';
+import { CreateOrderDto } from './dto/create-order.dto';
 import { OrdersService } from './orders.service';
 
 describe('OCO & Trailing Stop Backend Accounting (P4-7A & P4-7B)', () => {
@@ -252,5 +261,47 @@ describe('OCO & Trailing Stop Backend Accounting (P4-7A & P4-7B)', () => {
         }) as unknown,
       }),
     );
+  });
+
+  it('rejects non-decimal quoteAmount/quantity even when conditionally unused & rejects bad cursor', async () => {
+    const badLimit = plainToInstance(CreateOrderDto, {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: 'LIMIT',
+      price: '50000',
+      quantity: '0.1',
+      quoteAmount: 'not-a-number',
+    });
+    const limitErrs = await validate(badLimit);
+    expect(limitErrs.length).toBeGreaterThan(0);
+
+    const badDateCursor = Buffer.from(
+      JSON.stringify({
+        id: '01900000-0000-7000-8000-000000000001',
+        createdAt: 'not-a-date',
+      }),
+    ).toString('base64url');
+    expect(() => decodeCursor(badDateCursor)).toThrow(BadRequestException);
+
+    const badUuidCursor = Buffer.from(
+      JSON.stringify({
+        id: 'not-a-uuid',
+        createdAt: new Date().toISOString(),
+      }),
+    ).toString('base64url');
+    expect(() => decodeCursor(badUuidCursor)).toThrow(BadRequestException);
+  });
+
+  it('serializes nextCommandSequence per pair with pg_advisory_xact_lock in a single query', async () => {
+    const queryRaw = jest.fn().mockResolvedValueOnce([{ nextval: 77n }]);
+    const tx = { $queryRaw: queryRaw } as unknown as PrismaTx;
+
+    const seq = await nextCommandSequence(tx, 'pair-abc-123');
+    expect(seq).toBe(77n);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const firstCall = (
+      queryRaw.mock.calls as unknown as Array<[{ strings?: string[] }]>
+    )[0]?.[0];
+    expect(firstCall?.strings?.join(' ')).toContain('pg_advisory_xact_lock');
   });
 });

@@ -87,7 +87,7 @@ export function Button({
   return (
     <button
       {...props}
-      disabled={disabled ?? isLoading}
+      disabled={Boolean(disabled || isLoading)}
       className={`inline-flex items-center justify-center gap-2 transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${btnVariants[variant]} ${btnSizes[size]} ${className}`}
     >
       {isLoading ? (
@@ -189,7 +189,10 @@ const alertVariants = {
 
 export function Alert({ type, message, onClose, className = '' }: AlertProps) {
   return (
-    <div className={`border rounded-lg px-4 py-3 text-sm flex items-center justify-between ${alertVariants[type]} ${className}`}>
+    <div
+      role={type === 'error' || type === 'warning' ? 'alert' : 'status'}
+      className={`border rounded-lg px-4 py-3 text-sm flex items-center justify-between ${alertVariants[type]} ${className}`}
+    >
       <span>{message}</span>
       {onClose && (
         <button onClick={onClose} className="ml-4 opacity-70 hover:opacity-100 cursor-pointer">

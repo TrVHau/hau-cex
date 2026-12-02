@@ -18,9 +18,18 @@ const DEPOSIT_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
 
 export function DepositModal({ onClose, assets, initialAsset, deposits }: DepositModalProps) {
   const { t } = useI18n();
-  const availableAssets = assets.length > 0 ? assets : ['USDT', 'BTC'];
+  const EVM_PRIORITY = ['USDT', 'USDC', 'ETH'];
+  const rawAssets = assets.length > 0 ? assets : ['USDT', 'USDC', 'ETH', 'BTC'];
+  const availableAssets = Array.from(
+    new Set([
+      ...EVM_PRIORITY.filter((a) => rawAssets.includes(a)),
+      ...rawAssets,
+    ]),
+  );
   const [selectedAsset, setSelectedAsset] = useState<string>(
-    initialAsset && availableAssets.includes(initialAsset) ? initialAsset : availableAssets[0],
+    initialAsset && availableAssets.includes(initialAsset)
+      ? initialAsset
+      : availableAssets[0],
   );
   const [depositorAddress, setDepositorAddress] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -106,7 +115,7 @@ export function DepositModal({ onClose, assets, initialAsset, deposits }: Deposi
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-[#14171d] border border-[#232933] rounded-xl w-full max-w-lg shadow-2xl overflow-hidden">
+      <div className="bg-[#14171d] border border-[#232933] rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#232933]">
           <div className="flex items-center gap-2">

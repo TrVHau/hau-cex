@@ -49,13 +49,17 @@ async function main(): Promise<void> {
     }
   }
 
-  for (let i = 0; i < args.length; i += 2) {
+  for (let i = 0; i < args.length; i += 1) {
     const flag = args[i];
-    const addr = args[i + 1];
-    if (flag === '--from-deployment') continue;
-    if (flag?.startsWith('--') && addr) {
+    const nextVal = args[i + 1];
+    if (flag === '--from-deployment') {
+      if (nextVal && !nextVal.startsWith('--')) i += 1;
+      continue;
+    }
+    if (flag?.startsWith('--') && nextVal && !nextVal.startsWith('--')) {
       const symbol = flag.slice(2).toUpperCase();
-      updates.push({ symbol, address: addr.toLowerCase() });
+      updates.push({ symbol, address: nextVal.toLowerCase() });
+      i += 1;
     }
   }
 

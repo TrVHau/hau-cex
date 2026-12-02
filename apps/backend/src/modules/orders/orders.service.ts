@@ -117,6 +117,12 @@ export class OrdersService {
         `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
       );
     }
+    const quantizedNotional = qty
+      .mul(price)
+      .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
+    if (quantizedNotional.lte(0)) {
+      throw new ValidationException('Order notional must exceed zero');
+    }
     if (qty.mul(price).lt(pair.minNotional)) {
       throw new ValidationException(
         `Order notional (price * quantity) must be at least min notional (${pair.minNotional.toString()})`,
@@ -940,12 +946,7 @@ export class OrdersService {
           data: { status: OrderStatus.CANCEL_PENDING },
         });
 
-        const cancelledOcoGroups = new Set<string>();
         for (const row of rows) {
-          if (row.oco_group_id) {
-            if (cancelledOcoGroups.has(row.oco_group_id)) continue;
-            cancelledOcoGroups.add(row.oco_group_id);
-          }
           const cmdSeq = await nextCommandSequence(tx, row.trading_pair_id);
           await tx.outboxEvent.create({
             data: {

@@ -2,6 +2,10 @@ import { useEffect, useRef, useCallback } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { authStore } from '../store/authStore';
+import {
+  applyOrderUpdatedEvent,
+  parseOrderBookUpdateTimestamp,
+} from '../lib/realtimeOrderHelpers';
 import type {
   WsOrderBookUpdate,
   WsTradeCreated,
@@ -19,19 +23,37 @@ const rawUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://l
 const WS_URL = rawUrl.replace(/\/api\/v1\/?$/, '');
 
 let sharedSocket: Socket | null = null;
+let sharedSocketToken: string | null = null;
 let socketRefCount = 0;
+
+export function syncSocketAuth(token: string | null = authStore.getAccessToken()): void {
+  if (!sharedSocket) {
+    sharedSocketToken = token;
+    return;
+  }
+  if (sharedSocketToken === token && sharedSocket.connected) {
+    return;
+  }
+  sharedSocketToken = token;
+  sharedSocket.auth = token ? { token } : {};
+  if (sharedSocket.connected || sharedSocket.active) {
+    sharedSocket.disconnect().connect();
+  }
+}
 
 export function resetSocketConnection(): void {
   if (sharedSocket) {
     sharedSocket.disconnect();
     sharedSocket = null;
   }
+  sharedSocketToken = null;
   socketRefCount = 0;
 }
 
 function getSocket(): Socket {
+  const token = authStore.getAccessToken();
   if (!sharedSocket) {
-    const token = authStore.getAccessToken();
+    sharedSocketToken = token;
     sharedSocket = io(`${WS_URL}/ws`, {
       auth: token ? { token } : undefined,
       reconnectionDelay: 1000,
@@ -39,6 +61,8 @@ function getSocket(): Socket {
       reconnectionAttempts: 10,
       transports: ['websocket', 'polling'],
     });
+  } else if (sharedSocketToken !== token) {
+    syncSocketAuth(token);
   }
   return sharedSocket;
 }
@@ -51,16 +75,17 @@ function getSocket(): Socket {
 export function useMarketSocket(symbol: string | undefined) {
   const queryClient = useQueryClient();
   const socketRef = useRef<Socket | null>(null);
+  const normalizedSymbol = symbol?.trim().toUpperCase();
 
   useEffect(() => {
-    if (!symbol) return;
+    if (!normalizedSymbol) return;
 
     socketRefCount++;
     const socket = getSocket();
     socketRef.current = socket;
 
     const subscribe = () => {
-      socket.emit('market.subscribe', { symbol });
+      socket.emit('market.subscribe', { symbol: normalizedSymbol });
     };
 
     if (socket.connected) {
@@ -69,32 +94,32 @@ export function useMarketSocket(symbol: string | undefined) {
 
     // ─── orderbook.update ─────────────────────────────────────────────
     const handleOrderBook = (data: WsOrderBookUpdate) => {
-      if (data.symbol !== symbol) return;
+      if (data.symbol?.toUpperCase() !== normalizedSymbol) return;
       // Trực tiếp set cache từ WS payload (server đã tính toán)
-      queryClient.setQueryData<OrderBook>(['orderbook', symbol], {
-        symbol: data.symbol,
+      queryClient.setQueryData<OrderBook>(['orderbook', normalizedSymbol], {
+        symbol: normalizedSymbol,
         bids: data.bids,
         asks: data.asks,
-        timestamp: data.timestamp,
+        timestamp: parseOrderBookUpdateTimestamp(data),
       });
     };
 
     // ─── trade.created ────────────────────────────────────────────────
     const handleTrade = (data: WsTradeCreated) => {
-      if (data.symbol !== symbol) return;
-      const tradeId = data.tradeId ?? data.id ?? `${data.symbol}-${Date.now()}`;
+      if (data.symbol?.toUpperCase() !== normalizedSymbol) return;
+      const tradeId = data.tradeId ?? data.id ?? `${normalizedSymbol}-${Date.now()}`;
       const side = data.takerSide ?? data.side ?? 'BUY';
       const matchedTime = data.matchedAt ?? data.createdAt ?? new Date().toISOString();
 
       // Prepend trade mới vào cache, giữ tối đa 100 (tránh trùng ID)
-      queryClient.setQueryData<Trade[]>(['trades', symbol], (old) => {
+      queryClient.setQueryData<Trade[]>(['trades', normalizedSymbol], (old) => {
         if (old?.some((item) => (item.tradeId ?? item.id) === tradeId)) {
           return old;
         }
         const newTrade: Trade = {
           id: tradeId,
           tradeId,
-          symbol: data.symbol,
+          symbol: normalizedSymbol,
           price: data.price,
           quantity: data.quantity,
           side,
@@ -111,7 +136,7 @@ export function useMarketSocket(symbol: string | undefined) {
     socket.on('trade.created', handleTrade);
 
     return () => {
-      socket.emit('market.unsubscribe', { symbol });
+      socket.emit('market.unsubscribe', { symbol: normalizedSymbol });
       socket.off('connect', subscribe);
       socket.off('orderbook.update', handleOrderBook);
       socket.off('trade.created', handleTrade);
@@ -119,21 +144,14 @@ export function useMarketSocket(symbol: string | undefined) {
       if (socketRefCount <= 0) {
         sharedSocket?.disconnect();
         sharedSocket = null;
+        sharedSocketToken = null;
         socketRefCount = 0;
       }
     };
-  }, [symbol, queryClient]);
+  }, [normalizedSymbol, queryClient]);
 
   return socketRef;
 }
-
-const ACTIVE_ORDER_STATUSES = new Set([
-  'PENDING',
-  'TRIGGER_PENDING',
-  'OPEN',
-  'PARTIALLY_FILLED',
-  'CANCEL_PENDING',
-]);
 
 /**
  * Hook subscribe vào user-specific events (deposit, order, wallet, withdrawal)
@@ -153,33 +171,9 @@ export function useUserSocket(userId: string | undefined) {
 
   const handleOrderUpdated = useCallback(
     (data: WsOrderUpdated) => {
-      queryClient.setQueryData<Order[]>(['orders', 'active'], (old) => {
-        if (!old) return old;
-        const existing = old.find((o) => o.id === data.orderId);
-        if (!ACTIVE_ORDER_STATUSES.has(data.status)) {
-          return old.filter((o) => o.id !== data.orderId);
-        }
-        const nextOrder: Order = {
-          id: data.orderId,
-          symbol: data.symbol,
-          side: data.side,
-          type: data.type,
-          timeInForce: data.timeInForce,
-          status: data.status,
-          price: data.price,
-          stopPrice: data.stopPrice ?? null,
-          quoteBudget: existing?.quoteBudget ?? null,
-          quantity: data.quantity,
-          filledQty: data.filledQuantity,
-          remainingQty: data.remainingQuantity,
-          createdAt: existing?.createdAt ?? data.updatedAt,
-          updatedAt: data.updatedAt,
-        };
-        if (existing) {
-          return old.map((o) => (o.id === data.orderId ? nextOrder : o));
-        }
-        return [nextOrder, ...old];
-      });
+      queryClient.setQueryData<Order[]>(['orders', 'active'], (old) =>
+        applyOrderUpdatedEvent(old, data),
+      );
 
       void queryClient.invalidateQueries({ queryKey: ['orders'], exact: true });
       void queryClient.invalidateQueries({ queryKey: ['orders', 'paginated'] });
@@ -251,6 +245,7 @@ export function useUserSocket(userId: string | undefined) {
       if (socketRefCount <= 0) {
         sharedSocket?.disconnect();
         sharedSocket = null;
+        sharedSocketToken = null;
         socketRefCount = 0;
       }
     };

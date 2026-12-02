@@ -48,13 +48,28 @@ export class OrderCancellationService {
     payload: OrderTriggeredPayload,
     tx: PrismaTx,
   ): Promise<void> {
+    const existing = await tx.order.findUnique?.({
+      where: { id: payload.orderId },
+      select: { id: true, status: true },
+    });
+    const nextStatus =
+      existing?.status === OrderStatus.CANCEL_PENDING
+        ? OrderStatus.CANCEL_PENDING
+        : OrderStatus.OPEN;
+
     await tx.order.updateMany({
       where: {
         id: payload.orderId,
-        status: { in: [OrderStatus.PENDING, OrderStatus.TRIGGER_PENDING] },
+        status: {
+          in: [
+            OrderStatus.PENDING,
+            OrderStatus.TRIGGER_PENDING,
+            OrderStatus.CANCEL_PENDING,
+          ],
+        },
       },
       data: {
-        status: OrderStatus.OPEN,
+        status: nextStatus,
         ...(payload.trailingExtremePrice
           ? {
               ...(payload.triggerPrice
@@ -233,6 +248,26 @@ export class OrderCancellationService {
         new Prisma.Decimal(0),
         order.lockedAmount.minus(refund),
       );
+    } else if (refund.lessThan(0)) {
+      const shortfall = refund.abs();
+      const wallet = await tx.wallet.findUniqueOrThrow({
+        where: {
+          userId_assetId: {
+            userId: order.userId,
+            assetId: order.lockedAssetId,
+          },
+        },
+        select: { id: true },
+      });
+      await this.walletBalance.moveAvailableToLocked(tx, {
+        walletId: wallet.id,
+        amount: shortfall,
+        operationId: uuidv7(),
+        referenceType: ReferenceType.ORDER,
+        referenceId: order.id,
+      });
+      nextRemainingLocked = targetRemainingLock;
+      nextLockedAmount = order.lockedAmount.plus(shortfall);
     }
 
     await tx.order.update({

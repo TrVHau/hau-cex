@@ -63,7 +63,9 @@ export function AccountInfoTab({
             <span className="text-[#848e9c]">{t('profile.accountRole')}</span>
             <div className="text-white font-semibold text-sm flex items-center gap-2">
               {role}
-              <Badge variant="yellow" size="sm">{t('profile.standardTrader')}</Badge>
+              <Badge variant={role === 'ADMIN' ? 'purple' : 'yellow'} size="sm">
+                {role === 'ADMIN' ? t('profile.adminRole') : t('profile.standardTrader')}
+              </Badge>
             </div>
           </div>
 

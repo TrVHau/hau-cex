@@ -36,7 +36,10 @@ export function WebhooksPanel() {
   ]);
   const [newlyCreated, setNewlyCreated] = useState<WebhookSubscription | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
-  const [pingFeedback, setPingFeedback] = useState<string | null>(null);
+  const [pingFeedback, setPingFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   const toggleEvent = (ev: WebhookEventType) => {
     setSelectedEvents((prev) =>
@@ -74,14 +77,16 @@ export function WebhooksPanel() {
     setPingFeedback(null);
     testWebhook.mutate(id, {
       onSuccess: (delivery) => {
-        if (delivery.lastError) {
-          setPingFeedback(
-            `${t('profile.webhookPingErr')}: ${delivery.lastError}`,
-          );
+        if (delivery.lastError || (delivery.statusCode !== null && delivery.statusCode >= 400)) {
+          setPingFeedback({
+            ok: false,
+            message: `${t('profile.webhookPingErr')}: ${delivery.lastError ?? `HTTP ${delivery.statusCode}`}`,
+          });
         } else {
-          setPingFeedback(
-            `${t('profile.webhookPingOk')} (HTTP ${delivery.statusCode ?? 200})`,
-          );
+          setPingFeedback({
+            ok: true,
+            message: `${t('profile.webhookPingOk')} (HTTP ${delivery.statusCode ?? 200})`,
+          });
         }
       },
     });
@@ -140,13 +145,19 @@ export function WebhooksPanel() {
 
       {pingFeedback && (
         <Alert
-          type={pingFeedback.includes('HTTP') ? 'success' : 'error'}
-          message={pingFeedback}
+          type={pingFeedback.ok ? 'success' : 'error'}
+          message={pingFeedback.message}
           onClose={() => setPingFeedback(null)}
         />
       )}
       {createWebhook.isError && (
         <Alert type="error" message={parseApiError(createWebhook.error)} />
+      )}
+      {updateWebhook.isError && (
+        <Alert type="error" message={parseApiError(updateWebhook.error)} />
+      )}
+      {deleteWebhook.isError && (
+        <Alert type="error" message={parseApiError(deleteWebhook.error)} />
       )}
       {testWebhook.isError && (
         <Alert type="error" message={parseApiError(testWebhook.error)} />

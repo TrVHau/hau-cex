@@ -122,7 +122,11 @@ export class DepositsService {
       accountReference: d.accountReference,
       status: d.status,
       amount: d.amount ? String(d.amount) : null,
+      txHash: d.txHash ?? null,
+      blockNumber: d.blockNumber ? String(d.blockNumber) : null,
+      confirmationCount: d.confirmationCount,
       expiresAt: d.expiresAt.toISOString(),
+      creditedAt: d.creditedAt?.toISOString() ?? null,
       createdAt: d.createdAt.toISOString(),
     }));
   }

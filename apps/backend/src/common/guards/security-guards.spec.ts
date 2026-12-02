@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
 import { Redis } from 'ioredis';
 import { ApiKeyPermission, UserRole } from '../../generated/prisma';
 import { RedisRateLimitGuard } from './redis-rate-limit.guard';
@@ -143,5 +144,44 @@ describe('Security Guards — JwtOrApiKeyGuard & RedisRateLimitGuard (P1-5 & P1-
       status: HttpStatus.TOO_MANY_REQUESTS,
     } as Partial<HttpException>);
     expect(third.resHeaders['Retry-After']).toBe('42');
+  });
+
+  it('resolves consistent u:<userId> subject in RedisRateLimitGuard across Bearer token casing and rotations', async () => {
+    const origSecret = process.env['JWT_ACCESS_SECRET'];
+    process.env['JWT_ACCESS_SECRET'] = 'test-rate-limit-secret';
+    try {
+      const jwt = new JwtService({ secret: 'test-rate-limit-secret' });
+      const tokenA = jwt.sign({ sub: 'user-abc', type: 'access' });
+      const tokenB = jwt.sign({ sub: 'user-abc', type: 'access' });
+
+      const seenKeys: string[] = [];
+      const redis = {
+        eval: jest.fn((_lua: string, _numKeys: number, key: string) => {
+          seenKeys.push(key);
+          return Promise.resolve(1);
+        }),
+        ttl: jest.fn().mockResolvedValue(10),
+      } as unknown as Redis;
+
+      const reflector = {
+        getAllAndOverride: jest
+          .fn()
+          .mockReturnValueOnce(false)
+          .mockReturnValueOnce({ limit: 5, windowSeconds: 60, keyBy: 'user' })
+          .mockReturnValueOnce(false)
+          .mockReturnValueOnce({ limit: 5, windowSeconds: 60, keyBy: 'user' }),
+      } as unknown as Reflector;
+
+      const guard = new RedisRateLimitGuard(reflector, redis);
+      const req1 = mockHttpContext({ authorization: `bearer  ${tokenA}` });
+      const req2 = mockHttpContext({ authorization: `Bearer ${tokenB}` });
+
+      await expect(guard.canActivate(req1.context)).resolves.toBe(true);
+      await expect(guard.canActivate(req2.context)).resolves.toBe(true);
+      expect(seenKeys[0]).toContain(':u:user-abc');
+      expect(seenKeys[0]).toBe(seenKeys[1]);
+    } finally {
+      process.env['JWT_ACCESS_SECRET'] = origSecret;
+    }
   });
 });

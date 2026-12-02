@@ -15,6 +15,7 @@ import {
 import {
   useInfiniteOrders,
   useActiveOrders,
+  useMarkets,
   useCancelOrder,
   useCancelAllOrders,
 } from '../hooks/useApi';
@@ -49,9 +50,11 @@ export function OrdersPage() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'ACTIVE' | 'HISTORY' | 'FILLED'>('ACTIVE');
   const [sideFilter, setSideFilter] = useState<'ALL' | 'BUY' | 'SELL'>('ALL');
+  const [symbolFilter, setSymbolFilter] = useState<string>('');
   const [search, setSearch] = useState('');
   const [cancelError, setCancelError] = useState<string | null>(null);
 
+  const { data: markets = [] } = useMarkets();
   const { data: activeOrders = [], isLoading: loadingActive } = useActiveOrders();
   const {
     data: orderPages,
@@ -59,7 +62,7 @@ export function OrdersPage() {
     hasNextPage: hasNextOrders,
     isFetchingNextPage: fetchingNextOrders,
     fetchNextPage: fetchNextOrders,
-  } = useInfiniteOrders();
+  } = useInfiniteOrders(symbolFilter || undefined);
   const allOrders = orderPages?.pages.flatMap((p) => p.items) ?? [];
   const cancelOrder = useCancelOrder();
   const cancelAllOrders = useCancelAllOrders();
@@ -92,12 +95,23 @@ export function OrdersPage() {
     activeTab === 'ACTIVE' ? safeActive : activeTab === 'FILLED' ? filledOrders : safeAll;
 
   const filteredOrders = displayedOrders.filter((o) => {
+    if (symbolFilter && o.symbol !== symbolFilter) return false;
     if (sideFilter !== 'ALL' && o.side !== sideFilter) return false;
     const sym = o?.symbol || '';
     const id = o?.id || '';
     const q = search.toLowerCase();
     return sym.toLowerCase().includes(q) || id.toLowerCase().includes(q);
   });
+
+  const getPairMeta = (sym: string) => {
+    const matched = markets.find((m) => m.symbol === sym);
+    return {
+      tickSize: matched?.tickSize ?? '0.01',
+      basePrec: matched?.basePrecision ?? 8,
+      quotePrec: matched?.quotePrecision ?? 2,
+      quoteAsset: matched?.quoteAsset ?? (sym.split('_')[1] || 'USDT'),
+    };
+  };
 
   const executionRate =
     safeAll.length > 0 ? ((filledOrders.length / safeAll.length) * 100).toFixed(1) : '0.0';
@@ -288,7 +302,19 @@ export function OrdersPage() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={symbolFilter}
+              onChange={(e) => setSymbolFilter(e.target.value)}
+              className="bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-1.5 px-2.5 text-xs text-[#eaecef] outline-none cursor-pointer"
+            >
+              <option value="">{t('orders.allPairsOpt')}</option>
+              {markets.map((m) => (
+                <option key={m.symbol} value={m.symbol}>
+                  {m.symbol.replace('_', '/')}
+                </option>
+              ))}
+            </select>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[#5e6673] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -332,19 +358,19 @@ export function OrdersPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs font-numeric">
+            <table className="w-full text-[11px] font-numeric">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#1c212a] text-left font-sans">
-                  <th className="py-3 px-4 font-medium">{t('orders.colDateTime')}</th>
-                  <th className="py-3 px-4 font-medium">{t('orders.colPair')}</th>
-                  <th className="py-3 px-4 font-medium">{t('orders.colType')}</th>
-                  <th className="py-3 px-4 font-medium">{t('orders.colSide')}</th>
-                  <th className="py-3 px-4 font-medium text-right">{t('orders.colPrice')}</th>
-                  <th className="py-3 px-4 font-medium text-right">{t('orders.colAmount')}</th>
-                  <th className="py-3 px-4 font-medium text-right">{t('orders.colFilled')}</th>
-                  <th className="py-3 px-4 font-medium text-right">{t('orders.colTotalUsdt')}</th>
-                  <th className="py-3 px-4 font-medium text-right font-sans">{t('orders.colStatus')}</th>
-                  <th className="py-3 px-4 font-medium text-right font-sans">{t('orders.colAction')}</th>
+                  <th className="py-2.5 px-2 pl-3 font-medium">{t('orders.colDateTime')}</th>
+                  <th className="py-2.5 px-2 font-medium">{t('orders.colPair')}</th>
+                  <th className="py-2.5 px-2 font-medium">{t('orders.colType')}</th>
+                  <th className="py-2.5 px-2 font-medium">{t('orders.colSide')}</th>
+                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colPrice')}</th>
+                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colAmount')}</th>
+                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colFilled')}</th>
+                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colTotalUsdt')}</th>
+                  <th className="py-2.5 px-2 font-medium text-right font-sans">{t('orders.colStatus')}</th>
+                  <th className="py-2.5 px-2 pr-3 font-medium text-right font-sans">{t('orders.colAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
@@ -357,6 +383,7 @@ export function OrdersPage() {
                 ) : (
                   filteredOrders.map((o: Order) => {
                     const isBuy = o.side === 'BUY';
+                    const meta = getPairMeta(o.symbol);
                     const canCancel =
                       o.status === 'PENDING' ||
                       o.status === 'TRIGGER_PENDING' ||
@@ -366,9 +393,9 @@ export function OrdersPage() {
                     let filledPct = '0%';
                     try {
                       if (o.price) {
-                        total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(2);
+                        total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(meta.quotePrec);
                       } else if (o.quoteBudget) {
-                        total = new Decimal(o.quoteBudget).toFixed(2);
+                        total = new Decimal(o.quoteBudget).toFixed(meta.quotePrec);
                       }
                       if (new Decimal(o.quantity).gt(0)) {
                         filledPct = new Decimal(o.filledQty)
@@ -382,42 +409,52 @@ export function OrdersPage() {
 
                     return (
                       <tr key={o.id} className="hover:bg-[#1a1e26] transition-colors">
-                        <td className="py-3 px-4 text-[#848e9c]">
+                        <td className="py-2.5 px-2 pl-3 text-[#848e9c] whitespace-nowrap">
                           {formatDateTime(o.createdAt)}
                         </td>
-                        <td className="py-3 px-4 font-bold text-white font-sans">
-                          <div className="flex items-center gap-2">
+                        <td className="py-2.5 px-2 font-bold text-white font-sans whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
                             <CoinIcon symbol={o.symbol.split('_')[0] ?? o.symbol} size="xs" />
                             <span>{o.symbol}</span>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-[#eaecef] font-sans">
+                        <td className="py-2.5 px-2 text-[#eaecef] font-sans whitespace-nowrap">
                           <span>{o.type}</span>
+                          {o.ocoGroupId && (
+                            <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-purple-500/20 text-purple-300">
+                              OCO
+                            </span>
+                          )}
+                          {o.type === 'TRAILING_STOP' && o.callbackRate && (
+                            <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-[#f5b642]/15 text-[#f5b642]">
+                              {o.callbackRate}%
+                            </span>
+                          )}
                           {o.type !== 'MARKET' && o.timeInForce && (
-                            <span className="ml-1.5 px-1.5 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
+                            <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
                               {o.timeInForce}
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 font-bold font-sans">
+                        <td className="py-2.5 px-2 font-bold font-sans whitespace-nowrap">
                           <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
                             {o.side}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right text-white font-medium">
-                          <div>{o.price ? formatPrice(o.price) : <span className="text-[#848e9c]">MARKET</span>}</div>
+                        <td className="py-2.5 px-2 text-right text-white font-medium whitespace-nowrap">
+                          <div>{o.price ? formatPrice(o.price, meta.tickSize) : <span className="text-[#848e9c]">MARKET</span>}</div>
                           {o.stopPrice && (
                             <div className="text-[10px] text-[#f5b642]">
-                              Stop {formatPrice(o.stopPrice)}
+                              Stop {formatPrice(o.stopPrice, meta.tickSize)}
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right text-white">
-                          {formatQty(o.quantity)}
+                        <td className="py-2.5 px-2 text-right text-white whitespace-nowrap">
+                          {formatQty(o.quantity, meta.basePrec)}
                         </td>
-                        <td className="py-3 px-4 text-right text-[#848e9c]">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <div className="w-12 h-1.5 rounded-full bg-[#1e232d] overflow-hidden">
+                        <td className="py-2.5 px-2 text-right text-[#848e9c] whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1">
+                            <div className="hidden 2xl:block w-10 h-1.5 rounded-full bg-[#1e232d] overflow-hidden">
                               <div
                                 className="h-full bg-[#f5b642] rounded-full"
                                 style={{ width: filledPct }}
@@ -426,13 +463,15 @@ export function OrdersPage() {
                             <span>{filledPct}</span>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-right font-bold text-white">${total}</td>
-                        <td className="py-3 px-4 text-right font-sans">
+                        <td className="py-2.5 px-2 text-right font-bold text-white whitespace-nowrap">
+                          {total === '—' ? '—' : `${total} ${meta.quoteAsset}`}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-sans whitespace-nowrap">
                           <Badge variant={getStatusBadgeVariant(o.status)} size="sm">
                             {o.status}
                           </Badge>
                         </td>
-                        <td className="py-3 px-4 text-right font-sans">
+                        <td className="py-2.5 px-2 pr-3 text-right font-sans whitespace-nowrap">
                           {o.status === 'CANCEL_PENDING' ? (
                             <span className="text-[11px] text-[#f5b642]">{t('orders.cancelling')}</span>
                           ) : canCancel ? (

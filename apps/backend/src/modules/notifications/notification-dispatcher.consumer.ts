@@ -9,8 +9,11 @@ import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
 import {
   closeBlockingStreamClient,
+  ensureStreamConsumerGroup,
   getBlockingStreamClient,
+  isNoGroupError,
   MARKET_EVENTS_STREAM,
+  reclaimStaleStreamMessages,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { EmailService } from './email.service';
@@ -65,38 +68,75 @@ export class NotificationDispatcherConsumer
 
   private async consumeLoop(): Promise<void> {
     try {
-      await this.redis.xgroup(
-        'CREATE',
+      await ensureStreamConsumerGroup(
+        this.redis,
         MARKET_EVENTS_STREAM,
         NOTIFICATION_CONSUMER_GROUP,
-        '$',
-        'MKSTREAM',
+        '0',
       );
     } catch (err) {
-      if (!String(err).includes('BUSYGROUP')) {
-        this.logger.error('Failed to create notification consumer group', err);
-        return;
-      }
+      this.logger.error('Failed to create notification consumer group', err);
+      return;
     }
 
     await this.drainPending();
 
+    let ticks = 0;
     while (this.running) {
       try {
         await this.processBatch('>', '500');
-      } catch (err) {
-        if (this.running) {
-          this.logger.error('Error in notification dispatcher loop', err);
-          await new Promise((r) => setTimeout(r, 1000));
+        ticks += 1;
+        if (ticks >= 20) {
+          ticks = 0;
+          await this.reclaimAndProcessStale();
         }
+      } catch (err) {
+        if (!this.running) break;
+        if (isNoGroupError(err)) {
+          await ensureStreamConsumerGroup(
+            this.redis,
+            MARKET_EVENTS_STREAM,
+            NOTIFICATION_CONSUMER_GROUP,
+            '0',
+          ).catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        this.logger.error('Error in notification dispatcher loop', err);
+        await new Promise((r) => setTimeout(r, 1000));
       }
     }
   }
 
   private async drainPending(): Promise<void> {
+    await this.reclaimAndProcessStale();
     while (this.running) {
       const processed = await this.processBatch('0', undefined);
       if (processed === 0) break;
+    }
+  }
+
+  private async reclaimAndProcessStale(): Promise<void> {
+    const claimed = await reclaimStaleStreamMessages(
+      this.redis,
+      MARKET_EVENTS_STREAM,
+      NOTIFICATION_CONSUMER_GROUP,
+      this.consumerName,
+    );
+    for (const [msgId, fieldArray] of claimed) {
+      try {
+        await this.handleStreamMessage(fieldArray);
+        await this.redis.xack(
+          MARKET_EVENTS_STREAM,
+          NOTIFICATION_CONSUMER_GROUP,
+          msgId,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Error processing reclaimed notification msg ${msgId}`,
+          err,
+        );
+      }
     }
   }
 
@@ -126,12 +166,16 @@ export class NotificationDispatcherConsumer
     for (const [, messages] of result) {
       for (const [msgId, fieldArray] of messages) {
         count += 1;
-        await this.handleStreamMessage(fieldArray);
-        await this.redis.xack(
-          MARKET_EVENTS_STREAM,
-          NOTIFICATION_CONSUMER_GROUP,
-          msgId,
-        );
+        try {
+          await this.handleStreamMessage(fieldArray);
+          await this.redis.xack(
+            MARKET_EVENTS_STREAM,
+            NOTIFICATION_CONSUMER_GROUP,
+            msgId,
+          );
+        } catch (err) {
+          this.logger.error(`Error dispatching notification msg ${msgId}`, err);
+        }
       }
     }
     return count;

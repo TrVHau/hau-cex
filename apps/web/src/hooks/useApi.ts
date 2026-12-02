@@ -5,7 +5,7 @@ import { ordersApi } from '../api/orders';
 import { walletsApi } from '../api/wallets';
 import { depositsApi } from '../api/deposits';
 import { webhooksApi } from '../api/webhooks';
-import { authStore } from '../store/authStore';
+import { useIsLoggedIn } from '../store/authStore';
 import { generateIdempotencyKey } from '../lib/utils';
 import type {
   AmendOrderRequest,
@@ -75,23 +75,26 @@ export function useKlines(symbol: string | undefined, interval = '15m') {
 
 // ─── Orders ────────────────────────────────────────────────────────────────
 export function useActiveOrders() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['orders', 'active'],
     queryFn: () => ordersApi.getActiveOrders(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
     refetchInterval: 30_000,
   });
 }
 
 export function useOrders() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['orders'],
     queryFn: () => ordersApi.getOrders(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 
 export function useInfiniteOrders(symbol?: string) {
+  const isLoggedIn = useIsLoggedIn();
   return useInfiniteQuery({
     queryKey: ['orders', 'paginated', symbol ?? 'ALL'],
     queryFn: ({ pageParam }) =>
@@ -99,19 +102,21 @@ export function useInfiniteOrders(symbol?: string) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) =>
       lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 
 export function useMyTrades(symbol?: string) {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['orders', 'my-trades', symbol ?? 'ALL'],
     queryFn: () => ordersApi.getMyExecutedTrades(symbol),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 
 export function useInfiniteUserTrades(symbol?: string) {
+  const isLoggedIn = useIsLoggedIn();
   return useInfiniteQuery({
     queryKey: ['orders', 'my-trades', 'paginated', symbol ?? 'ALL'],
     queryFn: ({ pageParam }) =>
@@ -119,7 +124,7 @@ export function useInfiniteUserTrades(symbol?: string) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) =>
       lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 
@@ -183,10 +188,11 @@ export function useAmendOrder() {
 
 // ─── Wallets ───────────────────────────────────────────────────────────────
 export function useWallets() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['wallets'],
     queryFn: () => walletsApi.getBalances(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
     refetchInterval: 30_000,
   });
 }
@@ -196,10 +202,11 @@ export function useLedger(params?: {
   entryType?: LedgerEntryType;
   balanceType?: LedgerBalanceType;
 }) {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['ledger', params?.asset, params?.entryType, params?.balanceType],
     queryFn: () => walletsApi.getLedger(params),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 
@@ -208,6 +215,7 @@ export function useInfiniteLedger(params?: {
   entryType?: LedgerEntryType;
   balanceType?: LedgerBalanceType;
 }) {
+  const isLoggedIn = useIsLoggedIn();
   return useInfiniteQuery({
     queryKey: ['ledger', 'paginated', params?.asset, params?.entryType, params?.balanceType],
     queryFn: ({ pageParam }) =>
@@ -215,25 +223,27 @@ export function useInfiniteLedger(params?: {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) =>
       lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 
 // ─── Deposits ──────────────────────────────────────────────────────────────
 export function useDeposits(asset?: string) {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['deposits', asset],
     queryFn: () => depositsApi.getDeposits(asset),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
     refetchInterval: 30_000,
   });
 }
 
 export function useDepositConfig(asset?: string) {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['deposits', 'config', asset],
     queryFn: () => depositsApi.getConfig(asset!),
-    enabled: authStore.isLoggedIn() && Boolean(asset),
+    enabled: isLoggedIn && Boolean(asset),
     retry: false,
   });
 }
@@ -250,10 +260,11 @@ export function useCreateDepositIntent() {
 
 // ─── Withdrawals & Internal Transfers ──────────────────────────────────────
 export function useWithdrawals() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['wallets', 'withdrawals'],
     queryFn: () => walletsApi.getWithdrawals(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
     refetchInterval: 30_000,
   });
 }
@@ -283,10 +294,11 @@ export function useCancelWithdrawal() {
 }
 
 export function useTransfers() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['wallets', 'transfers'],
     queryFn: () => walletsApi.getTransfers(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
     refetchInterval: 30_000,
   });
 }
@@ -352,10 +364,11 @@ export function useFavoriteMarkets() {
 
 // ─── Webhooks ──────────────────────────────────────────────────────────────
 export function useWebhooks() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['webhooks'],
     queryFn: () => webhooksApi.list(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 

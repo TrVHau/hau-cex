@@ -1,5 +1,5 @@
 import { Redis } from 'ioredis';
-import { queryLogsChunked } from '../common';
+import { queryLogsChunked, toDeterministicUuid } from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { DepositCreditService } from '../modules/deposits/deposit-credit.service';
 import { BlockchainDepositConsumer } from './blockchain-deposit.consumer';
@@ -134,7 +134,7 @@ describe('BlockchainDepositConsumer & DepositConfirmationWorker (P0-5 & P4-6)', 
       expect(creditDeposit).toHaveBeenCalledTimes(1);
       expect(creditDeposit).toHaveBeenCalledWith(
         'dep-ready',
-        'confirm-dep-ready-0xaaa',
+        toDeterministicUuid('confirm-dep-ready-0xaaa'),
       );
       expect(updateDeposit).toHaveBeenCalledWith({
         where: { id: 'dep-shallow-reorg' },

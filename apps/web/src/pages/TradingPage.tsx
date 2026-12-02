@@ -19,7 +19,8 @@ import { useI18n } from '../lib/i18nContext';
 import { formatPrice } from '../lib/utils';
 
 export function TradingPage() {
-  const { symbol = 'BTC_USDT' } = useParams<{ symbol: string }>();
+  const { symbol: rawSymbol = 'BTC_USDT' } = useParams<{ symbol: string }>();
+  const symbol = rawSymbol.toUpperCase();
   const navigate = useNavigate();
   const { t } = useI18n();
 
@@ -34,6 +35,7 @@ export function TradingPage() {
   const [marketSearch, setMarketSearch] = useState('');
   const [selectedPrice, setSelectedPrice] = useState<{ price: string; seq: number } | null>(null);
   const [isChartFullscreen, setIsChartFullscreen] = useState(false);
+  const [showMA, setShowMA] = useState(true);
 
   const { favorites, toggleFavorite } = useFavoriteMarkets();
 
@@ -302,8 +304,8 @@ export function TradingPage() {
           <div
             className={
               isChartFullscreen
-                ? 'fixed inset-4 z-50 bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between shadow-2xl overflow-hidden'
-                : 'bg-[#14171d] border border-[#232933] rounded-xl p-3.5 flex flex-col justify-between overflow-hidden'
+                ? 'fixed inset-4 z-50 bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col shadow-2xl overflow-hidden'
+                : 'bg-[#14171d] border border-[#232933] rounded-xl p-3.5 flex flex-col overflow-hidden'
             }
           >
             {/* Chart Toolbar */}
@@ -327,13 +329,17 @@ export function TradingPage() {
 
               {/* Tools */}
               <div className="flex items-center gap-2 text-[#848e9c]">
-                <span
-                  className="p-1 text-[#5e6673] cursor-default inline-flex items-center gap-1 text-[10px]"
-                  title="MA(7) & MA(25) overlays enabled"
+                <button
+                  type="button"
+                  onClick={() => setShowMA((prev) => !prev)}
+                  className={`p-1 rounded inline-flex items-center gap-1 text-[10px] transition-colors cursor-pointer ${
+                    showMA ? 'text-[#f5b642] bg-[#1e232d]' : 'text-[#5e6673] hover:text-[#eaecef]'
+                  }`}
+                  title="MA(7) & MA(25)"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   <span>MA 7/25</span>
-                </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsChartFullscreen((prev) => !prev)}
@@ -355,6 +361,8 @@ export function TradingPage() {
               timeframe={timeframe}
               currentPrice={lastPrice ?? ''}
               tickSize={market.tickSize}
+              isFullscreen={isChartFullscreen}
+              showMA={showMA}
             />
           </div>
 

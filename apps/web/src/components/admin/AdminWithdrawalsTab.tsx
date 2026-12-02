@@ -41,6 +41,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
       adminApi.completeWithdrawal(id, txHash),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       onSuccess(t('admin.wdApprovedMsg'));
     },
@@ -52,6 +53,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
       adminApi.rejectWithdrawal(id, reason),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       onSuccess(t('admin.wdRejectedMsg'));
     },
@@ -61,7 +63,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
   const withdrawalItems = withdrawalsPages?.pages.flatMap((page) => page.items) ?? [];
 
   return (
-    <Card className="p-0 overflow-hidden">
+    <Card noPadding className="overflow-hidden">
       <div className="p-4 border-b border-[#232933] flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-bold text-white flex items-center gap-2">
@@ -144,7 +146,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                         </Badge>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        {w.status === 'PENDING' ? (
+                        {w.status === 'PENDING' || w.status === 'PROCESSING' ? (
                           <div className="flex items-center justify-end gap-2">
                             <Button
                               variant="primary"

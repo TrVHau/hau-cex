@@ -4,6 +4,7 @@ import {
   useActiveOrders,
   useInfiniteOrders,
   useInfiniteUserTrades,
+  useMarkets,
   useWallets,
   useCancelOrder,
   useCancelAllOrders,
@@ -15,6 +16,7 @@ import {
   formatQty,
   formatDecimal,
   formatDateTime,
+  formatTime,
   parseApiError,
 } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
@@ -76,9 +78,19 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
     fetchNextPage: fetchNextTrades,
   } = useInfiniteUserTrades(pairFilter);
   const { data: balances = [], isLoading: loadingFunds } = useWallets();
+  const { data: markets = [] } = useMarkets();
   const cancelOrder = useCancelOrder();
   const cancelAllOrders = useCancelAllOrders();
   const amendOrder = useAmendOrder();
+
+  const getPairPrecision = (sym?: string) => {
+    const matched = markets.find((m) => m.symbol === sym);
+    return {
+      tickSize: matched?.tickSize ?? tickSize,
+      basePrec: matched?.basePrecision ?? basePrecision,
+      quotePrec: matched?.quotePrecision ?? 2,
+    };
+  };
 
   const allOrders = historyPages?.pages.flatMap((p) => p.items) ?? [];
   const myTrades = tradesPages?.pages.flatMap((p) => p.items) ?? [];
@@ -145,21 +157,21 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
   });
 
   const renderOrderRows = (list: Order[], showStatus: boolean) => (
-    <table className="w-full text-xs">
+    <table className="w-full text-[11px]">
       <thead>
         <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
-          <th className="py-2.5 px-4 font-medium">DATE</th>
-          <th className="py-2.5 px-4 font-medium">PAIR</th>
-          <th className="py-2.5 px-4 font-medium">TYPE</th>
-          <th className="py-2.5 px-4 font-medium">SIDE</th>
-          <th className="py-2.5 px-4 font-medium text-right">PRICE</th>
-          <th className="py-2.5 px-4 font-medium text-right">AMOUNT</th>
-          <th className="py-2.5 px-4 font-medium text-right">FILLED</th>
-          <th className="py-2.5 px-4 font-medium text-right">TOTAL</th>
+          <th className="py-2 px-1.5 pl-3 font-medium">{t('trade.colTime')}</th>
+          <th className="py-2 px-1.5 font-medium">{t('orders.colPair')}</th>
+          <th className="py-2 px-1.5 font-medium">{t('orders.colType')}</th>
+          <th className="py-2 px-1.5 font-medium">{t('orders.colSide')}</th>
+          <th className="py-2 px-1.5 font-medium text-right">{t('orders.colPrice')}</th>
+          <th className="py-2 px-1.5 font-medium text-right">{t('orders.colAmount')}</th>
+          <th className="py-2 px-1.5 font-medium text-right">{t('orders.colFilled')}</th>
+          <th className="py-2 px-1.5 font-medium text-right">{t('trade.colTotal')}</th>
           {showStatus ? (
-            <th className="py-2.5 px-4 font-medium text-right">STATUS</th>
+            <th className="py-2 px-1.5 pr-3 font-medium text-right">{t('orders.colStatus')}</th>
           ) : (
-            <th className="py-2.5 px-4 font-medium text-right">ACTION</th>
+            <th className="py-2 px-1.5 pr-3 font-medium text-right">{t('orders.colAction')}</th>
           )}
         </tr>
       </thead>
@@ -167,6 +179,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
         {list.map((o: Order, idx: number) => {
           const isBuy = o.side === 'BUY';
           const orderKey = o.id || (o as unknown as { orderId?: string }).orderId || `order-${idx}`;
+          const prec = getPairPrecision(o.symbol);
           const canCancel =
             o.status === 'PENDING' ||
             o.status === 'TRIGGER_PENDING' ||
@@ -180,9 +193,9 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           let filledPct = '0%';
           try {
             if (o.price) {
-              total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(2);
+              total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(prec.quotePrec);
             } else if (o.quoteBudget) {
-              total = formatDecimal(o.quoteBudget, 2);
+              total = formatDecimal(o.quoteBudget, prec.quotePrec);
             }
             if (new Decimal(o.quantity).gt(0)) {
               filledPct = new Decimal(o.filledQty)
@@ -196,52 +209,52 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
 
           return (
             <tr key={orderKey} className="hover:bg-[#1a1e26] transition-colors">
-              <td className="py-2.5 px-3 text-[#848e9c]">
-                {formatDateTime(o.createdAt).split(' ')[1] ?? formatDateTime(o.createdAt)}
+              <td className="py-2 px-1.5 pl-3 text-[#848e9c] whitespace-nowrap">
+                {formatTime(o.createdAt)}
               </td>
-              <td className="py-2.5 px-3 font-bold text-white font-sans">
-                <div className="flex items-center gap-2">
+              <td className="py-2 px-1.5 font-bold text-white font-sans whitespace-nowrap">
+                <div className="flex items-center gap-1">
                   <CoinIcon symbol={o.symbol.split('_')[0] ?? o.symbol} size="xs" />
                   <span>{o.symbol}</span>
                 </div>
               </td>
-              <td className="py-2.5 px-3 text-[#eaecef] font-sans">
+              <td className="py-2 px-1.5 text-[#eaecef] font-sans whitespace-nowrap">
                 <span>{o.type}</span>
                 {o.ocoGroupId && (
-                  <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-purple-500/20 text-purple-300">
+                  <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-purple-500/20 text-purple-300">
                     OCO
                   </span>
                 )}
                 {o.type === 'TRAILING_STOP' && o.callbackRate && (
-                  <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-[#f5b642]/15 text-[#f5b642]">
+                  <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-[#f5b642]/15 text-[#f5b642]">
                     {o.callbackRate}%
                   </span>
                 )}
                 {o.type !== 'MARKET' && o.timeInForce && (
-                  <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
+                  <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
                     {o.timeInForce}
                   </span>
                 )}
               </td>
-              <td className="py-2.5 px-3 font-bold font-sans">
+              <td className="py-2 px-1.5 font-bold font-sans whitespace-nowrap">
                 <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
                   {o.side}
                 </span>
               </td>
-              <td className="py-2.5 px-3 text-right text-white">
-                <div>{o.price ? formatPrice(o.price, tickSize) : <span className="text-[#848e9c]">MARKET</span>}</div>
+              <td className="py-2 px-1.5 text-right text-white whitespace-nowrap">
+                <div>{o.price ? formatPrice(o.price, prec.tickSize) : <span className="text-[#848e9c]">MARKET</span>}</div>
                 {o.stopPrice && (
                   <div className="text-[10px] text-[#f5b642]">
-                    Stop {formatPrice(o.stopPrice, tickSize)}
+                    Stop {formatPrice(o.stopPrice, prec.tickSize)}
                   </div>
                 )}
               </td>
-              <td className="py-2.5 px-3 text-right text-white">
-                {formatQty(o.quantity, basePrecision)}
+              <td className="py-2 px-1.5 text-right text-white whitespace-nowrap">
+                {formatQty(o.quantity, prec.basePrec)}
               </td>
-              <td className="py-2.5 px-3 text-right text-[#848e9c]">
-                <div className="flex items-center justify-end gap-1.5">
-                  <div className="w-12 h-1.5 rounded-full bg-[#1e232d] overflow-hidden">
+              <td className="py-2 px-1.5 text-right text-[#848e9c] whitespace-nowrap">
+                <div className="flex items-center justify-end gap-1">
+                  <div className="hidden 2xl:block w-8 h-1.5 rounded-full bg-[#1e232d] overflow-hidden">
                     <div
                       className="h-full bg-[#f5b642] rounded-full"
                       style={{ width: filledPct }}
@@ -250,14 +263,14 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                   <span>{filledPct}</span>
                 </div>
               </td>
-              <td className="py-2.5 px-3 text-right font-medium text-white">{total}</td>
-              <td className="py-2.5 px-3 text-right font-sans">
+              <td className="py-2 px-1.5 text-right font-medium text-white whitespace-nowrap">{total}</td>
+              <td className="py-2 px-1.5 pr-3 text-right font-sans whitespace-nowrap">
                 {showStatus ? (
                   <Badge variant={getOrderStatusVariant(o.status)} size="sm">
                     {o.status}
                   </Badge>
                 ) : o.status === 'CANCEL_PENDING' ? (
-                  <Badge variant="yellow" size="sm">Cancelling...</Badge>
+                  <Badge variant="yellow" size="sm">{t('orders.cancelling')}</Badge>
                 ) : canCancel ? (
                   <div className="inline-flex items-center gap-1">
                     {canAmend && (
@@ -272,7 +285,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                             error: null,
                           })
                         }
-                        className="text-[#f5b642] hover:text-[#f5b642] hover:bg-[#f5b642]/10 px-2"
+                        className="text-[#f5b642] hover:text-[#f5b642] hover:bg-[#f5b642]/10 px-1.5"
                         title="Amend order"
                       >
                         <Pencil className="w-3 h-3" />
@@ -283,9 +296,9 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                       size="xs"
                       onClick={() => { void handleCancel(o.id); }}
                       isLoading={cancelOrder.isPending && cancelOrder.variables === o.id}
-                      className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-2"
+                      className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-1.5"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </Button>
                   </div>
                 ) : (
@@ -312,7 +325,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 : 'text-[#848e9c] hover:text-[#eaecef]'
             }`}
           >
-            Open Orders ({filteredOpenOrders.length})
+            {t('order.openOrdersTab', { count: filteredOpenOrders.length })}
           </button>
           <button
             onClick={() => setActiveTab('HISTORY')}
@@ -322,7 +335,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 : 'text-[#848e9c] hover:text-[#eaecef]'
             }`}
           >
-            Order History ({filteredHistoryOrders.length})
+            {t('order.historyTab', { count: filteredHistoryOrders.length })}
           </button>
           <button
             onClick={() => setActiveTab('TRADES')}
@@ -332,7 +345,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 : 'text-[#848e9c] hover:text-[#eaecef]'
             }`}
           >
-            Trade History ({filteredTrades.length})
+            {t('order.tradesTab', { count: filteredTrades.length })}
           </button>
           <button
             onClick={() => setActiveTab('FUNDS')}
@@ -342,7 +355,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 : 'text-[#848e9c] hover:text-[#eaecef]'
             }`}
           >
-            Funds ({filteredFunds.length})
+            {t('order.fundsTab', { count: filteredFunds.length })}
           </button>
         </div>
 
@@ -365,7 +378,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
               onChange={(e) => setHideOtherPairs(e.target.checked)}
               className="accent-[#f5b642] rounded"
             />
-            <span>HIDE OTHER PAIRS</span>
+            <span>{t('order.hideOtherPairs')}</span>
           </label>
         </div>
       </div>
@@ -382,7 +395,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           loadingOpen ? (
             <div className="p-8 flex justify-center"><Spinner /></div>
           ) : filteredOpenOrders.length === 0 ? (
-            <div className="p-8 text-center text-[#5e6673] text-xs">No open orders.</div>
+            <div className="p-8 text-center text-[#5e6673] text-xs">{t('order.noOpen')}</div>
           ) : (
             renderOrderRows(filteredOpenOrders, false)
           )
@@ -392,7 +405,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           loadingHistory ? (
             <div className="p-8 flex justify-center"><Spinner /></div>
           ) : filteredHistoryOrders.length === 0 ? (
-            <div className="p-8 text-center text-[#5e6673] text-xs">No order history found.</div>
+            <div className="p-8 text-center text-[#5e6673] text-xs">{t('order.noHistory')}</div>
           ) : (
             <>
               {renderOrderRows(filteredHistoryOrders, true)}
@@ -416,32 +429,33 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           loadingTrades ? (
             <div className="p-8 flex justify-center"><Spinner /></div>
           ) : filteredTrades.length === 0 ? (
-            <div className="p-8 text-center text-[#5e6673] text-xs">No executed trades yet.</div>
+            <div className="p-8 text-center text-[#5e6673] text-xs">{t('order.noTrades')}</div>
           ) : (
             <>
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
-                    <th className="py-2.5 px-4 font-medium">TIME</th>
-                    <th className="py-2.5 px-4 font-medium">PAIR</th>
-                    <th className="py-2.5 px-4 font-medium">SIDE</th>
-                    <th className="py-2.5 px-4 font-medium">ROLE</th>
-                    <th className="py-2.5 px-4 font-medium text-right">PRICE</th>
-                    <th className="py-2.5 px-4 font-medium text-right">AMOUNT</th>
-                    <th className="py-2.5 px-4 font-medium text-right">FEE</th>
-                    <th className="py-2.5 px-4 font-medium text-right">TOTAL</th>
+                    <th className="py-2.5 px-2.5 font-medium">{t('trades.colTime')}</th>
+                    <th className="py-2.5 px-2.5 font-medium">{t('orders.colPair')}</th>
+                    <th className="py-2.5 px-2.5 font-medium">{t('orders.colSide')}</th>
+                    <th className="py-2.5 px-2.5 font-medium">{t('trades.colRole')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-right">{t('orders.colPrice')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-right">{t('orders.colAmount')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-right">{t('trades.colFee')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-right">{t('trade.colTotal')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1c212a] font-numeric">
                   {filteredTrades.map((tr: OrderTrade) => {
                     const side = tr.side ?? tr.takerSide;
                     const isBuy = side === 'BUY';
+                    const prec = getPairPrecision(tr.symbol);
                     return (
                       <tr key={`${tr.id}-${tr.orderId ?? ''}`} className="hover:bg-[#1a1e26] transition-colors">
-                        <td className="py-2.5 px-4 text-[#848e9c]">{formatDateTime(tr.matchedAt)}</td>
-                        <td className="py-2.5 px-4 font-bold text-white font-sans">
+                        <td className="py-2.5 px-2.5 text-[#848e9c] whitespace-nowrap">{formatDateTime(tr.matchedAt)}</td>
+                        <td className="py-2.5 px-2.5 font-bold text-white font-sans whitespace-nowrap">
                           {tr.symbol ? (
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <CoinIcon symbol={tr.symbol.split('_')[0] ?? tr.symbol} size="xs" />
                               <span>{tr.symbol}</span>
                             </div>
@@ -449,16 +463,16 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                             '—'
                           )}
                         </td>
-                        <td className="py-2.5 px-4 font-bold font-sans">
+                        <td className="py-2.5 px-2.5 font-bold font-sans">
                           <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>{side}</span>
                         </td>
-                        <td className="py-2.5 px-4 font-sans">
+                        <td className="py-2.5 px-2.5 font-sans">
                           <Badge variant={tr.role === 'MAKER' ? 'blue' : 'yellow'} size="sm">{tr.role}</Badge>
                         </td>
-                        <td className="py-2.5 px-4 text-right text-white">{formatPrice(tr.price, tickSize)}</td>
-                        <td className="py-2.5 px-4 text-right text-white">{formatQty(tr.quantity, basePrecision)}</td>
-                        <td className="py-2.5 px-4 text-right text-[#848e9c]">{formatDecimal(tr.fee, 6)}</td>
-                        <td className="py-2.5 px-4 text-right font-medium text-white">{formatDecimal(tr.quoteAmount, 2)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-white">{formatPrice(tr.price, prec.tickSize)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-white">{formatQty(tr.quantity, prec.basePrec)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-[#848e9c]">{formatDecimal(tr.fee, 6)}</td>
+                        <td className="py-2.5 px-2.5 text-right font-medium text-white">{formatDecimal(tr.quoteAmount, prec.quotePrec)}</td>
                       </tr>
                     );
                   })}
@@ -484,15 +498,15 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           loadingFunds ? (
             <div className="p-8 flex justify-center"><Spinner /></div>
           ) : filteredFunds.length === 0 ? (
-            <div className="p-8 text-center text-[#5e6673] text-xs">No wallet balances found.</div>
+            <div className="p-8 text-center text-[#5e6673] text-xs">{t('order.noFunds')}</div>
           ) : (
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
-                  <th className="py-2.5 px-4 font-medium">ASSET</th>
-                  <th className="py-2.5 px-4 font-medium text-right">AVAILABLE</th>
-                  <th className="py-2.5 px-4 font-medium text-right">LOCKED IN ORDERS</th>
-                  <th className="py-2.5 px-4 font-medium text-right">TOTAL BALANCE</th>
+                  <th className="py-2.5 px-4 font-medium">{t('dashboard.colAsset')}</th>
+                  <th className="py-2.5 px-4 font-medium text-right">{t('dashboard.colAvail')}</th>
+                  <th className="py-2.5 px-4 font-medium text-right">{t('dashboard.colLocked')}</th>
+                  <th className="py-2.5 px-4 font-medium text-right">{t('dashboard.colTotalBal')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a] font-numeric">
@@ -525,10 +539,13 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form
             onSubmit={(e) => { void handleAmendSubmit(e); }}
-            className="w-full max-w-xs bg-[#14171d] border border-[#2b3240] rounded-xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-xs max-h-[90vh] overflow-y-auto bg-[#14171d] border border-[#2b3240] rounded-xl p-4 space-y-3 shadow-2xl"
           >
             <div className="text-sm font-bold text-white">
-              Amend {amendTarget.order.symbol} ({amendTarget.order.side})
+              {t('order.amendTitle', {
+                symbol: amendTarget.order.symbol,
+                side: amendTarget.order.side,
+              })}
             </div>
             {amendTarget.error && (
               <div className="p-2 rounded bg-[#f6465d]/10 border border-[#f6465d]/30 text-[#f6465d] text-xs">
@@ -536,7 +553,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
               </div>
             )}
             <Input
-              label="PRICE"
+              label={t('order.priceLabel')}
               type="number"
               step="any"
               min="0"
@@ -544,7 +561,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
               onChange={(e) => setAmendTarget({ ...amendTarget, price: e.target.value, error: null })}
             />
             <Input
-              label="QUANTITY"
+              label={t('order.amountLabel')}
               type="number"
               step="any"
               min="0"
@@ -553,10 +570,10 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
             />
             <div className="flex items-center justify-end gap-2 pt-1">
               <Button type="button" variant="outline" size="xs" onClick={() => setAmendTarget(null)}>
-                Cancel
+                {t('common.cancel')}
               </Button>
               <Button type="submit" variant="primary" size="xs" isLoading={amendOrder.isPending}>
-                Save Amend
+                {t('order.saveAmend')}
               </Button>
             </div>
           </form>

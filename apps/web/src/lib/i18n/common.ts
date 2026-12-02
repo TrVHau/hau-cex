@@ -47,6 +47,8 @@ export const commonEn = {
   'topbar.roleTrader': 'Standard Trader',
   'topbar.profileSettings': 'Profile & Settings',
   'topbar.adminDashboard': 'Admin Dashboard',
+  'sidebar.systemStatus': 'SYSTEM STATUS',
+  'sidebar.operational': 'Exchange Operational',
 } as const;
 
 export const commonVi: Record<keyof typeof commonEn, string> = {
@@ -98,4 +100,6 @@ export const commonVi: Record<keyof typeof commonEn, string> = {
   'topbar.roleTrader': 'Trader tiêu chuẩn',
   'topbar.profileSettings': 'Hồ sơ & Cài đặt',
   'topbar.adminDashboard': 'Bảng điều khiển Admin',
+  'sidebar.systemStatus': 'TRẠNG THÁI HỆ THỐNG',
+  'sidebar.operational': 'Sàn hoạt động bình thường',
 };

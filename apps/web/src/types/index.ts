@@ -581,7 +581,8 @@ export interface WsOrderBookUpdate {
   symbol: string;
   bids: OrderBookLevel[];
   asks: OrderBookLevel[];
-  timestamp: number;
+  changedAt?: string;
+  timestamp?: number;
 }
 
 export interface WsTradeCreated {
@@ -599,6 +600,7 @@ export interface WsTradeCreated {
 
 export interface WsDepositUpdated {
   depositId: string;
+  assetSymbol?: string | null;
   status: DepositStatus;
   amount: string | null;
   txHash: string | null;
@@ -614,6 +616,11 @@ export interface WsOrderUpdated {
   status: OrderStatus;
   price: string | null;
   stopPrice?: string | null;
+  ocoGroupId?: string | null;
+  linkedOrderId?: string | null;
+  callbackRate?: string | null;
+  activationPrice?: string | null;
+  trailingExtremePrice?: string | null;
   quantity: string;
   filledQuantity: string;
   remainingQuantity: string;

@@ -107,7 +107,9 @@ export function DashboardPage() {
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">{t('dashboard.title')}</h1>
           <p className="text-xs text-[#848e9c] mt-1">
-            Welcome back, <span className="text-[#eaecef] font-medium">{user?.email ?? 'Trader'}</span>. Live account &amp; HAU-CEX exchange telemetry.
+            {t('dashboard.welcomePrefix')}{' '}
+            <span className="text-[#eaecef] font-medium">{user?.email ?? t('topbar.guest')}</span>.{' '}
+            {t('dashboard.telemetryDesc')}
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -118,7 +120,7 @@ export function DashboardPage() {
             className="text-xs"
           >
             <ArrowDownRight className="w-3.5 h-3.5 text-[#0ecb81]" />
-            Deposit
+            {t('dashboard.depositBtn')}
           </Button>
           <Button
             variant="secondary"
@@ -127,7 +129,7 @@ export function DashboardPage() {
             className="text-xs"
           >
             <ArrowUpRight className="w-3.5 h-3.5 text-[#f6465d]" />
-            Withdraw
+            {t('dashboard.withdrawBtn')}
           </Button>
           <Button
             variant="primary"
@@ -136,7 +138,7 @@ export function DashboardPage() {
             className="text-xs"
           >
             <ArrowLeftRight className="w-3.5 h-3.5" />
-            Trade Now
+            {t('dashboard.tradeNowBtn')}
           </Button>
         </div>
       </div>
@@ -147,7 +149,7 @@ export function DashboardPage() {
           <div>
             <div className="flex items-center justify-between text-xs text-[#848e9c] uppercase tracking-wider font-semibold">
               <span>{t('dashboard.totalBalance')}</span>
-              <Badge variant="green" size="sm">LIVE LEDGER</Badge>
+              <Badge variant="green" size="sm">{t('dashboard.liveLedger')}</Badge>
             </div>
             <div className="mt-3 flex items-baseline gap-3">
               <div className="text-3xl font-black text-white font-numeric tracking-tight">
@@ -159,19 +161,19 @@ export function DashboardPage() {
 
           <div className="grid grid-cols-3 gap-3 mt-6 pt-4 border-t border-[#1c212a] text-xs">
             <div>
-              <div className="text-[#848e9c]">Available Valuation</div>
+              <div className="text-[#848e9c]">{t('dashboard.availValuation')}</div>
               <div className="text-white font-bold font-numeric mt-0.5">
                 {formatDisplayCurrency(totalUsd.minus(lockedUsd), baseCurrency)}
               </div>
             </div>
             <div>
-              <div className="text-[#848e9c]">Locked in Orders</div>
+              <div className="text-[#848e9c]">{t('dashboard.lockedOrders')}</div>
               <div className="text-[#f5b642] font-bold font-numeric mt-0.5">
                 {formatDisplayCurrency(lockedUsd, baseCurrency)}
               </div>
             </div>
             <div>
-              <div className="text-[#848e9c]">Active Open Orders</div>
+              <div className="text-[#848e9c]">{t('dashboard.activeOpenOrders')}</div>
               <div className="text-white font-bold font-numeric mt-0.5 flex items-center gap-1.5">
                 <ListOrdered className="w-3.5 h-3.5 text-[#f5b642]" />
                 {activeOrders.length}
@@ -188,25 +190,25 @@ export function DashboardPage() {
 
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-              <div className="text-[#848e9c] text-[10px]">EXCHANGE 24H VOL</div>
+              <div className="text-[#848e9c] text-[10px]">{t('dashboard.exchange24hVol')}</div>
               <div className="text-white font-bold font-numeric text-sm mt-1">
                 {formatDisplayCurrency(exchangeVol24hUsd, baseCurrency)}
               </div>
             </div>
             <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-              <div className="text-[#848e9c] text-[10px]">ACTIVE MARKETS</div>
+              <div className="text-[#848e9c] text-[10px]">{t('dashboard.activeMarkets')}</div>
               <div className="text-[#0ecb81] font-bold font-numeric text-sm mt-1">
-                {readyMarketsCount} / {markets.length} READY
+                {readyMarketsCount} / {markets.length} {t('dashboard.readySuffix')}
               </div>
             </div>
             <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-              <div className="text-[#848e9c] text-[10px]">BTC/USDT LAST</div>
+              <div className="text-[#848e9c] text-[10px]">{t('dashboard.btcLast')}</div>
               <div className="text-white font-bold font-numeric text-sm mt-1">
-                {btcPrice ? `$${formatPrice(btcPrice, btcMarket?.tickSize)}` : 'No trades yet'}
+                {btcPrice ? `$${formatPrice(btcPrice, btcMarket?.tickSize)}` : t('dashboard.noTradesShort')}
               </div>
             </div>
             <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-              <div className="text-[#848e9c] text-[10px]">ENGINE POLICY</div>
+              <div className="text-[#848e9c] text-[10px]">{t('dashboard.enginePolicy')}</div>
               <div className="text-[#f5b642] font-bold text-sm mt-1 flex items-center gap-1">
                 <BarChart2 className="w-3.5 h-3.5" />
                 LIMIT &amp; MARKET
@@ -220,9 +222,9 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-8 bg-[#14171d] border border-[#232933] rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[#232933] flex items-center justify-between">
-            <div className="text-sm font-semibold text-white">Wallet Assets ({balances.length})</div>
+            <div className="text-sm font-semibold text-white">{t('dashboard.walletAssetsTitle', { count: balances.length })}</div>
             <Button variant="ghost" size="xs" onClick={() => navigate('/wallet')}>
-              Manage Wallets →
+              {t('dashboard.manageWallets')}
             </Button>
           </div>
           {loadingWallets ? (
@@ -234,18 +236,18 @@ export function DashboardPage() {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
-                    <th className="py-3 px-4 font-medium">ASSET</th>
-                    <th className="py-3 px-4 font-medium text-right">TOTAL BALANCE</th>
-                    <th className="py-3 px-4 font-medium text-right">AVAILABLE</th>
-                    <th className="py-3 px-4 font-medium text-right">LOCKED</th>
-                    <th className="py-3 px-4 font-medium text-right">ACTION</th>
+                    <th className="py-3 px-4 font-medium">{t('dashboard.colAsset')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('dashboard.colTotalBal')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('dashboard.colAvail')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('dashboard.colLocked')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{t('dashboard.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1c212a]">
                   {balances.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-[#5e6673]">
-                        No assets in wallet.
+                        {t('dashboard.emptyWallet')}
                       </td>
                     </tr>
                   ) : (
@@ -273,7 +275,7 @@ export function DashboardPage() {
                             onClick={() => navigate(`/trade/${b.asset === 'USDT' ? 'BTC_USDT' : `${b.asset}_USDT`}`)}
                             className="text-[#f5b642] hover:text-[#f5b642]"
                           >
-                            Trade
+                            {t('markets.tradeBtn')}
                           </Button>
                         </td>
                       </tr>
@@ -295,7 +297,7 @@ export function DashboardPage() {
 
             {allocationItems.length === 0 ? (
               <div className="py-8 text-center text-xs text-[#5e6673]">
-                No positive valued holdings to allocate.
+                {t('dashboard.emptyAlloc')}
               </div>
             ) : (
               <div className="space-y-3">
@@ -334,7 +336,7 @@ export function DashboardPage() {
           </div>
 
           <div className="text-[11px] text-[#5e6673] pt-3 border-t border-[#1c212a] mt-4">
-            Display Currency: <span className="text-[#eaecef] font-semibold">{baseCurrency}</span>
+            {t('dashboard.displayCurrency')} <span className="text-[#eaecef] font-semibold">{baseCurrency}</span>
           </div>
         </div>
       </div>

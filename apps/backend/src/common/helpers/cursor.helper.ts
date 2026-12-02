@@ -15,12 +15,23 @@ export function encodeCursor(item: { id: string; createdAt: Date }): string {
   ).toString('base64url');
 }
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function decodeCursor(cursor: string): CursorPayload {
   try {
     const decoded = Buffer.from(cursor, 'base64url').toString('utf-8');
     const parsed = JSON.parse(decoded) as CursorPayload;
 
-    if (typeof parsed.id !== 'string' || typeof parsed.createdAt !== 'string') {
+    if (
+      typeof parsed.id !== 'string' ||
+      !UUID_REGEX.test(parsed.id) ||
+      typeof parsed.createdAt !== 'string'
+    ) {
+      throw new Error();
+    }
+    const parsedDate = new Date(parsed.createdAt);
+    if (Number.isNaN(parsedDate.getTime())) {
       throw new Error();
     }
     return parsed;
