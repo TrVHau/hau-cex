@@ -211,20 +211,26 @@ export function SecurityTab({
             {t('profile.noSessions')}
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {sessions.map((sess) => (
+          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+            {[...sessions]
+              .sort(
+                (a, b) =>
+                  Number(b.isCurrent) - Number(a.isCurrent) ||
+                  new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+              )
+              .map((sess) => (
               <div
                 key={sess.id}
-                className="p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between"
+                className="p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c] flex items-center justify-between gap-3"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <Laptop
-                    className={`w-5 h-5 ${
+                    className={`w-5 h-5 shrink-0 ${
                       sess.isCurrent ? 'text-[#0ecb81]' : 'text-[#848e9c]'
                     }`}
                   />
-                  <div>
-                    <div className="text-xs font-bold text-white flex items-center gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
                       {sess.isCurrent ? t('profile.currentSession') : t('profile.activeSession')}
                       {sess.isCurrent && (
                         <Badge variant="green" size="sm">
@@ -232,8 +238,8 @@ export function SecurityTab({
                         </Badge>
                       )}
                     </div>
-                    <div className="text-[10px] text-[#848e9c] flex items-center gap-1.5 mt-0.5">
-                      <Clock className="w-3 h-3" />
+                    <div className="text-[10px] text-[#848e9c] flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      <Clock className="w-3 h-3 shrink-0" />
                       <span>{t('profile.startedAt', { time: new Date(sess.createdAt).toLocaleString() })}</span>
                       <span>•</span>
                       <span className="font-mono text-[#5e6673]">
@@ -247,7 +253,7 @@ export function SecurityTab({
                   <button
                     onClick={() => revokeSessionMutation.mutate(sess.id)}
                     disabled={revokeSessionMutation.isPending}
-                    className="text-xs font-semibold text-[#f6465d] hover:underline cursor-pointer flex items-center gap-1 p-1.5 rounded hover:bg-[#f6465d]/10 transition-colors"
+                    className="text-xs font-semibold text-[#f6465d] hover:underline cursor-pointer flex items-center gap-1 p-1.5 rounded hover:bg-[#f6465d]/10 transition-colors shrink-0"
                     title={t('profile.revokeTitle')}
                   >
                     <Trash2 className="w-3.5 h-3.5" />

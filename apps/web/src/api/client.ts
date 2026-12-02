@@ -4,7 +4,12 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from 'axios';
 import { authStore } from '../store/authStore';
-import { syncSocketAuth } from '../hooks/useWebSocket';
+import { resetSocketConnection, syncSocketAuth } from '../hooks/useWebSocket';
+import {
+  createSingleFlightRefresh,
+  isTokenExpiringSoon,
+  shouldBypassProactiveRefresh,
+} from '../lib/authToken';
 
 const rawUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
 export const API_BASE_URL = rawUrl.endsWith('/api/v1') ? rawUrl : `${rawUrl}/api/v1`;
@@ -16,33 +21,60 @@ export const apiClient: AxiosInstance = axios.create({
   },
 });
 
-// ─── Request interceptor: attach Bearer token ──────────────────────────────
-apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = authStore.getAccessToken();
+const refreshAccessTokenSingleFlight = createSingleFlightRefresh(async () => {
+  const refreshToken = authStore.getRefreshToken();
+  if (!refreshToken) {
+    throw new Error('NO_REFRESH_TOKEN');
+  }
+  const res = await axios.post<{ data: { accessToken: string; refreshToken: string } }>(
+    `${API_BASE_URL}/auth/refresh`,
+    { refreshToken },
+  );
+  const { accessToken, refreshToken: newRefreshToken } = res.data.data;
+  authStore.setTokens(accessToken, newRefreshToken);
+  syncSocketAuth(accessToken);
+  return accessToken;
+});
+
+function clearSessionAndRedirectToLogin(): void {
+  authStore.clear();
+  resetSocketConnection();
+  if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
+    window.location.href = '/login';
+  }
+}
+
+// ─── Request interceptor: proactively refresh expiring JWT & attach Bearer token ──
+apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+  let token = authStore.getAccessToken();
+  const reqUrl = config.url ?? '';
+
+  if (
+    token &&
+    config.headers &&
+    !shouldBypassProactiveRefresh(reqUrl) &&
+    isTokenExpiringSoon(token, 30_000) &&
+    authStore.getRefreshToken()
+  ) {
+    try {
+      token = await refreshAccessTokenSingleFlight();
+    } catch (refreshError) {
+      const status = axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined;
+      if (status === 401 || status === 403 || (refreshError as Error)?.message === 'NO_REFRESH_TOKEN') {
+        clearSessionAndRedirectToLogin();
+        return Promise.reject(refreshError);
+      }
+      token = authStore.getAccessToken();
+    }
+  }
+
   if (token && config.headers) {
     config.headers['Authorization'] = `Bearer ${token}`;
   }
   return config;
 });
 
-// ─── Response interceptor: unwrap { data, requestId } ─────────────────────
-let isRefreshing = false;
-let pendingQueue: Array<{
-  resolve: (value: unknown) => void;
-  reject: (reason?: unknown) => void;
-}> = [];
-
-function flushQueue(error: unknown, token: string | null = null) {
-  pendingQueue.forEach(({ resolve, reject }) => {
-    if (error) {
-      reject(error);
-    } else {
-      resolve(token);
-    }
-  });
-  pendingQueue = [];
-}
-
+// ─── Response interceptor: unwrap { data, requestId } & handle fallback 401 ───
 apiClient.interceptors.response.use(
   // Unwrap response wrapper { data, requestId } → trả về data trực tiếp
   (response: AxiosResponse) => {
@@ -76,50 +108,38 @@ apiClient.interceptors.response.use(
       reqUrl.includes('/auth/change-password');
 
     if (error.response?.status === 401 && !originalRequest._retry && !skipAutoRedirect) {
-      const refreshToken = authStore.getRefreshToken();
-      if (!refreshToken) {
-        authStore.clear();
-        if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
-          window.location.href = '/login';
-        }
+      if (!authStore.getRefreshToken()) {
+        clearSessionAndRedirectToLogin();
         return Promise.reject(error);
       }
 
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          pendingQueue.push({ resolve, reject });
-        }).then((token) => {
-          if (originalRequest.headers) {
-            originalRequest.headers['Authorization'] = `Bearer ${token as string}`;
-          }
-          return apiClient(originalRequest);
-        });
+      originalRequest._retry = true;
+
+      const sentAuth = originalRequest.headers?.['Authorization'];
+      const sentToken =
+        typeof sentAuth === 'string' && sentAuth.startsWith('Bearer ') ? sentAuth.slice(7) : null;
+      const currentToken = authStore.getAccessToken();
+      if (
+        currentToken &&
+        sentToken &&
+        currentToken !== sentToken &&
+        !isTokenExpiringSoon(currentToken, 5_000)
+      ) {
+        if (originalRequest.headers) {
+          originalRequest.headers['Authorization'] = `Bearer ${currentToken}`;
+        }
+        return apiClient(originalRequest);
       }
 
-      originalRequest._retry = true;
-      isRefreshing = true;
-
       try {
-        const res = await axios.post<{ data: { accessToken: string; refreshToken: string } }>(
-          `${API_BASE_URL}/auth/refresh`,
-          { refreshToken },
-        );
-        const { accessToken, refreshToken: newRefreshToken } = res.data.data;
-        authStore.setTokens(accessToken, newRefreshToken);
-        syncSocketAuth(accessToken);
-        flushQueue(null, accessToken);
-
+        const accessToken = await refreshAccessTokenSingleFlight();
         if (originalRequest.headers) {
           originalRequest.headers['Authorization'] = `Bearer ${accessToken}`;
         }
         return apiClient(originalRequest);
       } catch (refreshError) {
-        flushQueue(refreshError);
-        authStore.clear();
-        window.location.href = '/login';
+        clearSessionAndRedirectToLogin();
         return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
       }
     }
 
