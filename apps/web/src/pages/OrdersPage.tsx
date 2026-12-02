@@ -20,7 +20,7 @@ import {
   useCancelAllOrders,
 } from '../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
-import { formatPrice, formatQty, formatDateTime, parseApiError, downloadCsv } from '../lib/utils';
+import { formatPrice, formatQty, formatTime, parseApiError, downloadCsv } from '../lib/utils';
 import { useI18n } from '../lib/i18nContext';
 import type { Order, OrderStatus } from '../types';
 import Decimal from 'decimal.js';
@@ -361,16 +361,16 @@ export function OrdersPage() {
             <table className="w-full text-[11px] font-numeric">
               <thead>
                 <tr className="text-[#848e9c] border-b border-[#1c212a] text-left font-sans">
-                  <th className="py-2.5 px-2 pl-3 font-medium">{t('orders.colDateTime')}</th>
-                  <th className="py-2.5 px-2 font-medium">{t('orders.colPair')}</th>
-                  <th className="py-2.5 px-2 font-medium">{t('orders.colType')}</th>
-                  <th className="py-2.5 px-2 font-medium">{t('orders.colSide')}</th>
-                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colPrice')}</th>
-                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colAmount')}</th>
-                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colFilled')}</th>
-                  <th className="py-2.5 px-2 font-medium text-right">{t('orders.colTotalUsdt')}</th>
-                  <th className="py-2.5 px-2 font-medium text-right font-sans">{t('orders.colStatus')}</th>
-                  <th className="py-2.5 px-2 pr-3 font-medium text-right font-sans">{t('orders.colAction')}</th>
+                  <th className="py-2.5 px-1 pl-2 xl:px-2 xl:pl-3 font-medium">{t('orders.colDateTime')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium">{t('orders.colPair')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium">{t('orders.colType')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium">{t('orders.colSide')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium text-right">{t('orders.colPrice')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium text-right">{t('orders.colAmount')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium text-right">{t('orders.colFilled')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium text-right">{t('orders.colTotalUsdt')}</th>
+                  <th className="py-2.5 px-1 xl:px-2 font-medium text-right font-sans">{t('orders.colStatus')}</th>
+                  <th className="py-2.5 px-1 pr-2 xl:px-2 xl:pr-3 font-medium text-right font-sans">{t('orders.colAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
@@ -409,39 +409,48 @@ export function OrdersPage() {
 
                     return (
                       <tr key={o.id} className="hover:bg-[#1a1e26] transition-colors">
-                        <td className="py-2.5 px-2 pl-3 text-[#848e9c] whitespace-nowrap">
-                          {formatDateTime(o.createdAt)}
+                        <td className="py-2 px-1 pl-2 xl:px-2 xl:pl-3 text-[#848e9c] whitespace-nowrap leading-tight">
+                          <div>{formatTime(o.createdAt)}</div>
+                          <div className="text-[10px] text-[#5e6673]">
+                            {new Date(o.createdAt).toLocaleDateString('vi-VN')}
+                          </div>
                         </td>
-                        <td className="py-2.5 px-2 font-bold text-white font-sans whitespace-nowrap">
+                        <td className="py-2 px-1 xl:px-2 font-bold text-white font-sans whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            <CoinIcon symbol={o.symbol.split('_')[0] ?? o.symbol} size="xs" />
+                            <span className="hidden xl:inline-flex shrink-0">
+                              <CoinIcon symbol={o.symbol.split('_')[0] ?? o.symbol} size="xs" />
+                            </span>
                             <span>{o.symbol}</span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-2 text-[#eaecef] font-sans whitespace-nowrap">
-                          <span>{o.type}</span>
-                          {o.ocoGroupId && (
-                            <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-purple-500/20 text-purple-300">
-                              OCO
-                            </span>
-                          )}
-                          {o.type === 'TRAILING_STOP' && o.callbackRate && (
-                            <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-[#f5b642]/15 text-[#f5b642]">
-                              {o.callbackRate}%
-                            </span>
-                          )}
-                          {o.type !== 'MARKET' && o.timeInForce && (
-                            <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-[#2b3139] text-[#b7bdc6]">
-                              {o.timeInForce}
-                            </span>
-                          )}
+                        <td className="py-2 px-1 xl:px-2 text-[#eaecef] font-sans">
+                          <div className="flex flex-col xl:flex-row xl:items-center gap-0.5 xl:gap-1">
+                            <span className="whitespace-nowrap">{o.type}</span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {o.ocoGroupId && (
+                                <span className="px-1 py-0.5 text-[10px] leading-none rounded bg-purple-500/20 text-purple-300">
+                                  OCO
+                                </span>
+                              )}
+                              {o.type === 'TRAILING_STOP' && o.callbackRate && (
+                                <span className="px-1 py-0.5 text-[10px] leading-none rounded bg-[#f5b642]/15 text-[#f5b642]">
+                                  {o.callbackRate}%
+                                </span>
+                              )}
+                              {o.type !== 'MARKET' && o.timeInForce && (
+                                <span className="px-1 py-0.5 text-[10px] leading-none rounded bg-[#2b3139] text-[#b7bdc6]">
+                                  {o.timeInForce}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
-                        <td className="py-2.5 px-2 font-bold font-sans whitespace-nowrap">
+                        <td className="py-2 px-1 xl:px-2 font-bold font-sans whitespace-nowrap">
                           <span className={isBuy ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
                             {o.side}
                           </span>
                         </td>
-                        <td className="py-2.5 px-2 text-right text-white font-medium whitespace-nowrap">
+                        <td className="py-2 px-1 xl:px-2 text-right text-white font-medium whitespace-nowrap">
                           <div>{o.price ? formatPrice(o.price, meta.tickSize) : <span className="text-[#848e9c]">MARKET</span>}</div>
                           {o.stopPrice && (
                             <div className="text-[10px] text-[#f5b642]">
@@ -449,10 +458,10 @@ export function OrdersPage() {
                             </div>
                           )}
                         </td>
-                        <td className="py-2.5 px-2 text-right text-white whitespace-nowrap">
+                        <td className="py-2 px-1 xl:px-2 text-right text-white whitespace-nowrap">
                           {formatQty(o.quantity, meta.basePrec)}
                         </td>
-                        <td className="py-2.5 px-2 text-right text-[#848e9c] whitespace-nowrap">
+                        <td className="py-2 px-1 xl:px-2 text-right text-[#848e9c] whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1">
                             <div className="hidden 2xl:block w-10 h-1.5 rounded-full bg-[#1e232d] overflow-hidden">
                               <div
@@ -463,15 +472,29 @@ export function OrdersPage() {
                             <span>{filledPct}</span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-2 text-right font-bold text-white whitespace-nowrap">
-                          {total === '—' ? '—' : `${total} ${meta.quoteAsset}`}
+                        <td className="py-2 px-1 xl:px-2 text-right font-bold text-white whitespace-nowrap">
+                          {total === '—' ? (
+                            '—'
+                          ) : (
+                            <>
+                              {total}
+                              <span
+                                className={
+                                  meta.quoteAsset === 'USDT' ? 'hidden xl:inline' : ''
+                                }
+                              >
+                                {' '}
+                                {meta.quoteAsset}
+                              </span>
+                            </>
+                          )}
                         </td>
-                        <td className="py-2.5 px-2 text-right font-sans whitespace-nowrap">
+                        <td className="py-2 px-1 xl:px-2 text-right font-sans whitespace-nowrap">
                           <Badge variant={getStatusBadgeVariant(o.status)} size="sm">
                             {o.status}
                           </Badge>
                         </td>
-                        <td className="py-2.5 px-2 pr-3 text-right font-sans whitespace-nowrap">
+                        <td className="py-2 px-1 pr-2 xl:px-2 xl:pr-3 text-right font-sans whitespace-nowrap">
                           {o.status === 'CANCEL_PENDING' ? (
                             <span className="text-[11px] text-[#f5b642]">{t('orders.cancelling')}</span>
                           ) : canCancel ? (
@@ -480,7 +503,7 @@ export function OrdersPage() {
                               size="xs"
                               onClick={() => { void handleCancel(o.id); }}
                               isLoading={cancelOrder.isPending && cancelOrder.variables === o.id}
-                              className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-2"
+                              className="text-[#f6465d] hover:text-[#f6465d] hover:bg-[#f6465d]/10 px-1.5 xl:px-2"
                             >
                               {t('common.cancel')}
                             </Button>

@@ -214,10 +214,11 @@ export function TopBar({ onOpenMobileMenu }: TopBarProps) {
             )}
           </div>
         )}
+        </div>
       </div>
 
       {/* Right controls */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 shrink-0">
         {/* Language Toggle */}
         <button
           type="button"
@@ -288,8 +289,6 @@ export function TopBar({ onOpenMobileMenu }: TopBarProps) {
               </div>
             </div>
           )}
-        </div>
-
         </div>
 
         {/* User Profile dropdown */}
