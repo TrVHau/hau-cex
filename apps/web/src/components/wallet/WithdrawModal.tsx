@@ -104,7 +104,7 @@ export function WithdrawModal({ onClose, balances, initialAsset }: WithdrawModal
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-[#14171d] border border-[#232933] rounded-xl w-full max-w-md shadow-2xl overflow-hidden">
+      <div className="bg-[#14171d] border border-[#232933] rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#232933]">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[#f6465d]/15 flex items-center justify-center text-[#f6465d]">

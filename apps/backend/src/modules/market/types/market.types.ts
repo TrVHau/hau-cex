@@ -31,6 +31,13 @@ export interface MarketDetailResult {
   lastPrice: string | null;
   bestBid: string | null;
   bestAsk: string | null;
+  ticker?: {
+    volume24h: string;
+    quoteVolume24h: string;
+    priceChange24h: string;
+    high24h: string;
+    low24h: string;
+  };
 }
 
 export interface MarketTickerResult {

@@ -26,18 +26,20 @@ export class DepositCreditService {
           return;
         }
 
-        // 2. Lock Deposit row + join Asset for decimals
+        // 2. Lock Deposit row + join Asset for decimals and symbol
         const deposits = await tx.$queryRaw<
           Array<{
             id: string;
             status: string;
             user_id: string;
             asset_id: string;
+            tx_hash: string | null;
             amount: string | null;
             decimals: number;
+            symbol: string;
           }>
         >`
-          SELECT d.id, d.status, d.user_id, d.asset_id, d.amount::text, a.decimals
+          SELECT d.id, d.status, d.user_id, d.asset_id, d.tx_hash, d.amount::text, a.decimals, a.symbol
           FROM deposits d
           JOIN assets a ON a.id = d.asset_id
           WHERE d.id = ${depositId}::uuid
@@ -129,6 +131,8 @@ export class DepositCreditService {
             depositId,
             userId: dep.user_id,
             assetId: dep.asset_id,
+            assetSymbol: dep.symbol,
+            txHash: dep.tx_hash,
             amount: amount.toFixed(18),
             status: 'CREDITED',
             creditedAt: new Date().toISOString(),

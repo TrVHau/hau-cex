@@ -5,6 +5,7 @@ import type { EmailService } from './email.service';
 import { NotificationDispatcherConsumer } from './notification-dispatcher.consumer';
 import type { WebhooksService } from './webhooks.service';
 import {
+  assertResolvedWebhookSafe,
   assertSafeWebhookUrl,
   signWebhookPayload,
 } from './webhook-security.helper';
@@ -117,5 +118,38 @@ describe('NotificationsModule — Webhooks, HMAC, SSRF & Email (P4-7C)', () => {
       expect.stringContaining('Withdrawal Completed'),
       expect.stringContaining('500 USDT'),
     );
+  });
+
+  it('blocks DNS hostnames resolving to loopback or private IPs in assertResolvedWebhookSafe', async () => {
+    const prevEnv = process.env['NODE_ENV'];
+    const prevAllow = process.env['WEBHOOK_ALLOW_PRIVATE_URLS'];
+    process.env['NODE_ENV'] = 'production';
+    process.env['WEBHOOK_ALLOW_PRIVATE_URLS'] = 'false';
+
+    const lookupMock = jest
+      .fn()
+      .mockResolvedValueOnce([{ address: '127.0.0.1' }]);
+
+    try {
+      let thrown: unknown;
+      try {
+        await assertResolvedWebhookSafe(
+          'https://127.0.0.1.nip.io/hook',
+          lookupMock,
+        );
+      } catch (err) {
+        thrown = err;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      expect(JSON.stringify(thrown)).toMatch(
+        /restricted private or loopback IP/i,
+      );
+      expect(lookupMock).toHaveBeenCalledWith('127.0.0.1.nip.io', {
+        all: true,
+      });
+    } finally {
+      process.env['NODE_ENV'] = prevEnv;
+      process.env['WEBHOOK_ALLOW_PRIVATE_URLS'] = prevAllow;
+    }
   });
 });

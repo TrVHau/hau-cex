@@ -61,11 +61,28 @@ export class WithdrawalRelayerService {
     return Boolean(this.rpcUrl && this.vaultAddress && this.relayerKey);
   }
 
+  protected createRelayerClient() {
+    const provider = new ethers.JsonRpcProvider(this.rpcUrl);
+    const signer = new ethers.Wallet(this.relayerKey, provider);
+    const vault = new ethers.Contract(
+      this.vaultAddress,
+      EXCHANGE_VAULT_WITHDRAW_ABI,
+      signer,
+    );
+    return { provider, signer, vault };
+  }
+
   /**
    * Thực thi lệnh rút đã ở trạng thái PROCESSING trên ExchangeVault.
-   * An toàn khi retry nhờ processedWithdrawals[bytes32] trên smart contract.
+   * An toàn khi retry nhờ per-withdrawal lock + lưu txHash trước tx.wait() + processedWithdrawals[bytes32] trên smart contract.
    */
   async executeOnChain(withdrawalId: string): Promise<string> {
+    return this.withLock(`lock:relayer:withdrawal:${withdrawalId}`, () =>
+      this.executeOnChainLocked(withdrawalId),
+    );
+  }
+
+  private async executeOnChainLocked(withdrawalId: string): Promise<string> {
     const withdrawal = await this.prisma.withdrawal.findUnique({
       where: { id: withdrawalId },
       include: {
@@ -78,10 +95,18 @@ export class WithdrawalRelayerService {
     if (!withdrawal) {
       throw new Error(`Withdrawal ${withdrawalId} not found`);
     }
-    if (!withdrawal.asset.contractAddress) {
+    if (withdrawal.status === WithdrawalStatus.COMPLETED) {
+      return withdrawal.txHash ?? '';
+    }
+    if (withdrawal.status !== WithdrawalStatus.PROCESSING) {
       throw new Error(
-        `Asset ${withdrawal.asset.symbol} has no contract address configured`,
+        `Withdrawal ${withdrawalId} is in status ${withdrawal.status}, expected PROCESSING`,
       );
+    }
+    if (!withdrawal.asset.contractAddress) {
+      const reason = `Asset ${withdrawal.asset.symbol} has no contract address configured`;
+      await this.markFailedAndRefund(withdrawalId, reason);
+      throw new Error(reason);
     }
     if (!this.isConfigured()) {
       throw new Error('On-chain withdrawal relayer is not configured');
@@ -89,89 +114,154 @@ export class WithdrawalRelayerService {
 
     const netAmount = withdrawal.amount.minus(withdrawal.fee);
     if (netAmount.lte(0)) {
-      throw new Error('Net withdrawal amount must be positive');
+      const reason = 'Net withdrawal amount must be positive';
+      await this.markFailedAndRefund(withdrawalId, reason);
+      throw new Error(reason);
     }
 
-    const provider = new ethers.JsonRpcProvider(this.rpcUrl);
-    const signer = new ethers.Wallet(this.relayerKey, provider);
-    const vault = new ethers.Contract(
-      this.vaultAddress,
-      EXCHANGE_VAULT_WITHDRAW_ABI,
-      signer,
-    );
-
+    const { provider, signer, vault } = this.createRelayerClient();
     const onChainId = ethers.id(withdrawalId);
     const rawAmount = ethers.parseUnits(
       netAmount.toFixed(withdrawal.asset.decimals, Prisma.Decimal.ROUND_DOWN),
       withdrawal.asset.decimals,
     );
 
+    let broadcastTxHash: string | null = withdrawal.txHash ?? null;
+    let alreadyOnChain = false;
+    let explicitRevert = false;
+    let enteredCompletion = false;
+
     try {
-      const txHash = await this.withNonceLock(signer.address, async () => {
-        const ethBalance = await provider.getBalance(signer.address);
-        if (ethBalance < LOW_ETH_WARN_THRESHOLD) {
-          this.logger.warn(
-            `Low ETH gas balance on relayer ${signer.address}: ${ethers.formatEther(ethBalance)} ETH`,
-          );
+      let resolvedTxHash: string | null = null;
+
+      if (broadcastTxHash) {
+        const existingReceipt =
+          await provider.getTransactionReceipt(broadcastTxHash);
+        if (existingReceipt) {
+          if (existingReceipt.status === 1) {
+            resolvedTxHash = existingReceipt.hash;
+          } else {
+            explicitRevert = true;
+            throw new Error(`On-chain tx reverted: ${broadcastTxHash}`);
+          }
+        } else {
+          // Transaction is already in-flight on-chain; check processedWithdrawals or leave PROCESSING
+          const done = (await vault.processedWithdrawals(onChainId)) as boolean;
+          if (!done) {
+            throw new Error(
+              `Pending broadcast tx ${broadcastTxHash} has no receipt yet; skipping re-broadcast and refund`,
+            );
+          }
+          alreadyOnChain = true;
+          resolvedTxHash = broadcastTxHash;
         }
+      } else {
+        resolvedTxHash = await this.withNonceLock(signer.address, async () => {
+          const ethBalance = await provider.getBalance(signer.address);
+          if (ethBalance < LOW_ETH_WARN_THRESHOLD) {
+            this.logger.warn(
+              `Low ETH gas balance on relayer ${signer.address}: ${ethers.formatEther(ethBalance)} ETH`,
+            );
+          }
 
-        const alreadyProcessed = (await vault.processedWithdrawals(
-          onChainId,
-        )) as boolean;
+          const alreadyProcessed = (await vault.processedWithdrawals(
+            onChainId,
+          )) as boolean;
 
-        if (alreadyProcessed) {
-          const latestBlock = await provider.getBlockNumber();
-          const startEnv = Number(process.env['BLOCKCHAIN_START_BLOCK'] ?? '');
-          const fromBlock =
-            Number.isInteger(startEnv) && startEnv >= 0
-              ? startEnv
-              : Math.max(0, latestBlock - 5000);
-          const chunkSize = Math.max(
-            1,
-            Number(process.env['BLOCKCHAIN_LOG_CHUNK_SIZE'] ?? '500') || 500,
-          );
-          const filter = vault.filters.Withdrawn(onChainId);
-          const logs = await queryLogsChunked(
-            vault,
-            filter,
-            fromBlock,
-            latestBlock,
-            chunkSize,
-          );
-          const matched = logs[logs.length - 1];
-          return (
-            (matched as { transactionHash?: string } | undefined)
-              ?.transactionHash ?? null
-          );
-        }
+          if (alreadyProcessed) {
+            alreadyOnChain = true;
+            const latestBlock = await provider.getBlockNumber();
+            const startEnv = Number(
+              process.env['BLOCKCHAIN_START_BLOCK'] ?? '',
+            );
+            const fromBlock =
+              Number.isInteger(startEnv) && startEnv >= 0
+                ? startEnv
+                : Math.max(0, latestBlock - 5000);
+            const chunkSize = Math.max(
+              1,
+              Number(process.env['BLOCKCHAIN_LOG_CHUNK_SIZE'] ?? '500') || 500,
+            );
+            const filter = vault.filters.Withdrawn(onChainId);
+            const logs = await queryLogsChunked(
+              vault,
+              filter,
+              fromBlock,
+              latestBlock,
+              chunkSize,
+            );
+            const matched = logs[logs.length - 1];
+            const foundHash =
+              (matched as { transactionHash?: string } | undefined)
+                ?.transactionHash ?? null;
+            if (foundHash) {
+              await this.persistBroadcastTxHash(withdrawalId, foundHash);
+            }
+            return foundHash;
+          }
 
-        const nonce = await signer.getNonce('pending');
-        const tx = (await vault.withdraw(
-          withdrawal.asset.contractAddress,
-          withdrawal.toAddress,
-          rawAmount,
-          onChainId,
-          { nonce },
-        )) as ethers.TransactionResponse;
-        const receipt = await tx.wait();
-        if (!receipt || receipt.status !== 1) {
-          throw new Error(`On-chain tx reverted: ${tx.hash}`);
-        }
-        return receipt.hash;
-      });
+          const nonce = await signer.getNonce('pending');
+          const tx = (await vault.withdraw(
+            withdrawal.asset.contractAddress,
+            withdrawal.toAddress,
+            rawAmount,
+            onChainId,
+            { nonce },
+          )) as ethers.TransactionResponse;
+          broadcastTxHash = tx.hash;
+          await this.persistBroadcastTxHash(withdrawalId, tx.hash);
 
-      await this.markCompleted(withdrawalId, txHash);
-      return txHash ?? '';
+          const receipt = await tx.wait();
+          if (!receipt) {
+            throw new Error(
+              `Receipt missing after broadcast for tx ${tx.hash}; awaiting confirmation`,
+            );
+          }
+          if (receipt.status !== 1) {
+            explicitRevert = true;
+            throw new Error(`On-chain tx reverted: ${tx.hash}`);
+          }
+          return receipt.hash;
+        });
+      }
+
+      enteredCompletion = true;
+      await this.markCompleted(withdrawalId, resolvedTxHash);
+      return resolvedTxHash ?? '';
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      this.logger.error(
-        `On-chain withdrawal ${withdrawalId} failed: ${reason}`,
-      );
-      await this.markFailedAndRefund(withdrawalId, reason);
+      const canSafelyRefund =
+        explicitRevert ||
+        (!broadcastTxHash && !alreadyOnChain && !enteredCompletion);
+
+      if (canSafelyRefund) {
+        this.logger.error(
+          `On-chain withdrawal ${withdrawalId} failed pre-broadcast or reverted: ${reason}`,
+        );
+        await this.markFailedAndRefund(withdrawalId, reason);
+      } else {
+        this.logger.error(
+          `On-chain withdrawal ${withdrawalId} entered uncertain/post-broadcast failure (tx=${broadcastTxHash ?? 'unknown'}): ${reason}. Leaving PROCESSING without auto-refund.`,
+        );
+      }
       throw error;
     } finally {
       provider.destroy();
     }
+  }
+
+  private async persistBroadcastTxHash(
+    withdrawalId: string,
+    txHash: string,
+  ): Promise<void> {
+    await this.prisma.withdrawal.updateMany({
+      where: {
+        id: withdrawalId,
+        status: WithdrawalStatus.PROCESSING,
+        txHash: null,
+      },
+      data: { txHash },
+    });
   }
 
   private async markCompleted(
@@ -284,19 +374,22 @@ export class WithdrawalRelayerService {
     fn: () => Promise<T>,
   ): Promise<T> {
     const normalized = signerAddress.toLowerCase();
-    const prev = this.localLocks.get(normalized) ?? Promise.resolve();
+    return this.withLock(`lock:relayer:nonce:${normalized}`, fn);
+  }
+
+  private async withLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.localLocks.get(lockKey) ?? Promise.resolve();
     let releaseLocal!: () => void;
     const current = new Promise<void>((resolve) => {
       releaseLocal = resolve;
     });
     this.localLocks.set(
-      normalized,
+      lockKey,
       prev.then(() => current),
     );
 
     await prev;
 
-    const lockKey = `lock:relayer:nonce:${normalized}`;
     const lockToken = randomUUID();
     let redisAcquired = false;
 
@@ -318,7 +411,7 @@ export class WithdrawalRelayerService {
           await new Promise((r) => setTimeout(r, 50));
         }
         if (!redisAcquired) {
-          throw new Error(`Timed out acquiring nonce lock for ${normalized}`);
+          throw new Error(`Timed out acquiring lock ${lockKey}`);
         }
       }
 

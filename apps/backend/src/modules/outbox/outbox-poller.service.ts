@@ -79,7 +79,19 @@ export class OutboxPollerService
     // Step 2 & 3: Publish to Redis, then update Postgres — both outside the lock tx.
     // If Redis succeeds but Postgres update fails, the row will be retried after the 30s lease;
     // the engine-event consumer's processedEvent idempotency guard prevents double-processing.
+    const failedPartitions = new Set<string>();
     for (const row of rows) {
+      const pKey = row.partition_key ?? '';
+      if (pKey && failedPartitions.has(pKey)) {
+        // Defer later commands on the same partition so commandSequence never jumps ahead of an un-published row.
+        await this.prisma.$executeRaw`
+          UPDATE outbox_events
+          SET next_retry_at = NOW() + INTERVAL '2 seconds'
+          WHERE id = ${row.id}::uuid
+        `;
+        continue;
+      }
+
       try {
         const payloadStr =
           typeof row.payload === 'string'
@@ -109,6 +121,9 @@ export class OutboxPollerService
           WHERE id = ${row.id}::uuid
         `;
       } catch (error) {
+        if (pKey) {
+          failedPartitions.add(pKey);
+        }
         // BUG-09 fix: compute delaySeconds inside the SQL using the DB's current
         // retry_count so it stays correct even if multiple poller instances race.
         // Exponential backoff: 2^retry_count seconds, capped at 32s (matches app logic).

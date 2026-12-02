@@ -340,7 +340,13 @@ describe('TradeSettlementService & OrderCancellationService (P0-3)', () => {
     expect(updateMany).toHaveBeenCalledWith({
       where: {
         id: 'stop-1',
-        status: { in: [OrderStatus.PENDING, OrderStatus.TRIGGER_PENDING] },
+        status: {
+          in: [
+            OrderStatus.PENDING,
+            OrderStatus.TRIGGER_PENDING,
+            OrderStatus.CANCEL_PENDING,
+          ],
+        },
       },
       data: { status: OrderStatus.OPEN },
     });
@@ -444,6 +450,145 @@ describe('TradeSettlementService & OrderCancellationService (P0-3)', () => {
     expect(moveLockedToAvailable).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ amount: new Prisma.Decimal('500') }),
+    );
+  });
+
+  it('skips settlement idempotently when engineMatchId already exists from pre-ACK replay', async () => {
+    const debitLocked = jest.fn();
+    const tradeCreate = jest.fn();
+    const tx = {
+      trade: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'existing-trade',
+          executedQuantity: new Prisma.Decimal('0.1'),
+          executionPrice: new Prisma.Decimal('64000'),
+        }),
+        create: tradeCreate,
+      },
+    } as unknown as PrismaTx;
+
+    const service = new TradeSettlementService({
+      debitLocked,
+    } as unknown as WalletBalanceService);
+
+    await service.settleTrade(
+      {
+        tradeId: 'replay-trade-id',
+        engineMatchId: 'pair-1:2:0',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        tradeSequence: '1',
+        matchIndex: 0,
+        buyOrderId: 'buy-1',
+        sellOrderId: 'sell-1',
+        makerOrderId: 'sell-1',
+        takerOrderId: 'buy-1',
+        takerSide: 'BUY',
+        executionPrice: '64000',
+        executedQuantity: '0.1',
+        buyOrderRemainingQuantity: '0',
+        sellOrderRemainingQuantity: '0',
+        matchedAt: '2026-12-01T00:00:00.000Z',
+      },
+      'new-msg-id',
+      tx,
+    );
+
+    expect(tradeCreate).not.toHaveBeenCalled();
+    expect(debitLocked).not.toHaveBeenCalled();
+  });
+
+  it('handleOrderAmended locks shortfall when concurrent reject caused locked deficit', async () => {
+    const moveAvailableToLocked = jest.fn().mockResolvedValue({});
+    const orderUpdate = jest.fn().mockResolvedValue({});
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      order: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          id: 'ord-race',
+          userId: 'user-1',
+          side: OrderSide.BUY,
+          status: OrderStatus.OPEN,
+          lockedAmount: new Prisma.Decimal('200'),
+          remainingLockedAmount: new Prisma.Decimal('200'),
+          lockedAssetId: 'asset-usdt',
+        }),
+        update: orderUpdate,
+      },
+      wallet: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'w-usdt' }),
+      },
+    } as unknown as PrismaTx;
+
+    const cancellation = new OrderCancellationService({
+      moveAvailableToLocked,
+    } as unknown as WalletBalanceService);
+
+    await cancellation.handleOrderAmended(
+      {
+        orderId: 'ord-race',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        newPrice: '110',
+        newQuantity: '2',
+        newRemainingQuantity: '2',
+        oldPrice: '100',
+        oldQuantity: '2',
+        preLockedDelta: '0',
+        amendedAt: '2026-12-01T00:00:00.000Z',
+      },
+      tx,
+    );
+
+    expect(moveAvailableToLocked).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ amount: new Prisma.Decimal('20') }),
+    );
+    expect(orderUpdate).toHaveBeenCalledWith({
+      where: { id: 'ord-race' },
+      data: expect.objectContaining({
+        lockedAmount: new Prisma.Decimal('220'),
+        remainingLockedAmount: new Prisma.Decimal('220'),
+      }) as unknown,
+    });
+  });
+
+  it('handleOrderTriggered preserves CANCEL_PENDING when cancelAll raced with stop trigger', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'stop-race',
+          status: OrderStatus.CANCEL_PENDING,
+        }),
+        updateMany,
+      },
+    } as unknown as PrismaTx;
+
+    const cancellation = new OrderCancellationService(
+      {} as WalletBalanceService,
+    );
+
+    await cancellation.handleOrderTriggered(
+      {
+        orderId: 'stop-race',
+        tradingPairId: 'pair-1',
+        market: 'BTC_USDT',
+        triggerPrice: '45000',
+        ocoGroupId: 'oco-g1',
+        synchronizedQuantity: '0.3',
+        triggeredAt: '2026-12-01T00:00:00.000Z',
+      },
+      tx,
+    );
+
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: OrderStatus.CANCEL_PENDING,
+          remainingQuantity: new Prisma.Decimal('0.3'),
+        }) as unknown,
+      }),
     );
   });
 });

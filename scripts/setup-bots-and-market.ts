@@ -71,13 +71,22 @@ async function main() {
 
   console.log(`Bot users ensured: mm-bot (${mmBot.id}), taker-bot (${takerBot.id})`);
 
-  // 2. Clear old orders, trades, outbox, processed events, and ledger entries cleanly
+  // 2. Clear old orders, trades, outbox, processed events, and scoped target ledger entries cleanly
+  const targetUserIds = [
+    mmBot.id,
+    takerBot.id,
+    ...(alice ? [alice.id] : []),
+    ...(bob ? [bob.id] : []),
+    ...(treasury ? [treasury.id] : []),
+  ];
   console.log('Cleaning up old orders, trades, ledger entries, and outbox events...');
   await prisma.trade.deleteMany({});
   await prisma.order.deleteMany({});
   await prisma.outboxEvent.deleteMany({});
   await prisma.processedEvent.deleteMany({});
-  await prisma.ledgerEntry.deleteMany({});
+  await prisma.ledgerEntry.deleteMany({
+    where: { userId: { in: targetUserIds } },
+  });
 
   // 3. Setup wallets with ample balances + reconciled INITIAL_BALANCE ledger entries
   const targetWallets = [

@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Edit3, CheckCircle2, X } from 'lucide-react';
+import { Edit3, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { useUpdateProfile } from '../../hooks/useAuth';
 import { Button } from '../ui';
 import { useI18n } from '../../lib/i18nContext';
+import { parseApiError } from '../../lib/utils';
 
 interface EditProfileModalProps {
   currentFullName: string;
@@ -14,10 +15,13 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
   const { t } = useI18n();
   const updateProfileMutation = useUpdateProfile();
   const [fullNameInput, setFullNameInput] = useState(currentFullName);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setProfileError(null);
+    setProfileSuccess(null);
     try {
       await updateProfileMutation.mutateAsync({ fullName: fullNameInput });
       setProfileSuccess(t('profile.editProfileSuccess'));
@@ -25,13 +29,13 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
         onClose();
       }, 1200);
     } catch (err: unknown) {
-      console.error(err);
+      setProfileError(parseApiError(err));
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-[#14171d] border border-[#2b3240] rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
+      <div className="bg-[#14171d] border border-[#2b3240] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative">
         <div className="flex items-center justify-between pb-4 border-b border-[#232933]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#f5b642]/10 text-[#f5b642] flex items-center justify-center">
@@ -51,6 +55,12 @@ export function EditProfileModal({ currentFullName, email, onClose }: EditProfil
         </div>
 
         <form onSubmit={(e) => { void handleSave(e); }} className="mt-4 space-y-4">
+          {profileError && (
+            <div className="p-3 bg-[#f6465d]/10 border border-[#f6465d]/30 rounded-lg flex items-center gap-2.5 text-xs text-[#f6465d]">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{profileError}</span>
+            </div>
+          )}
           {profileSuccess && (
             <div className="p-3 bg-[#0ecb81]/10 border border-[#0ecb81]/30 rounded-lg flex items-center gap-2.5 text-xs text-[#0ecb81]">
               <CheckCircle2 className="w-4 h-4 shrink-0" />

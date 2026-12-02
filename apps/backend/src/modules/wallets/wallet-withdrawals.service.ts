@@ -84,38 +84,43 @@ export class WalletWithdrawalsService {
       );
     }
 
-    if (asset.dailyWithdrawalLimit && asset.dailyWithdrawalLimit.gt(0)) {
-      const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      const dailyAgg = await this.prisma.withdrawal.aggregate({
-        where: {
-          userId,
-          assetId: asset.id,
-          createdAt: { gte: since24h },
-          status: {
-            notIn: [WithdrawalStatus.FAILED, WithdrawalStatus.CANCELLED],
-          },
-        },
-        _sum: { amount: true },
-      });
-      const used24h = dailyAgg._sum.amount ?? new Prisma.Decimal(0);
-      if (used24h.plus(amount).gt(asset.dailyWithdrawalLimit)) {
-        throw new BadRequestException(
-          `Exceeds 24h withdrawal limit of ${formatDecimal(asset.dailyWithdrawalLimit)} ${symbol}`,
-        );
-      }
-    }
-
     await this.auth2faService.assertUser2faIfEnabled(userId, dto.totpCode);
 
     const withdrawalId = uuidv7();
     const operationId = uuidv7();
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM wallets
+        WHERE user_id = ${userId}::uuid AND asset_id = ${asset.id}::uuid
+        FOR UPDATE
+      `;
       const wallet = await tx.wallet.findUnique({
         where: { userId_assetId: { userId, assetId: asset.id } },
       });
       if (!wallet) {
         throw new WalletNotFoundException(`user ${userId} and asset ${symbol}`);
+      }
+
+      if (asset.dailyWithdrawalLimit && asset.dailyWithdrawalLimit.gt(0)) {
+        const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const dailyAgg = await tx.withdrawal.aggregate({
+          where: {
+            userId,
+            assetId: asset.id,
+            createdAt: { gte: since24h },
+            status: {
+              notIn: [WithdrawalStatus.FAILED, WithdrawalStatus.CANCELLED],
+            },
+          },
+          _sum: { amount: true },
+        });
+        const used24h = dailyAgg._sum.amount ?? new Prisma.Decimal(0);
+        if (used24h.plus(amount).gt(asset.dailyWithdrawalLimit)) {
+          throw new BadRequestException(
+            `Exceeds 24h withdrawal limit of ${formatDecimal(asset.dailyWithdrawalLimit)} ${symbol}`,
+          );
+        }
       }
 
       await this.walletBalanceService.debitAvailable(tx, {

@@ -134,12 +134,23 @@ async function main(hre: HardhatRuntimeEnvironment): Promise<void> {
   const vaultAddr = await vault.getAddress();
   console.log(` ✓  ${vaultAddr}`);
 
-  // ─── 5. Kích hoạt token trên Vault ───────────────────────────────────────
+  // ─── 5. Kích hoạt token trên Vault & cấp RELAYER_ROLE nếu dùng hot wallet riêng ─
   console.log("\nEnabling tokens on ExchangeVault…");
   for (const [symbol, tokenAddr] of Object.entries(tokenAddresses)) {
     const tx = await (vault as any).setSupportedToken(tokenAddr, true);
     await (tx as any).wait();
     console.log(`  ${symbol} (${tokenAddr}) ✓`);
+  }
+
+  const hotWalletKey = process.env["HOT_WALLET_PRIVATE_KEY"]?.trim();
+  if (hotWalletKey && /^0x[0-9a-fA-F]{64}$/.test(hotWalletKey)) {
+    const hotWalletAddr = new ethers.Wallet(hotWalletKey).address;
+    if (hotWalletAddr.toLowerCase() !== deployerAddr.toLowerCase()) {
+      const RELAYER_ROLE = await (vault as any).RELAYER_ROLE() as string;
+      const grantTx = await (vault as any).grantRole(RELAYER_ROLE, hotWalletAddr);
+      await (grantTx as any).wait();
+      console.log(`  RELAYER_ROLE → Hot Wallet ${hotWalletAddr} ✓`);
+    }
   }
 
   // ─── 6. Ghi deployment record ─────────────────────────────────────────────

@@ -55,7 +55,6 @@ export class MarketKlinesService {
     }
 
     const intervalSec = INTERVAL_SEC_MAP[interval] ?? 15 * 60;
-    const intervalMs = intervalSec * 1000;
     const safeLimit = Math.min(Math.max(10, Number(limit) || 50), 200);
 
     const cacheKey = `cache:klines:${pair.id}:${intervalSec}:${safeLimit}`;
@@ -70,24 +69,24 @@ export class MarketKlinesService {
       }
     }
 
-    const currentBucketMs = Math.floor(Date.now() / intervalMs) * intervalMs;
-    const since = new Date(currentBucketMs - safeLimit * intervalMs);
-
     const rows = await this.prisma.$queryRaw<RawKlineRow[]>`
-      SELECT
-        (FLOOR(EXTRACT(EPOCH FROM matched_at) / ${intervalSec})::bigint * ${intervalSec} * 1000)::bigint AS bucket_ms,
-        (array_agg(execution_price ORDER BY matched_at ASC, sequence ASC))[1]::text AS open,
-        MAX(execution_price)::text AS high,
-        MIN(execution_price)::text AS low,
-        (array_agg(execution_price ORDER BY matched_at DESC, sequence DESC))[1]::text AS close,
-        SUM(executed_quantity)::text AS volume
-      FROM trades
-      WHERE trading_pair_id = ${pair.id}::uuid
-        AND settled_at IS NOT NULL
-        AND matched_at >= ${since}
-      GROUP BY 1
-      ORDER BY 1 ASC
-      LIMIT ${safeLimit}
+      SELECT bucket_ms, open, high, low, close, volume
+      FROM (
+        SELECT
+          (FLOOR(EXTRACT(EPOCH FROM matched_at) / ${intervalSec})::bigint * ${intervalSec} * 1000)::bigint AS bucket_ms,
+          (array_agg(execution_price ORDER BY matched_at ASC, sequence ASC))[1]::text AS open,
+          MAX(execution_price)::text AS high,
+          MIN(execution_price)::text AS low,
+          (array_agg(execution_price ORDER BY matched_at DESC, sequence DESC))[1]::text AS close,
+          SUM(executed_quantity)::text AS volume
+        FROM trades
+        WHERE trading_pair_id = ${pair.id}::uuid
+          AND settled_at IS NOT NULL
+        GROUP BY 1
+        ORDER BY 1 DESC
+        LIMIT ${safeLimit}
+      ) AS recent_candles
+      ORDER BY bucket_ms ASC
     `;
 
     const candles: KlineItem[] = rows.map((row) => ({

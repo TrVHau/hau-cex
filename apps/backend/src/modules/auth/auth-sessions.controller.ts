@@ -1,4 +1,11 @@
-import { Controller, Delete, Get, Param, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type AuthenticatedUser } from '../../common';
 import { AuthSessionsService } from './auth-sessions.service';
@@ -30,7 +37,7 @@ export class AuthSessionsController {
   @ApiOperation({ summary: 'Revoke a specific session' })
   revokeSession(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('sessionId') sessionId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
   ) {
     return this.sessionsService.revokeSession(user.userId, sessionId);
   }

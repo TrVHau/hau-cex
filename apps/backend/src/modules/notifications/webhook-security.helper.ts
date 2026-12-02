@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { ValidationException } from '../../common';
 
@@ -72,6 +73,36 @@ export function assertSafeWebhookUrl(rawUrl: string): URL {
     );
   }
 
+  return parsed;
+}
+
+export async function assertResolvedWebhookSafe(
+  rawUrl: string,
+  lookupHost: (
+    hostname: string,
+    options: { all: true },
+  ) => Promise<Array<{ address: string }>> = lookup,
+): Promise<URL> {
+  const parsed = assertSafeWebhookUrl(rawUrl);
+  const allowPrivate =
+    process.env['WEBHOOK_ALLOW_PRIVATE_URLS'] === 'true' ||
+    process.env['NODE_ENV'] === 'test';
+  if (allowPrivate || isIP(parsed.hostname) !== 0) {
+    return parsed;
+  }
+
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await lookupHost(parsed.hostname, { all: true });
+  } catch {
+    throw new ValidationException('Webhook hostname could not be resolved');
+  }
+
+  if (resolved.some((entry) => isPrivateOrLoopbackHost(entry.address))) {
+    throw new ValidationException(
+      'Webhook URL resolves to a restricted private or loopback IP address',
+    );
+  }
   return parsed;
 }
 

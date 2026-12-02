@@ -35,3 +35,58 @@ export function closeBlockingStreamClient(
     blockingRedis.disconnect();
   }
 }
+
+export type StreamMessageEntry = [string, string[]];
+
+/**
+ * Reclaims stale un-ACKed PEL messages left behind by crashed or restarted consumers
+ * using Redis XAUTOCLAIM so neither worker restarts nor rolling deploys orphan messages.
+ */
+export async function reclaimStaleStreamMessages(
+  redis: Redis,
+  stream: string,
+  group: string,
+  consumer: string,
+  minIdleMs = 30_000,
+  count = 20,
+): Promise<StreamMessageEntry[]> {
+  if (typeof redis.xautoclaim !== 'function') {
+    return [];
+  }
+  try {
+    const res = (await redis.xautoclaim(
+      stream,
+      group,
+      consumer,
+      String(minIdleMs),
+      '0-0',
+      'COUNT',
+      String(count),
+    )) as [string, StreamMessageEntry[], ...unknown[]] | null;
+    if (Array.isArray(res) && Array.isArray(res[1])) {
+      return res[1];
+    }
+  } catch {
+    // Fallback cleanly if Redis < 6.2 or mock does not implement XAUTOCLAIM
+  }
+  return [];
+}
+
+export function isNoGroupError(error: unknown): boolean {
+  return String(error).includes('NOGROUP');
+}
+
+export async function ensureStreamConsumerGroup(
+  redis: Redis,
+  stream: string,
+  group: string,
+  startId = '0',
+): Promise<void> {
+  try {
+    await redis.xgroup('CREATE', stream, group, startId, 'MKSTREAM');
+  } catch (error) {
+    if (!String(error).includes('BUSYGROUP')) {
+      throw error;
+    }
+  }
+}

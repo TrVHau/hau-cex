@@ -21,6 +21,9 @@ export const authEn = {
   'auth.pwdDigit': 'At least 1 number (0-9)',
   'auth.pwdSpecial': 'At least 1 special char (!@#$...)',
   'auth.pwdNoSpace': 'No whitespace allowed',
+  'auth.pwdErrLength': 'Password must be 8 to 100 characters.',
+  'auth.pwdErrSpaces': 'Password must not contain whitespace.',
+  'auth.pwdErrComplexity': 'Password must include uppercase, lowercase, number, and special character.',
 } as const;
 
 export const authVi: Record<keyof typeof authEn, string> = {
@@ -46,4 +49,7 @@ export const authVi: Record<keyof typeof authEn, string> = {
   'auth.pwdDigit': 'Ít nhất 1 chữ số (0-9)',
   'auth.pwdSpecial': 'Ít nhất 1 ký tự đặc biệt (!@#$...)',
   'auth.pwdNoSpace': 'Không chứa khoảng trắng',
+  'auth.pwdErrLength': 'Mật khẩu phải từ 8 đến 100 ký tự.',
+  'auth.pwdErrSpaces': 'Mật khẩu không được chứa khoảng trắng.',
+  'auth.pwdErrComplexity': 'Mật khẩu phải bao gồm chữ hoa, chữ thường, chữ số và ký tự đặc biệt.',
 };

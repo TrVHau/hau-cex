@@ -4,6 +4,7 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from 'axios';
 import { authStore } from '../store/authStore';
+import { syncSocketAuth } from '../hooks/useWebSocket';
 
 const rawUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
 export const API_BASE_URL = rawUrl.endsWith('/api/v1') ? rawUrl : `${rawUrl}/api/v1`;
@@ -60,7 +61,15 @@ apiClient.interceptors.response.use(
 
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
     const reqUrl = originalRequest?.url ?? '';
+    const responseErrorCode =
+      (error.response?.data as { error?: { code?: string }; code?: string } | undefined)
+        ?.error?.code ??
+      (error.response?.data as { code?: string } | undefined)?.code;
+    const is2faValidationError =
+      responseErrorCode === 'INVALID_2FA_CODE' ||
+      responseErrorCode === 'TWO_FACTOR_REQUIRED';
     const skipAutoRedirect =
+      is2faValidationError ||
       reqUrl.includes('/auth/login') ||
       reqUrl.includes('/auth/register') ||
       reqUrl.includes('/auth/2fa/') ||
@@ -70,7 +79,9 @@ apiClient.interceptors.response.use(
       const refreshToken = authStore.getRefreshToken();
       if (!refreshToken) {
         authStore.clear();
-        window.location.href = '/login';
+        if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
+          window.location.href = '/login';
+        }
         return Promise.reject(error);
       }
 
@@ -95,6 +106,7 @@ apiClient.interceptors.response.use(
         );
         const { accessToken, refreshToken: newRefreshToken } = res.data.data;
         authStore.setTokens(accessToken, newRefreshToken);
+        syncSocketAuth(accessToken);
         flushQueue(null, accessToken);
 
         if (originalRequest.headers) {

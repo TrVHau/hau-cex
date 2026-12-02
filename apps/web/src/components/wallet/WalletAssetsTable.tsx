@@ -126,13 +126,13 @@ export function WalletAssetsTable({
           <table className="w-full text-xs">
             <thead>
               <tr className="text-[#848e9c] border-b border-[#1c212a] text-left">
-                <th className="py-3 px-4 font-medium">{t('wallet.colAsset')}</th>
-                <th className="py-3 px-4 font-medium text-right">{t('wallet.colTotalBal')}</th>
-                <th className="py-3 px-4 font-medium text-right">{t('wallet.colAvail')}</th>
-                <th className="py-3 px-4 font-medium text-right">{t('wallet.colLocked')}</th>
-                <th className="py-3 px-4 font-medium text-right">{t('wallet.colValueUsd')}</th>
-                <th className="py-3 px-4 font-medium text-right">{t('wallet.colChange24h')}</th>
-                <th className="py-3 px-4 font-medium text-right">{t('wallet.colAction')}</th>
+                <th className="py-3 px-2 font-medium">{t('wallet.colAsset')}</th>
+                <th className="py-3 px-2 font-medium text-right">{t('wallet.colTotalBal')}</th>
+                <th className="py-3 px-2 font-medium text-right">{t('wallet.colAvail')}</th>
+                <th className="py-3 px-2 font-medium text-right">{t('wallet.colLocked')}</th>
+                <th className="py-3 px-2 font-medium text-right">{t('wallet.colValueUsd')}</th>
+                <th className="py-3 px-2 font-medium text-right">{t('wallet.colChange24h')}</th>
+                <th className="py-3 px-2 font-medium text-right">{t('wallet.colAction')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1c212a] font-numeric">
@@ -147,10 +147,10 @@ export function WalletAssetsTable({
                   const pairMarket = markets.find(
                     (m) => m.baseAsset === b.asset && m.quoteAsset === 'USDT',
                   );
-                  const price =
-                    b.asset === 'USDT'
-                      ? '1.00'
-                      : (pairMarket?.lastPrice ?? pairMarket?.ticker?.lastPrice ?? null);
+                  const isUsdStable = b.asset === 'USDT' || b.asset === 'USDC';
+                  const price = isUsdStable
+                    ? '1.00'
+                    : (pairMarket?.lastPrice ?? pairMarket?.ticker?.lastPrice ?? null);
                   const valUsd = price
                     ? `$${new Decimal(b.total).mul(new Decimal(price)).toFixed(2)}`
                     : '—';
@@ -160,9 +160,9 @@ export function WalletAssetsTable({
 
                   return (
                     <tr key={b.asset} className="hover:bg-[#1a1e26] transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-3">
-                          <CoinIcon symbol={b.asset} size="md" />
+                      <td className="py-2.5 px-2">
+                        <div className="flex items-center gap-2">
+                          <CoinIcon symbol={b.asset} size="sm" />
                           <div>
                             <div className="font-bold text-white font-sans">{b.asset}</div>
                             <div className="text-[10px] text-[#5e6673] font-sans uppercase">
@@ -175,18 +175,27 @@ export function WalletAssetsTable({
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right font-medium text-white">
-                        {formatDecimal(b.total, 8)}
-                      </td>
-                      <td className="py-3 px-4 text-right text-[#eaecef]">
-                        {formatDecimal(b.available, 8)}
-                      </td>
-                      <td className="py-3 px-4 text-right text-[#848e9c]">
-                        {formatDecimal(b.locked, 8)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-bold text-white">{valUsd}</td>
                       <td
-                        className={`py-3 px-4 text-right font-semibold ${
+                        className="py-2.5 px-2 text-right font-medium text-white whitespace-nowrap"
+                        title={formatDecimal(b.total, 8)}
+                      >
+                        {formatDecimal(b.total, 4)}
+                      </td>
+                      <td
+                        className="py-2.5 px-2 text-right text-[#eaecef] whitespace-nowrap"
+                        title={formatDecimal(b.available, 8)}
+                      >
+                        {formatDecimal(b.available, 4)}
+                      </td>
+                      <td
+                        className="py-2.5 px-2 text-right text-[#848e9c] whitespace-nowrap"
+                        title={formatDecimal(b.locked, 8)}
+                      >
+                        {formatDecimal(b.locked, 4)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-bold text-white whitespace-nowrap">{valUsd}</td>
+                      <td
+                        className={`py-2.5 px-2 text-right font-semibold whitespace-nowrap ${
                           changeVal === null || Number.isNaN(changeVal)
                             ? 'text-[#848e9c]'
                             : changeVal >= 0
@@ -194,13 +203,13 @@ export function WalletAssetsTable({
                               : 'text-[#f6465d]'
                         }`}
                       >
-                        {b.asset === 'USDT'
+                        {isUsdStable
                           ? '0.00%'
                           : changeVal === null || Number.isNaN(changeVal)
                             ? '—'
                             : `${changeVal >= 0 ? '+' : ''}${changeVal.toFixed(2)}%`}
                       </td>
-                      <td className="py-3 px-4 text-right font-sans">
+                      <td className="py-2.5 px-2 text-right font-sans whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => onDeposit(b.asset)}

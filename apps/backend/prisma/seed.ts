@@ -172,6 +172,14 @@ async function main() {
   }
 
   await prisma.$transaction(async (tx) => {
+    await tx.wallet.updateMany({
+      where: { userId: { in: [treasury.id, alice.id, bob.id] } },
+      data: {
+        availableBalance: new Decimal('0'),
+        lockedBalance: new Decimal('0'),
+      },
+    });
+
     // --- Treasury USDT ---
     const treasuryUsdtWallet = await tx.wallet.upsert({
       where: { userId_assetId: { userId: treasury.id, assetId: usdt.id } },

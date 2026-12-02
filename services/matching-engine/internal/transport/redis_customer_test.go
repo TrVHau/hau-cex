@@ -217,3 +217,42 @@ func TestSnapshotBuildAndRestorePreservesOcoAndTrailingStop(t *testing.T) {
 		t.Fatalf("expected TRAILING_STOP metadata preserved, got %+v", restoredTrail)
 	}
 }
+
+func TestFindInFlightEventsReturnsStoredBatchOnDuplicate(t *testing.T) {
+	c := New(nil, nil)
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "4000-0",
+		Values: map[string]any{
+			"messageType":  "OpenMarket",
+			"partitionKey": "pair-1",
+			"commandSeq":   "1",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","stepSize":"0.001"}`,
+		},
+	}); err != nil {
+		t.Fatalf("OpenMarket failed: %v", err)
+	}
+
+	placeMsg := redis.XMessage{
+		ID: "4001-0",
+		Values: map[string]any{
+			"messageType":  "PlaceOrder",
+			"partitionKey": "pair-1",
+			"commandSeq":   "2",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","orderId":"bid-inf","userId":"u1","side":"BUY","type":"LIMIT","timeInForce":"GTC","price":"50000","quantity":"1","orderSequence":"1"}`,
+		},
+	}
+	firstEvents, err := c.executeCommand(placeMsg)
+	if err != nil || len(firstEvents) == 0 {
+		t.Fatalf("expected events on first execution, got len=%d err=%v", len(firstEvents), err)
+	}
+
+	// Simulate retry after in-memory execution before PublishBatch completed
+	dupEvents, err := c.executeCommand(placeMsg)
+	if err != nil || dupEvents != nil {
+		t.Fatalf("expected nil on duplicate executeCommand, got len=%d err=%v", len(dupEvents), err)
+	}
+	cached := c.findInFlightEvents(placeMsg)
+	if len(cached) != len(firstEvents) || cached[0].MessageID != firstEvents[0].MessageID {
+		t.Fatalf("expected identical InFlight events on retry, got %+v vs %+v", cached, firstEvents)
+	}
+}

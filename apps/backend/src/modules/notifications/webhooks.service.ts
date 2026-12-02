@@ -4,6 +4,7 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { ValidationException } from '../../common';
 import { CreateWebhookDto, UpdateWebhookDto } from './dto/webhook.dto';
 import {
+  assertResolvedWebhookSafe,
   assertSafeWebhookUrl,
   generateWebhookSecret,
   signWebhookPayload,
@@ -189,7 +190,7 @@ export class WebhooksService {
     data: Record<string, unknown>,
   ) {
     try {
-      assertSafeWebhookUrl(sub.url);
+      await assertResolvedWebhookSafe(sub.url);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Blocked webhook URL';
       return this.prisma.webhookDelivery.create({
@@ -230,9 +231,14 @@ export class WebhooksService {
             'X-HauCex-Signature': `sha256=${signature}`,
           },
           body: bodyJson,
+          redirect: 'manual',
           signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
         });
         statusCode = res.status;
+        if (res.status >= 300 && res.status < 400) {
+          lastError = `HTTP ${res.status} redirect blocked`;
+          break;
+        }
         if (res.ok) {
           lastError = null;
           break;

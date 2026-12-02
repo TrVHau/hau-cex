@@ -203,6 +203,7 @@ async function main() {
     }
   };
 
+  let tradeCounter = 0;
   const startedAt = performance.now();
   await Promise.all(
     Array.from({ length: cfg.vus }, async (_, vuIdx) => {
@@ -213,9 +214,9 @@ async function main() {
         } else if (cfg.mode === 'trade') {
           await runTradeStep(vuIdx);
         } else {
-          // mixed: 1 out of 4 VUs drives trading cycle, others drive market reads
+          // mixed: 1 out of 4 VUs drives trading cycle, rotating across all test accounts
           if (vuIdx % 4 === 0) {
-            await runTradeStep(vuIdx);
+            await runTradeStep(tradeCounter++);
           } else {
             await runReadStep(iter);
           }

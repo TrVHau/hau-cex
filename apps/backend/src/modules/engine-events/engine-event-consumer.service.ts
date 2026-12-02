@@ -5,6 +5,7 @@ import {
   OnApplicationBootstrap,
   OnApplicationShutdown,
 } from '@nestjs/common';
+import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { TradeSettlementService } from './trade-settlement.service';
@@ -23,15 +24,18 @@ import {
   buildOrderUpdatedPayload,
   buildWalletUpdatedPayload,
   closeBlockingStreamClient,
+  ensureStreamConsumerGroup,
   getBlockingStreamClient,
+  isNoGroupError,
   ENGINE_EVENTS_STREAM,
   MARKET_EVENTS_STREAM,
   ENGINE_EVENTS_CONSUMER_GROUP,
   ORDERBOOK_CACHE_PREFIX,
+  reclaimStaleStreamMessages,
 } from '../../common';
 
 const CONSUMER_GROUP = ENGINE_EVENTS_CONSUMER_GROUP;
-const CONSUMER_NAME = 'backend-1';
+const CONSUMER_NAME = `backend-${hostname()}-${process.pid}`;
 
 @Injectable()
 export class EngineEventConsumerService
@@ -69,21 +73,15 @@ export class EngineEventConsumerService
 
   private async consumeLoop(): Promise<void> {
     try {
-      await this.redis.xgroup(
-        'CREATE',
+      await ensureStreamConsumerGroup(
+        this.redis,
         ENGINE_EVENTS_STREAM,
         CONSUMER_GROUP,
-        // BUG-05 fix: use '0' so all existing messages are processed when the
-        // group is first created (e.g. after a Redis flush). The processedEvent
-        // idempotency guard prevents double-processing on replay.
         '0',
-        'MKSTREAM',
       );
     } catch (error) {
-      if (!String(error).includes('BUSYGROUP')) {
-        this.logger.error('Failed to create consumer group', error);
-        return;
-      }
+      this.logger.error('Failed to create consumer group', error);
+      return;
     }
 
     // Drain any unacknowledged events in PEL before listening for new events
@@ -93,13 +91,31 @@ export class EngineEventConsumerService
       this.logger.error('Failed to drain pending engine events', error);
     }
 
+    let ticks = 0;
     while (this.running) {
       try {
         await this.processBatch();
-      } catch (error) {
-        if (this.running) {
-          this.logger.error('Engine event consumer error', error);
+        ticks += 1;
+        if (ticks >= 50) {
+          ticks = 0;
+          await this.drainPending();
         }
+      } catch (error) {
+        if (!this.running) break;
+        if (isNoGroupError(error)) {
+          this.logger.warn(
+            'Engine events stream/group missing; recreating consumer group',
+          );
+          await ensureStreamConsumerGroup(
+            this.redis,
+            ENGINE_EVENTS_STREAM,
+            CONSUMER_GROUP,
+            '0',
+          ).catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
+        this.logger.error('Engine event consumer error', error);
       }
 
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -107,6 +123,23 @@ export class EngineEventConsumerService
   }
 
   private async drainPending(): Promise<void> {
+    const claimed = await reclaimStaleStreamMessages(
+      this.redis,
+      ENGINE_EVENTS_STREAM,
+      CONSUMER_GROUP,
+      CONSUMER_NAME,
+    );
+    for (const [msgId, fieldArray] of claimed) {
+      try {
+        await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
+      } catch (err) {
+        this.logger.error(
+          `Error processing reclaimed engine event ${msgId}`,
+          err,
+        );
+      }
+    }
+
     while (this.running) {
       const result = (await this.getStreamReader().xreadgroup(
         'GROUP',
@@ -128,11 +161,18 @@ export class EngineEventConsumerService
         break;
       }
 
+      let processedInPass = 0;
       for (const [, messages] of result) {
         for (const [msgId, fieldArray] of messages) {
-          await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
+          try {
+            await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
+            processedInPass += 1;
+          } catch (err) {
+            this.logger.error(`Failed pending engine event ${msgId}`, err);
+          }
         }
       }
+      if (processedInPass === 0) break;
     }
   }
 
@@ -154,7 +194,11 @@ export class EngineEventConsumerService
 
     for (const [, messages] of result) {
       for (const [msgId, fieldArray] of messages) {
-        await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
+        try {
+          await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
+        } catch (err) {
+          this.logger.error(`Error handling engine event ${msgId}`, err);
+        }
       }
     }
   }
@@ -380,8 +424,29 @@ export class EngineEventConsumerService
     });
     if (orders.length === 0) return;
 
+    const linkedIds = Array.from(
+      new Set(
+        orders
+          .filter((o) => Boolean(o.ocoGroupId) && Boolean(o.linkedOrderId))
+          .map((o) => o.linkedOrderId as string)
+          .filter((id) => !uniqueOrderIds.includes(id)),
+      ),
+    );
+    const linkedOrders =
+      linkedIds.length > 0
+        ? await this.prisma.order.findMany({
+            where: { id: { in: linkedIds } },
+            include: {
+              tradingPair: {
+                select: { symbol: true, baseAssetId: true, quoteAssetId: true },
+              },
+            },
+          })
+        : [];
+    const allOrdersToEmit = [...orders, ...linkedOrders];
+
     const pipeline = this.redis.pipeline();
-    for (const order of orders) {
+    for (const order of allOrdersToEmit) {
       pipeline.xadd(
         MARKET_EVENTS_STREAM,
         '*',

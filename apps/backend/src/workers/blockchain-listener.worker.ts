@@ -155,11 +155,12 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      let hadFailure = false;
       for (const evt of events) {
         if (!('args' in evt) || evt.removed) continue;
         const [accountReference, depositor, token, amount] =
           evt.args as unknown as [string, string, string, bigint];
-        await this.processDepositedEvent(
+        const ok = await this.processDepositedEvent(
           accountReference,
           depositor,
           token,
@@ -171,29 +172,33 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
             blockHash: evt.blockHash,
           },
         );
+        if (!ok) hadFailure = true;
       }
 
-      const cursorKey = `blockchain:last_scanned_block:${this.chainId}`;
-      await this.redis
-        .set(cursorKey, String(latestBlock))
-        .catch(() => undefined);
+      if (!hadFailure) {
+        const cursorKey = `blockchain:last_scanned_block:${this.chainId}`;
+        await this.redis
+          .set(cursorKey, String(latestBlock))
+          .catch(() => undefined);
+      }
     } catch (err) {
       this.logger.error('Failed to scan Deposited events', err);
     }
   }
 
-  private markAndCheckSeen(
+  private getDedupKey(
     txHash: string,
     index: number,
     blockHash: string,
-  ): boolean {
-    const dedupKey = `${txHash.toLowerCase()}:${index}:${blockHash.toLowerCase()}`;
-    if (this.seenEvents.has(dedupKey)) return true;
+  ): string {
+    return `${txHash.toLowerCase()}:${index}:${blockHash.toLowerCase()}`;
+  }
+
+  private markSeen(dedupKey: string): void {
     if (this.seenEvents.size >= MAX_SEEN_CACHE) {
       this.seenEvents.clear();
     }
     this.seenEvents.add(dedupKey);
-    return false;
   }
 
   private async processDepositedEvent(
@@ -207,16 +212,15 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
       blockNumber: number;
       blockHash: string;
     },
-  ): Promise<void> {
-    if (!this.running || amount <= 0n) return;
-    if (
-      this.markAndCheckSeen(
-        eventMeta.transactionHash,
-        eventMeta.index,
-        eventMeta.blockHash,
-      )
-    ) {
-      return;
+  ): Promise<boolean> {
+    if (!this.running || amount <= 0n) return true;
+    const dedupKey = this.getDedupKey(
+      eventMeta.transactionHash,
+      eventMeta.index,
+      eventMeta.blockHash,
+    );
+    if (this.seenEvents.has(dedupKey)) {
+      return true;
     }
 
     const chainId = this.chainId;
@@ -235,10 +239,12 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(
           `No intent found for accountReference=${accountReference}`,
         );
-        return;
+        this.markSeen(dedupKey);
+        return true;
       }
       if (deposit.status !== 'PENDING') {
-        return;
+        this.markSeen(dedupKey);
+        return true;
       }
       if (new Date() > deposit.expiresAt) {
         this.logger.warn(`Deposit ${deposit.id} has expired, marking EXPIRED`);
@@ -246,13 +252,15 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
           where: { id: deposit.id },
           data: { status: 'EXPIRED' },
         });
-        return;
+        this.markSeen(dedupKey);
+        return true;
       }
       if (depositor.toLowerCase() !== deposit.depositorAddress) {
         this.logger.warn(
           `Depositor mismatch: expected=${deposit.depositorAddress} got=${depositor.toLowerCase()}`,
         );
-        return;
+        this.markSeen(dedupKey);
+        return true;
       }
       if (
         !deposit.asset.contractAddress ||
@@ -261,7 +269,8 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(
           `Token mismatch: expected=${deposit.asset.contractAddress} got=${token.toLowerCase()}`,
         );
-        return;
+        this.markSeen(dedupKey);
+        return true;
       }
 
       const msgId = uuidv7();
@@ -295,9 +304,12 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
         }),
       );
 
+      this.markSeen(dedupKey);
       this.logger.log(`Published DepositDetected for deposit ${deposit.id}`);
+      return true;
     } catch (err) {
       this.logger.error('Error handling Deposited event', err);
+      return false;
     }
   }
 }

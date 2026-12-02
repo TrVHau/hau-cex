@@ -25,7 +25,7 @@ export function RegisterPage() {
       setError(t('auth.passwordMismatch'));
       return;
     }
-    const pwdError = validateStrongPassword(password);
+    const pwdError = validateStrongPassword(password, t);
     if (pwdError) {
       setError(pwdError);
       return;

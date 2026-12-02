@@ -89,7 +89,7 @@ export const marketsApi = {
     return res.data;
   },
 
-  async getKlines(symbol: string, interval = '15m', limit = 40): Promise<Kline[]> {
+  async getKlines(symbol: string, interval = '15m', limit = 120): Promise<Kline[]> {
     const res = await apiClient.get<Kline[]>(`/markets/${symbol}/klines`, {
       params: { interval, limit },
     });

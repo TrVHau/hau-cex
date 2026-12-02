@@ -1,5 +1,15 @@
 import { useState, useRef, useEffect } from 'react';
-import { Search, Bell, ChevronDown, User, LogOut, Shield, CheckCheck, Languages } from 'lucide-react';
+import {
+  Search,
+  Bell,
+  ChevronDown,
+  User,
+  LogOut,
+  Shield,
+  CheckCheck,
+  Languages,
+  Menu,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   useCurrentUser,
@@ -10,9 +20,13 @@ import {
 } from '../../hooks/useAuth';
 import { useMarkets, useWallets, useOrders } from '../../hooks/useApi';
 import { useI18n } from '../../lib/i18nContext';
-import { formatDateTime, formatPrice } from '../../lib/utils';
+import { formatDateTime, formatDecimal, formatPrice } from '../../lib/utils';
 
-export function TopBar() {
+interface TopBarProps {
+  onOpenMobileMenu?: () => void;
+}
+
+export function TopBar({ onOpenMobileMenu }: TopBarProps) {
   const { data: user } = useCurrentUser();
   const logout = useLogout();
   const navigate = useNavigate();
@@ -25,6 +39,7 @@ export function TopBar() {
 
   const searchRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   const { data: markets = [] } = useMarkets();
   const { data: balances = [] } = useWallets();
@@ -43,6 +58,9 @@ export function TopBar() {
       }
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setNotifOpen(false);
+      }
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -90,9 +108,20 @@ export function TopBar() {
     : 'GU';
 
   return (
-    <header className="h-16 bg-[#0b0e11] border-b border-[#1c212a] flex items-center justify-between px-6 shrink-0 relative z-20">
-      {/* Global Search */}
-      <div className="flex-1 max-w-md relative" ref={searchRef}>
+    <header className="h-16 bg-[#0b0e11] border-b border-[#1c212a] flex items-center justify-between gap-3 px-4 md:px-6 shrink-0 relative z-20">
+      <div className="flex items-center gap-3 flex-1 min-w-0">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label="Toggle navigation menu"
+            className="md:hidden p-2 rounded-lg bg-[#14171d] border border-[#232933] text-[#848e9c] hover:text-white cursor-pointer shrink-0"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+        )}
+        {/* Global Search */}
+        <div className="flex-1 max-w-md relative" ref={searchRef}>
         <Search className="w-4 h-4 text-[#5e6673] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
@@ -152,7 +181,7 @@ export function TopBar() {
                         className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between hover:bg-[#1e232d] cursor-pointer text-left"
                       >
                         <span className="font-semibold text-white">{b.asset}</span>
-                        <span className="font-mono text-[#848e9c]">{t('topbar.avail')}: {b.available}</span>
+                        <span className="font-mono text-[#848e9c]">{t('topbar.avail')}: {formatDecimal(b.available, 6)}</span>
                       </button>
                     ))}
                   </div>
@@ -261,8 +290,10 @@ export function TopBar() {
           )}
         </div>
 
+        </div>
+
         {/* User Profile dropdown */}
-        <div className="relative">
+        <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setDropdownOpen(!dropdownOpen)}
             className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-[#14171d] transition-colors cursor-pointer"
@@ -290,7 +321,6 @@ export function TopBar() {
           {dropdownOpen && (
             <div
               className="absolute right-0 mt-2 w-48 bg-[#14171d] border border-[#232933] rounded-xl shadow-xl py-1 text-xs text-[#eaecef] z-50 animate-in fade-in"
-              onMouseLeave={() => setDropdownOpen(false)}
             >
               <div className="px-3 py-2 border-b border-[#232933]">
                 <div className="font-semibold truncate">{user?.email ?? t('topbar.notLoggedIn')}</div>

@@ -5,15 +5,21 @@ import {
   OnModuleDestroy,
   Inject,
 } from '@nestjs/common';
+import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
-import { closeBlockingStreamClient, getBlockingStreamClient } from '../common';
+import {
+  closeBlockingStreamClient,
+  getBlockingStreamClient,
+  reclaimStaleStreamMessages,
+  toDeterministicUuid,
+} from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { Prisma } from '../generated/prisma';
 import { DepositCreditService } from '../modules/deposits/deposit-credit.service';
 
 const STREAM = 'stream:blockchain:events';
 const GROUP = 'blockchain-deposit-v1';
-const CONSUMER = 'deposit-consumer-1';
+const CONSUMER = `deposit-consumer-${hostname()}-${process.pid}`;
 
 type DepositDetectedPayload = {
   depositId: string;
@@ -95,6 +101,16 @@ export class BlockchainDepositConsumer
   // stay in the PEL. On restart we re-process them; idempotency guard prevents
   // double-credit.
   private async drainPending(): Promise<void> {
+    const claimed = await reclaimStaleStreamMessages(
+      this.redis,
+      STREAM,
+      GROUP,
+      CONSUMER,
+    );
+    for (const [streamMsgId, fields] of claimed) {
+      await this.processMessage(streamMsgId, fields);
+    }
+
     while (this.running) {
       const results = (await this.getStreamReader().xreadgroup(
         'GROUP',
@@ -127,6 +143,7 @@ export class BlockchainDepositConsumer
       }
     }
 
+    let ticks = 0;
     while (this.running) {
       try {
         const results = (await this.getStreamReader().xreadgroup(
@@ -141,6 +158,12 @@ export class BlockchainDepositConsumer
           STREAM,
           '>',
         )) as Array<[string, Array<[string, string[]]>]> | null;
+
+        ticks += 1;
+        if (ticks >= 15) {
+          ticks = 0;
+          await this.drainPending();
+        }
 
         if (!results) continue;
 
@@ -190,7 +213,7 @@ export class BlockchainDepositConsumer
     }
 
     const p = envelope.payload;
-    const messageId = envelope.messageId ?? streamMsgId;
+    const messageId = toDeterministicUuid(envelope.messageId ?? streamMsgId);
     const requiredConfirmations = Number(
       process.env['BLOCKCHAIN_CONFIRMATIONS'] ?? '1',
     );

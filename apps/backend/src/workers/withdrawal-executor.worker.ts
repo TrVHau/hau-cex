@@ -52,7 +52,6 @@ export class WithdrawalExecutorWorker implements OnModuleInit, OnModuleDestroy {
       const staleRows = await this.prisma.withdrawal.findMany({
         where: {
           status: WithdrawalStatus.PROCESSING,
-          txHash: null,
           OR: [{ approvedAt: { lte: cutoff } }, { approvedAt: null }],
         },
         select: { id: true },

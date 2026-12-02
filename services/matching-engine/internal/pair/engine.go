@@ -76,7 +76,10 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 	}
 
 	if e.State != StateReady {
-		return []message.EventEnvelope{buildOrderRejected(e, cmd, cmdSeq, "MARKET_NOT_READY")}
+		events := []message.EventEnvelope{buildOrderRejected(e, cmd, cmdSeq, "MARKET_NOT_READY")}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
 	}
 
 	orderType := normalizeOrderType(cmd.Type)
@@ -157,10 +160,13 @@ func (e *PairEngine) HandlePlaceOco(cmd message.PlaceOcoCommand, cmdSeq uint64) 
 	}
 
 	if e.State != StateReady {
-		return []message.EventEnvelope{
+		events := []message.EventEnvelope{
 			buildOrderRejectedByID(e, cmd.LimitOrderID, cmdSeq, "MARKET_NOT_READY"),
 			buildOrderRejectedByID(e, cmd.StopOrderID, cmdSeq, "MARKET_NOT_READY"),
 		}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
 	}
 
 	limitTIF := normalizeTIF(cmd.LimitTimeInForce)
@@ -219,16 +225,21 @@ func (e *PairEngine) HandlePlaceOco(cmd message.PlaceOcoCommand, cmdSeq uint64) 
 	}
 
 	events := make([]message.EventEnvelope, 0, 10)
-	matchIdx := 0
-	traded := e.appendMatchEvents(&events, limitIncoming, result, cmdSeq, true, &matchIdx)
-	bookChanged := traded || result.IncomingRested || len(result.CancelledOrders) > 0
-
-	if limitIncoming.RemainingQuantity.Cmp(fixed.Zero()) > 0 && result.IncomingRested {
+	// If limit leg partially filled immediately and rests, register paired stop leg first so
+	// TradeSettlement sees stopOrder in TRIGGER_PENDING when settling the initial partial fill.
+	restedOco := limitIncoming.RemainingQuantity.Cmp(fixed.Zero()) > 0 && result.IncomingRested
+	if restedOco {
 		stopIncoming.RemainingQuantity = limitIncoming.RemainingQuantity
 		stopIncoming.TriggerDirection = e.resolveTriggerDirection(cmd.Side, cmd.StopPrice)
 		e.StopOrders = append(e.StopOrders, stopIncoming)
 		events = append(events, buildOrderTriggerPending(e, stopIncoming, cmdSeq))
-	} else {
+	}
+
+	matchIdx := 0
+	traded := e.appendMatchEvents(&events, limitIncoming, result, cmdSeq, true, &matchIdx)
+	bookChanged := traded || result.IncomingRested || len(result.CancelledOrders) > 0
+
+	if !restedOco {
 		events = append(events, buildOrderCancelledByID(
 			e,
 			stopIncoming.OrderID,
@@ -367,7 +378,10 @@ func (e *PairEngine) HandleCancelOrder(cmd message.CancelOrderCommand, cmdSeq ui
 	}
 
 	if e.State != StateReady && e.State != StateSuspended {
-		return []message.EventEnvelope{buildCancelOrderRejected(e, cmd, cmdSeq, "MARKET_NOT_READY")}
+		events := []message.EventEnvelope{buildCancelOrderRejected(e, cmd, cmdSeq, "MARKET_NOT_READY")}
+		e.LastProcessedCmdSeq = cmdSeq
+		e.storeInFlight(cmdSeq, events)
+		return events
 	}
 
 	if order, ok := e.Book.ActiveOrders[cmd.OrderID]; ok {
@@ -425,7 +439,10 @@ func (e *PairEngine) HandleCancelOrder(cmd message.CancelOrderCommand, cmdSeq ui
 		return events
 	}
 
-	return []message.EventEnvelope{buildCancelOrderRejected(e, cmd, cmdSeq, "ORDER_NOT_FOUND")}
+	events := []message.EventEnvelope{buildCancelOrderRejected(e, cmd, cmdSeq, "ORDER_NOT_FOUND")}
+	e.LastProcessedCmdSeq = cmdSeq
+	e.storeInFlight(cmdSeq, events)
+	return events
 }
 
 func (e *PairEngine) HandleSuspendMarket(cmd message.SuspendMarketCommand, cmdSeq uint64) []message.EventEnvelope {
@@ -494,6 +511,16 @@ func (e *PairEngine) appendMatchEvents(
 			cancelled.CancelledQuantity,
 			cancelled.ReasonCode,
 		))
+		if linkedStop := e.findStopOrderByLinkedID(cancelled.OrderID); linkedStop != nil {
+			e.removeStopOrder(linkedStop.OrderID)
+			*events = append(*events, buildOrderCancelledByID(
+				e,
+				linkedStop.OrderID,
+				cmdSeq,
+				linkedStop.RemainingQuantity,
+				"OCO_PAIRED_CANCELLED",
+			))
+		}
 	}
 
 	for _, trade := range result.Trades {
@@ -552,11 +579,21 @@ func (e *PairEngine) appendMatchEvents(
 }
 
 func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, bookChanged *bool, cmdSeq uint64, matchIdx *int) {
+	var readyQueue []*orderbook.Order
+	evaluatedFirst := false
+	lastEvaluatedPrice := fixed.Zero()
+
 	for {
-		stopOrd := e.popTriggeredStopOrder()
-		if stopOrd == nil {
+		if !evaluatedFirst || e.LastTradePrice.Cmp(lastEvaluatedPrice) != 0 {
+			evaluatedFirst = true
+			lastEvaluatedPrice = e.LastTradePrice
+			readyQueue = append(readyQueue, e.collectTriggeredStopOrders(e.LastTradePrice)...)
+		}
+		if len(readyQueue) == 0 {
 			return
 		}
+		stopOrd := readyQueue[0]
+		readyQueue = readyQueue[1:]
 
 		// If OCO stop leg triggers, cancel paired resting limit leg first and sync unfilled quantity.
 		if stopOrd.LinkedOrderID != "" {
@@ -615,14 +652,21 @@ func (e *PairEngine) resolveTriggerDirection(side orderbook.Side, stopPrice fixe
 	return orderbook.TriggerLTE
 }
 
-func (e *PairEngine) popTriggeredStopOrder() *orderbook.Order {
-	for i, ord := range e.StopOrders {
-		if ord.IsStopTriggered(e.LastTradePrice) {
-			e.StopOrders = append(e.StopOrders[:i], e.StopOrders[i+1:]...)
-			return ord
+func (e *PairEngine) collectTriggeredStopOrders(lastPrice fixed.Decimal) []*orderbook.Order {
+	if len(e.StopOrders) == 0 {
+		return nil
+	}
+	triggered := make([]*orderbook.Order, 0)
+	remaining := make([]*orderbook.Order, 0, len(e.StopOrders))
+	for _, ord := range e.StopOrders {
+		if ord.IsStopTriggered(lastPrice) {
+			triggered = append(triggered, ord)
+		} else {
+			remaining = append(remaining, ord)
 		}
 	}
-	return nil
+	e.StopOrders = remaining
+	return triggered
 }
 
 func (e *PairEngine) findStopOrderByLinkedID(linkedID string) *orderbook.Order {

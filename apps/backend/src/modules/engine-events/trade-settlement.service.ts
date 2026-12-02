@@ -41,6 +41,27 @@ export class TradeSettlementService implements OnModuleInit {
       .mul(executionPrice)
       .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
 
+    if (tx.trade?.findUnique) {
+      const existingTrade = await tx.trade.findUnique({
+        where: { engineMatchId: payload.engineMatchId },
+        select: { id: true, executedQuantity: true, executionPrice: true },
+      });
+      if (existingTrade) {
+        if (
+          !existingTrade.executedQuantity.eq(executedQuantity) ||
+          !existingTrade.executionPrice.eq(executionPrice)
+        ) {
+          throw new Error(
+            `Conflicting duplicate trade for engineMatchId=${payload.engineMatchId}`,
+          );
+        }
+        this.logger.log(
+          `Trade ${payload.engineMatchId} already settled, skipping duplicate`,
+        );
+        return;
+      }
+    }
+
     //  Fetch trading pair for fee rates and asset IDs
     const tradingPair = await tx.tradingPair.findUniqueOrThrow({
       where: { id: payload.tradingPairId },
@@ -213,7 +234,9 @@ export class TradeSettlementService implements OnModuleInit {
       await tx.order.updateMany({
         where: {
           id: buyOrder.linkedOrderId,
-          status: OrderStatus.TRIGGER_PENDING,
+          status: {
+            in: [OrderStatus.TRIGGER_PENDING, OrderStatus.CANCEL_PENDING],
+          },
         },
         data: { remainingQuantity: buyNewRemaining },
       });
@@ -226,7 +249,9 @@ export class TradeSettlementService implements OnModuleInit {
       await tx.order.updateMany({
         where: {
           id: sellOrder.linkedOrderId,
-          status: OrderStatus.TRIGGER_PENDING,
+          status: {
+            in: [OrderStatus.TRIGGER_PENDING, OrderStatus.CANCEL_PENDING],
+          },
         },
         data: { remainingQuantity: sellNewRemaining },
       });
@@ -282,12 +307,14 @@ export class TradeSettlementService implements OnModuleInit {
     } as const;
 
     // Buyer: debit locked QUOTE (execution price * qty) and refund price-improvement surplus
-    await this.walletBalance.debitLocked(tx, {
-      walletId: buyerQuoteWallet.id,
-      amount: quoteAmount,
-      operationId,
-      ...tradeRef,
-    });
+    if (quoteAmount.greaterThan(0)) {
+      await this.walletBalance.debitLocked(tx, {
+        walletId: buyerQuoteWallet.id,
+        amount: quoteAmount,
+        operationId,
+        ...tradeRef,
+      });
+    }
 
     if (buyPriceImprovementSurplus.greaterThan(0)) {
       await this.walletBalance.moveLockedToAvailable(tx, {
@@ -317,13 +344,16 @@ export class TradeSettlementService implements OnModuleInit {
     });
 
     // Seller: credit available QUOTE (quoteAmount - sellerFee)
-    await this.walletBalance.creditAvailable(tx, {
-      walletId: sellerQuoteWallet.id,
-      amount: quoteAmount.minus(sellerFeeAmount),
-      operationId,
-      entryType: LedgerEntryType.TRADE_SETTLEMENT,
-      ...tradeRef,
-    });
+    const sellerQuoteProceeds = quoteAmount.minus(sellerFeeAmount);
+    if (sellerQuoteProceeds.greaterThan(0)) {
+      await this.walletBalance.creditAvailable(tx, {
+        walletId: sellerQuoteWallet.id,
+        amount: sellerQuoteProceeds,
+        operationId,
+        entryType: LedgerEntryType.TRADE_SETTLEMENT,
+        ...tradeRef,
+      });
+    }
 
     // Fee collection — credit treasury (if fee > 0)
     if (buyerFeeAmount.greaterThan(0) && treasuryBaseWallet) {

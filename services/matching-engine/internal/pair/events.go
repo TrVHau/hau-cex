@@ -271,7 +271,7 @@ func buildTradeCreated(
 	}
 
 	return envelope(e, "TradeCreated", cmdSeq, TradeCreatedPayload{
-		TradeID:                    uuid.NewString(),
+		TradeID:                    uuid.NewSHA1(uuid.NameSpaceOID, []byte("hau-cex-trade:"+engineMatchID)).String(),
 		EngineMatchID:              engineMatchID,
 		TradingPairID:              e.PairID,
 		Market:                     e.Market,
@@ -309,8 +309,8 @@ func buildOrderBookChanged(e *PairEngine, cmdSeq uint64) message.EventEnvelope {
 		TradingPairID: e.PairID,
 		Market:        e.Market,
 		BookSequence:  strconv.FormatUint(e.LastBookSequence, 10),
-		Bids:          bookLevels(e.Book.Bids),
-		Asks:          bookLevels(e.Book.Asks),
+		Bids:          bookLevels(e.Book.Bids, true),
+		Asks:          bookLevels(e.Book.Asks, false),
 		ChangedAt:     time.Now().UTC(),
 	})
 }
@@ -372,12 +372,16 @@ func envelope(e *PairEngine, messageType string, cmdSeq uint64, payload any) mes
 }
 
 // bookLevels converts a SideBook into the [][3]string wire format.
-func bookLevels(book orderbook.SideBook) [][3]string {
+// Bids are sorted descending (best bid first), asks ascending (best ask first).
+func bookLevels(book orderbook.SideBook, descending bool) [][3]string {
 	rawLevels := make([]*orderbook.PriceLevel, 0, len(book.Levels()))
 	for _, level := range book.Levels() {
 		rawLevels = append(rawLevels, level)
 	}
 	sort.Slice(rawLevels, func(i, j int) bool {
+		if descending {
+			return rawLevels[i].Price.Cmp(rawLevels[j].Price) > 0
+		}
 		return rawLevels[i].Price.Cmp(rawLevels[j].Price) < 0
 	})
 

@@ -7,8 +7,8 @@ import {
   type ChangePasswordRequest,
   type UpdateProfileRequest,
 } from '../api/auth';
-import { authStore } from '../store/authStore';
-import { resetSocketConnection } from './useWebSocket';
+import { authStore, useIsLoggedIn } from '../store/authStore';
+import { resetSocketConnection, syncSocketAuth } from './useWebSocket';
 
 export function useLogin() {
   const queryClient = useQueryClient();
@@ -32,7 +32,7 @@ export function useLogin() {
         fullName: user.fullName,
         twoFactorEnabled: user.twoFactorEnabled,
       });
-      resetSocketConnection();
+      syncSocketAuth(result.accessToken);
       void queryClient.invalidateQueries({ queryKey: ['me'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
@@ -56,7 +56,7 @@ export function useRegister() {
         role: user.role,
         fullName: user.fullName,
       });
-      resetSocketConnection();
+      syncSocketAuth(result.accessToken);
       void queryClient.invalidateQueries({ queryKey: ['me'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
@@ -80,8 +80,10 @@ export function useLogout() {
 }
 
 export function useCurrentUser() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['me'],
+    enabled: isLoggedIn,
     queryFn: async () => {
       if (!authStore.isLoggedIn()) return null;
       try {
@@ -114,10 +116,11 @@ export function useUpdateProfile() {
 }
 
 export function useSessions() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['sessions'],
     queryFn: () => authApi.getSessions(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
     refetchInterval: 15_000,
   });
 }
@@ -174,10 +177,11 @@ export function useDisable2fa() {
 
 // ─── Preferences ───────────────────────────────────────────────────────────
 export function usePreferences() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['preferences'],
     queryFn: () => authApi.getPreferences(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 
@@ -193,10 +197,11 @@ export function useUpdatePreferences() {
 
 // ─── Notifications ─────────────────────────────────────────────────────────
 export function useNotifications() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['notifications'],
     queryFn: () => authApi.getNotifications(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
     refetchInterval: 15_000,
   });
 }
@@ -223,10 +228,11 @@ export function useMarkAllNotificationsRead() {
 
 // ─── API Keys ──────────────────────────────────────────────────────────────
 export function useApiKeys() {
+  const isLoggedIn = useIsLoggedIn();
   return useQuery({
     queryKey: ['api-keys'],
     queryFn: () => authApi.getApiKeys(),
-    enabled: authStore.isLoggedIn(),
+    enabled: isLoggedIn,
   });
 }
 

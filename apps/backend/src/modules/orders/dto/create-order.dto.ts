@@ -28,9 +28,7 @@ export class CreateOrderDto {
     (o: CreateOrderDto) =>
       o.type === OrderType.LIMIT ||
       o.type === OrderType.STOP_LIMIT ||
-      (o.type === OrderType.TRAILING_STOP &&
-        o.price !== undefined &&
-        o.price !== ''),
+      (o.price !== undefined && o.price !== ''),
   )
   @IsOptional()
   @IsString()
@@ -39,7 +37,11 @@ export class CreateOrderDto {
   })
   price?: string;
 
-  @ValidateIf((o: CreateOrderDto) => o.type === OrderType.STOP_LIMIT)
+  @ValidateIf(
+    (o: CreateOrderDto) =>
+      o.type === OrderType.STOP_LIMIT ||
+      (o.stopPrice !== undefined && o.stopPrice !== ''),
+  )
   @IsString()
   @Matches(/^\d+(\.\d+)?$/, {
     message: 'Stop price must be a valid positive decimal string',
@@ -52,7 +54,8 @@ export class CreateOrderDto {
       o.type === OrderType.STOP_LIMIT ||
       o.side !== OrderSide.BUY ||
       o.quoteAmount === undefined ||
-      o.quoteAmount === '',
+      o.quoteAmount === '' ||
+      (o.quantity !== undefined && o.quantity !== ''),
   )
   @IsString()
   @Matches(/^\d+(\.\d+)?$/, {
@@ -61,11 +64,7 @@ export class CreateOrderDto {
   quantity?: string;
 
   @ValidateIf(
-    (o: CreateOrderDto) =>
-      (o.type === OrderType.MARKET || o.type === OrderType.TRAILING_STOP) &&
-      o.side === OrderSide.BUY &&
-      o.quoteAmount !== undefined &&
-      o.quoteAmount !== '',
+    (o: CreateOrderDto) => o.quoteAmount !== undefined && o.quoteAmount !== '',
   )
   @IsOptional()
   @IsString()
@@ -74,7 +73,11 @@ export class CreateOrderDto {
   })
   quoteAmount?: string;
 
-  @ValidateIf((o: CreateOrderDto) => o.type === OrderType.TRAILING_STOP)
+  @ValidateIf(
+    (o: CreateOrderDto) =>
+      o.type === OrderType.TRAILING_STOP ||
+      (o.callbackRate !== undefined && o.callbackRate !== ''),
+  )
   @IsString()
   @Matches(/^\d+(\.\d{1,4})?$/, {
     message: 'Callback rate must be a positive percentage (e.g. 1.5)',
@@ -83,9 +86,7 @@ export class CreateOrderDto {
 
   @ValidateIf(
     (o: CreateOrderDto) =>
-      o.type === OrderType.TRAILING_STOP &&
-      o.activationPrice !== undefined &&
-      o.activationPrice !== '',
+      o.activationPrice !== undefined && o.activationPrice !== '',
   )
   @IsOptional()
   @IsString()

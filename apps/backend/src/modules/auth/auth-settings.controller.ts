@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -54,7 +55,7 @@ export class AuthSettingsController {
   @ApiOperation({ summary: 'Mark one notification as read' })
   markNotificationRead(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.settingsService.markNotificationRead(user.userId, id);
   }

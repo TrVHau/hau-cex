@@ -10,7 +10,7 @@ import {
   Filter,
   FileText,
 } from 'lucide-react';
-import { useInfiniteUserTrades } from '../hooks/useApi';
+import { useInfiniteUserTrades, useMarkets } from '../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
 import { formatPrice, formatQty, formatDecimal, formatDateTime, downloadCsv } from '../lib/utils';
 import { useI18n } from '../lib/i18nContext';
@@ -30,9 +30,11 @@ export function TradesPage() {
   };
   const [sideTab, setSideTab] = useState<'ALL' | 'BUY' | 'SELL'>('ALL');
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'MAKER' | 'TAKER'>('ALL');
+  const [symbolFilter, setSymbolFilter] = useState<string>('');
   const [dateRange, setDateRange] = useState<DateRangeFilter>('ALL');
   const [search, setSearch] = useState('');
 
+  const { data: markets = [] } = useMarkets();
   const {
     data: tradePages,
     isLoading: loadingTrades,
@@ -40,7 +42,7 @@ export function TradesPage() {
     isFetchingNextPage: fetchingNextTrades,
     fetchNextPage: fetchNextTrades,
     refetch: refetchTrades,
-  } = useInfiniteUserTrades();
+  } = useInfiniteUserTrades(symbolFilter || undefined);
   const executedTrades = tradePages?.pages.flatMap((p) => p.items) ?? [];
 
   const cycleDateRange = () => {
@@ -64,6 +66,7 @@ export function TradesPage() {
   });
 
   const filteredTrades = dateFilteredTrades.filter((t) => {
+    if (symbolFilter && t.symbol !== symbolFilter) return false;
     const side = t.side ?? t.takerSide;
     if (sideTab !== 'ALL' && side !== sideTab) return false;
     if (roleFilter !== 'ALL' && t.role !== roleFilter) return false;
@@ -72,6 +75,16 @@ export function TradesPage() {
     const q = search.toLowerCase();
     return sym.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || oid.toLowerCase().includes(q);
   });
+
+  const getPairMeta = (sym?: string) => {
+    const matched = markets.find((m) => m.symbol === sym);
+    return {
+      tickSize: matched?.tickSize ?? '0.01',
+      basePrec: matched?.basePrecision ?? 8,
+      quotePrec: matched?.quotePrecision ?? 2,
+      quoteAsset: matched?.quoteAsset ?? (sym?.split('_')[1] || 'USDT'),
+    };
+  };
 
   // Real statistics computed via Decimal.js
   let makerCount = 0;
@@ -253,7 +266,19 @@ export function TradesPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={symbolFilter}
+              onChange={(e) => setSymbolFilter(e.target.value)}
+              className="bg-[#1b2028] border border-[#282f3c] focus:border-[#f5b642] rounded-lg py-1.5 px-2.5 text-xs text-[#eaecef] outline-none cursor-pointer"
+            >
+              <option value="">{t('trades.allPairsOpt')}</option>
+              {markets.map((m) => (
+                <option key={m.symbol} value={m.symbol}>
+                  {m.symbol.replace('_', '/')}
+                </option>
+              ))}
+            </select>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[#5e6673] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -308,6 +333,7 @@ export function TradesPage() {
                     const side = t.side ?? t.takerSide;
                     const isBuy = side === 'BUY';
                     const symbol = t.symbol ?? '—';
+                    const meta = getPairMeta(t.symbol);
 
                     return (
                       <tr key={`${t.id}-${t.orderId ?? ''}`} className="hover:bg-[#1a1e26] transition-colors">
@@ -331,16 +357,16 @@ export function TradesPage() {
                           </Badge>
                         </td>
                         <td className="py-3 px-4 text-right text-white font-medium">
-                          {formatPrice(t.price)}
+                          {formatPrice(t.price, meta.tickSize)}
                         </td>
                         <td className="py-3 px-4 text-right text-white">
-                          {formatQty(t.quantity)}
+                          {formatQty(t.quantity, meta.basePrec)}
                         </td>
                         <td className="py-3 px-4 text-right text-[#848e9c]">
                           {formatDecimal(t.fee, 6)}
                         </td>
                         <td className="py-3 px-4 text-right font-bold text-white">
-                          ${formatDecimal(t.quoteAmount, 2)}
+                          {formatDecimal(t.quoteAmount, meta.quotePrec)} {meta.quoteAsset}
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-[#848e9c]">
                           {(t.orderId ?? t.id).slice(0, 8)}

@@ -174,7 +174,10 @@ export class Auth2faService {
 
     const { valid, matchedStep } = verifyTotpCodeWithStep(plainSecret, code);
     if (!valid || matchedStep === null) {
-      throw new UnauthorizedException('Invalid 2FA verification code');
+      throw new UnauthorizedException({
+        code: 'INVALID_2FA_CODE',
+        message: 'Invalid 2FA verification code',
+      });
     }
 
     try {
@@ -187,9 +190,11 @@ export class Auth2faService {
         'NX',
       );
       if (acquired !== 'OK') {
-        throw new UnauthorizedException(
-          '2FA code has already been used; please wait for the next code',
-        );
+        throw new UnauthorizedException({
+          code: 'INVALID_2FA_CODE',
+          message:
+            '2FA code has already been used; please wait for the next code',
+        });
       }
     } catch (err) {
       if (err instanceof UnauthorizedException) throw err;

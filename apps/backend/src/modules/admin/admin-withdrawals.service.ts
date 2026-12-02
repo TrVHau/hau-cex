@@ -191,7 +191,7 @@ export class AdminWithdrawalsService {
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       throw new UnprocessableEntityException(
-        `On-chain withdrawal failed and funds were refunded: ${msg}`,
+        `On-chain withdrawal execution failed: ${msg}`,
       );
     }
 

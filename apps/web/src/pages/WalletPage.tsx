@@ -55,9 +55,11 @@ export function WalletPage() {
 
   const depositAssets = Array.from(
     new Set([
+      'USDT',
+      'USDC',
+      'ETH',
       ...balances.map((b) => b.asset),
       ...markets.flatMap((m) => [m.baseAsset, m.quoteAsset]),
-      'USDT',
       'BTC',
     ]),
   );
@@ -70,7 +72,7 @@ export function WalletPage() {
   balances.forEach((b) => {
     try {
       let price: Decimal | null = null;
-      if (b.asset === 'USDT') {
+      if (b.asset === 'USDT' || b.asset === 'USDC') {
         price = new Decimal(1);
       } else {
         const m = markets.find((item) => item.baseAsset === b.asset && item.quoteAsset === 'USDT');

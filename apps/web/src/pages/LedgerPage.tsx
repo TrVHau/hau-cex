@@ -35,13 +35,25 @@ export function LedgerPage() {
   const [dateRange, setDateRange] = useState<DateRangeFilter>('ALL');
   const [search, setSearch] = useState('');
 
+  const serverEntryType =
+    activeTab === 'WITHDRAW'
+      ? ('WITHDRAWAL' as const)
+      : activeTab === 'TRADE'
+        ? ('TRADE_SETTLEMENT' as const)
+        : activeTab === 'FEE'
+          ? ('TRADING_FEE' as const)
+          : undefined;
+
   const {
     data: ledgerPages,
     isLoading,
     hasNextPage: hasNextLedger,
     isFetchingNextPage: fetchingNextLedger,
     fetchNextPage: fetchNextLedger,
-  } = useInfiniteLedger();
+  } = useInfiniteLedger({
+    ...(balanceFilter !== 'ALL' ? { balanceType: balanceFilter } : {}),
+    ...(serverEntryType ? { entryType: serverEntryType } : {}),
+  });
   const ledger = ledgerPages?.pages.flatMap((p) => p.items) ?? [];
 
   const cycleDateRange = () => {

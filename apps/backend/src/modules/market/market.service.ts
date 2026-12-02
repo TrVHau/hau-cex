@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
+import { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
   MarketNotFoundException,
@@ -64,6 +65,32 @@ export class MarketService {
       );
     }
 
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const stats24h = await this.prisma.$queryRaw<
+      Array<{
+        trading_pair_id: string;
+        base_vol: string;
+        quote_vol: string;
+        high_val: string | null;
+        low_val: string | null;
+        first_price: string | null;
+      }>
+    >`
+      SELECT
+        trading_pair_id::text,
+        COALESCE(SUM(executed_quantity), 0)::text AS base_vol,
+        COALESCE(SUM(quote_amount), 0)::text AS quote_vol,
+        MAX(execution_price)::text AS high_val,
+        MIN(execution_price)::text AS low_val,
+        (array_agg(execution_price ORDER BY matched_at ASC, sequence ASC))[1]::text AS first_price
+      FROM trades
+      WHERE trading_pair_id IN (${Prisma.join(pairIds.map((id) => Prisma.sql`${id}::uuid`))})
+        AND settled_at IS NOT NULL
+        AND matched_at >= ${since}
+      GROUP BY trading_pair_id
+    `;
+    const statsMap = new Map(stats24h.map((s) => [s.trading_pair_id, s]));
+
     const cacheKeys = pairs.map(
       (p) => `${ORDERBOOK_CACHE_PREFIX}${p.symbol.toUpperCase()}`,
     );
@@ -73,6 +100,16 @@ export class MarketService {
       const { bestBid, bestAsk } = this.orderbookService.extractBestBidAsk(
         cachedSnapshots[index],
       );
+      const lastPrice = lastTradesMap.get(pair.id) ?? null;
+      const stat = statsMap.get(pair.id);
+      const firstPrice = stat?.first_price ?? lastPrice;
+      const lastNum = lastPrice !== null ? new Prisma.Decimal(lastPrice) : null;
+      const firstNum =
+        firstPrice !== null ? new Prisma.Decimal(firstPrice) : null;
+      const priceChange24h =
+        lastNum && firstNum && firstNum.gt(0)
+          ? lastNum.minus(firstNum).div(firstNum).mul(100).toFixed(2)
+          : '0.00';
 
       return {
         id: pair.id,
@@ -88,9 +125,16 @@ export class MarketService {
         makerFeeRate: formatDecimal(pair.makerFeeRate),
         takerFeeRate: formatDecimal(pair.takerFeeRate),
         status: pair.status,
-        lastPrice: lastTradesMap.get(pair.id) ?? null,
+        lastPrice,
         bestBid,
         bestAsk,
+        ticker: {
+          volume24h: formatDecimal(stat?.base_vol ?? '0') || '0',
+          quoteVolume24h: formatDecimal(stat?.quote_vol ?? '0') || '0',
+          priceChange24h,
+          high24h: formatDecimal(stat?.high_val ?? lastPrice ?? '0') || '0',
+          low24h: formatDecimal(stat?.low_val ?? lastPrice ?? '0') || '0',
+        },
       };
     });
   }
