@@ -33,7 +33,7 @@ export function MarketListPage() {
   const pausedMarketsCount = markets.length - readyMarketsCount;
   let total24hVolUsdt = new Decimal(0);
   markets.forEach((m) => {
-    const v = m.ticker?.quoteVolume24h ?? m.ticker?.volume24h;
+    const v = m.ticker?.quoteVolume24h;
     if (v && m.quoteAsset === 'USDT') {
       try {
         total24hVolUsdt = total24hVolUsdt.add(new Decimal(v));
@@ -238,7 +238,9 @@ export function MarketListPage() {
                     const bestBid = m.bestBid ?? ticker?.bestBid;
                     const bestAsk = m.bestAsk ?? ticker?.bestAsk;
                     const changeDec = toDecimalOrNull(ticker?.priceChange24h);
-                    const volumeDec = toDecimalOrNull(ticker?.volume24h);
+                    const quoteVolumeDec = toDecimalOrNull(ticker?.quoteVolume24h);
+                    const quoteVolPrecision =
+                      m.quoteAsset === 'USDT' || m.quoteAsset === 'USDC' ? 2 : m.quotePrecision;
                     const isPositive = changeDec !== null && changeDec.gte(0);
                     const isFav = favorites.includes(m.symbol);
 
@@ -287,8 +289,8 @@ export function MarketListPage() {
                           {bestAsk ? formatPrice(bestAsk, m.tickSize) : '—'}
                         </td>
                         <td className="py-3.5 px-4 text-right font-numeric text-[#848e9c] hidden md:table-cell">
-                          {volumeDec
-                            ? `${formatDecimal(volumeDec.toFixed(), 2)} ${m.quoteAsset}`
+                          {quoteVolumeDec
+                            ? `${formatDecimal(quoteVolumeDec.toFixed(), quoteVolPrecision)} ${m.quoteAsset}`
                             : '—'}
                         </td>
                         <td className="py-3.5 px-4 text-right hidden lg:table-cell">

@@ -38,6 +38,7 @@ function normalizeMarket(raw: RawMarketResponse): Market {
       bestBid,
       bestAsk,
       volume24h: null,
+      quoteVolume24h: null,
       priceChange24h: null,
     },
   };
