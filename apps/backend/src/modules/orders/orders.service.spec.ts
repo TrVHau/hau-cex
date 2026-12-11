@@ -350,6 +350,32 @@ describe('OrdersService P2 (MARKET orders, Asset guards, Cancel All)', () => {
     ).rejects.toThrow(ValidationException);
   });
 
+  it('rejects MARKET orders with FOK or GTC time-in-force', async () => {
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {} as WalletBalanceService);
+    await expect(
+      service.placeOrder('user-1', 'idem-mkt-fok', {
+        symbol: 'BTC_USDT',
+        side: OrderSide.BUY,
+        type: OrderType.MARKET,
+        timeInForce: TimeInForce.FOK,
+        quoteAmount: '50',
+      }),
+    ).rejects.toThrow(ValidationException);
+    await expect(
+      service.placeOrder('user-1', 'idem-mkt-gtc', {
+        symbol: 'BTC_USDT',
+        side: OrderSide.SELL,
+        type: OrderType.MARKET,
+        timeInForce: TimeInForce.GTC,
+        quantity: '0.1',
+      }),
+    ).rejects.toThrow(ValidationException);
+  });
+
   it('forwards explicit TimeInForce (POST_ONLY) for LIMIT orders into DB & outbox', async () => {
     const moveAvailableToLocked = jest.fn().mockResolvedValue({});
     const outboxPayloads: Array<{ timeInForce?: string }> = [];

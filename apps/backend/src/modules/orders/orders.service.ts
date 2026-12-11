@@ -276,9 +276,9 @@ export class OrdersService {
     const timeInForce =
       dto.timeInForce ?? (isMarket ? TimeInForce.IOC : TimeInForce.GTC);
 
-    if (isMarket && timeInForce === TimeInForce.POST_ONLY) {
+    if (isMarket && timeInForce !== TimeInForce.IOC) {
       throw new ValidationException(
-        'POST_ONLY time-in-force is only allowed for LIMIT orders',
+        'MARKET orders only support IOC time-in-force',
       );
     }
     if (isTrailingStop && timeInForce !== TimeInForce.GTC) {

@@ -53,21 +53,88 @@ func WouldCrossOpposite(book *orderbook.OrderBook, incoming *orderbook.Order) bo
 	return crossesLimitPrice(incoming, bestPrice)
 }
 
+func capQtyByBudget(candidate, remainingBudget, price, stepSize fixed.Decimal) fixed.Decimal {
+	affordable := remainingBudget.DivFloor(price)
+	if !stepSize.IsZero() {
+		affordable = affordable.QuantizeFloor(stepSize)
+	}
+	if affordable.IsZero() {
+		return fixed.Zero()
+	}
+	return fixed.Min(candidate, affordable)
+}
+
 func canFillCompletely(book *orderbook.OrderBook, incoming *orderbook.Order) bool {
+	if incoming.RemainingQuantity.IsZero() {
+		return false
+	}
+	isMarket := incoming.IsMarket()
+	hasBudgetCap := isMarket && incoming.Side == orderbook.Buy && !incoming.MaxQuoteBudget.IsZero()
+	if incoming.QuoteBudgetMode && !hasBudgetCap {
+		return false
+	}
+
 	descendingBids := incoming.Side == orderbook.Sell
 	levels := oppositeBook(book, incoming.Side).SortedLevels(descendingBids)
 
-	accumulated := fixed.Zero()
+	remainingNeed := incoming.RemainingQuantity
+	remainingBudget := incoming.MaxQuoteBudget
+	matchedAny := false
+
 	for _, lvl := range levels {
-		if !incoming.IsMarket() && !crossesLimitPrice(incoming, lvl.Price) {
+		if !isMarket && !crossesLimitPrice(incoming, lvl.Price) {
 			break
 		}
 		for _, ord := range lvl.SnapshotOrders() {
+			if hasBudgetCap {
+				maxAffordable := capQtyByBudget(remainingNeed, remainingBudget, ord.Price, incoming.StepSize)
+				if maxAffordable.IsZero() {
+					if incoming.QuoteBudgetMode {
+						return matchedAny
+					}
+					return false
+				}
+			}
 			if incoming.UserID != "" && ord.UserID == incoming.UserID {
 				continue
 			}
-			accumulated = accumulated.Add(ord.RemainingQuantity)
-			if accumulated.Cmp(incoming.RemainingQuantity) >= 0 {
+
+			if incoming.QuoteBudgetMode && hasBudgetCap {
+				affordable := capQtyByBudget(remainingNeed, remainingBudget, ord.Price, incoming.StepSize)
+				if affordable.IsZero() {
+					return matchedAny
+				}
+				if affordable.Cmp(ord.RemainingQuantity) < 0 {
+					return affordable.Mul(ord.Price).Cmp(remainingBudget) <= 0
+				}
+				quoteCost := ord.RemainingQuantity.Mul(ord.Price)
+				if quoteCost.Cmp(remainingBudget) > 0 {
+					return matchedAny
+				}
+				remainingBudget = remainingBudget.Sub(quoteCost)
+				remainingNeed = remainingNeed.Sub(ord.RemainingQuantity)
+				matchedAny = true
+				if remainingNeed.IsZero() || remainingBudget.IsZero() {
+					return true
+				}
+				continue
+			}
+
+			fillQty := fixed.Min(remainingNeed, ord.RemainingQuantity)
+			if hasBudgetCap {
+				fillQty = capQtyByBudget(fillQty, remainingBudget, ord.Price, incoming.StepSize)
+				if fillQty.IsZero() {
+					return false
+				}
+				quoteCost := fillQty.Mul(ord.Price)
+				if quoteCost.Cmp(remainingBudget) > 0 {
+					return false
+				}
+				remainingBudget = remainingBudget.Sub(quoteCost)
+			}
+
+			remainingNeed = remainingNeed.Sub(fillQty)
+			if remainingNeed.IsZero() {
 				return true
 			}
 		}
@@ -119,6 +186,14 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 			break
 		}
 
+		var candidateQty fixed.Decimal
+		if hasBudgetCap {
+			candidateQty = capQtyByBudget(incoming.RemainingQuantity, remainingQuoteBudget, resting.Price, incoming.StepSize)
+			if candidateQty.IsZero() {
+				break
+			}
+		}
+
 		// Self-Trade Prevention (STP): hủy lệnh resting của chính user (CANCEL_MAKER)
 		if incoming.UserID != "" && resting.UserID == incoming.UserID {
 			stpCancelledQty := resting.RemainingQuantity
@@ -131,16 +206,10 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 			continue
 		}
 
-		candidateQty := fixed.Min(incoming.RemainingQuantity, resting.RemainingQuantity)
 		if hasBudgetCap {
-			affordableQty := remainingQuoteBudget.DivFloor(resting.Price)
-			if !incoming.StepSize.IsZero() {
-				affordableQty = affordableQty.QuantizeFloor(incoming.StepSize)
-			}
-			if affordableQty.IsZero() {
-				break
-			}
-			candidateQty = fixed.Min(candidateQty, affordableQty)
+			candidateQty = fixed.Min(candidateQty, resting.RemainingQuantity)
+		} else {
+			candidateQty = fixed.Min(incoming.RemainingQuantity, resting.RemainingQuantity)
 		}
 
 		if candidateQty.IsZero() {

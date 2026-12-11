@@ -598,3 +598,48 @@ func TestAmendOrderPostOnlyRejectsWithoutRemoving(t *testing.T) {
 	}
 }
 
+func TestMarketRejectsUnsupportedTimeInForce(t *testing.T) {
+	eng := &PairEngine{
+		PairID:              "pair-1",
+		Market:              "BTC_USDT",
+		State:               StateReady,
+		Book:                orderbook.NewOrderBook(),
+		StepSize:            fixed.MustParse("0.01"),
+		LastProcessedCmdSeq: 1,
+	}
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-1",
+		Market:        "BTC_USDT",
+		OrderID:       "ask-1",
+		UserID:        "seller-1",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("100"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 1,
+	}, 2)
+
+	events := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID:  "pair-1",
+		Market:         "BTC_USDT",
+		OrderID:        "mkt-fok",
+		UserID:         "buyer-1",
+		Side:           orderbook.Buy,
+		Type:           "MARKET",
+		TimeInForce:    "FOK",
+		Quantity:       fixed.MustParse("1.0"),
+		MaxQuoteBudget: fixed.MustParse("50"),
+		OrderSequence:  2,
+	}, 3)
+
+	if len(events) != 1 || events[0].MessageType != "OrderRejected" {
+		t.Fatalf("expected OrderRejected for MARKET with FOK, got %+v", events)
+	}
+	if events[0].Payload.(OrderRejectedPayload).ReasonCode != "UNSUPPORTED_TIME_IN_FORCE" {
+		t.Fatalf("unexpected reject reason: %+v", events[0].Payload)
+	}
+	if eng.Book.ActiveOrders["ask-1"].RemainingQuantity.Cmp(fixed.MustParse("1.0")) != 0 {
+		t.Fatalf("rejected MARKET order must leave book untouched")
+	}
+}
+

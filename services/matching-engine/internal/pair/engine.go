@@ -108,6 +108,12 @@ func (e *PairEngine) HandlePlaceOrder(cmd message.PlaceOrderCommand, cmdSeq uint
 
 	orderType := normalizeOrderType(cmd.Type)
 	tif := normalizeTIF(cmd.TimeInForce)
+	if orderType == orderbook.TypeMarket {
+		if strings.TrimSpace(cmd.TimeInForce) != "" && tif != orderbook.TifIOC {
+			return e.commitEvents(cmdSeq, buildOrderRejected(e, cmd, cmdSeq, "UNSUPPORTED_TIME_IN_FORCE"))
+		}
+		tif = orderbook.TifIOC
+	}
 
 	incoming := &orderbook.Order{
 		OrderID:           cmd.OrderID,
