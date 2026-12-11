@@ -787,3 +787,198 @@ func TestTrailingStopEvaluatedBeforeEarlierStopCascadeOverwritesPrice(t *testing
 		t.Fatalf("expected trail-second to activate at 62000 and trigger at 58500; triggered=%v remaining=%d", trailTriggered, len(eng.StopOrders))
 	}
 }
+
+func TestOcoStopInReadyQueueCancelledWhenEarlierStopFillsPairedLimit(t *testing.T) {
+	eng := openReadyTestPair()
+
+	// Establish LastTradePrice = 50000
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "init-buy",
+		UserID:        "u-init-b",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("50000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 1,
+	}, 2)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "init-sell",
+		UserID:        "u-init-s",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("50000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 2,
+	}, 3)
+
+	// Counterparty bid @ 51500 that would only fill if oco-stp mistakenly triggered
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "bid-51500",
+		UserID:        "u3",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("51500"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 3,
+	}, 4)
+
+	// Earlier BUY stop @ 52000 (>= 52000) will sweep oco-lim @ 54000 when triggered
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "stop-1",
+		UserID:        "u1",
+		Side:          orderbook.Buy,
+		Type:          "STOP_LIMIT",
+		Price:         fixed.MustParse("55000"),
+		StopPrice:     fixed.MustParse("52000"),
+		Quantity:      fixed.MustParse("1.0"),
+		OrderSequence: 4,
+	}, 5)
+
+	// SELL OCO whose stop leg also sits at 52000 (TriggerGTE vs LastTradePrice 50000)
+	eng.HandlePlaceOco(message.PlaceOcoCommand{
+		TradingPairID:      "pair-p4",
+		Market:             "BTC_USDT",
+		OcoGroupID:         "oco-queue",
+		UserID:             "u2",
+		Side:               orderbook.Sell,
+		Quantity:           fixed.MustParse("1.0"),
+		LimitOrderID:       "oco-lim",
+		LimitPrice:         fixed.MustParse("54000"),
+		LimitTimeInForce:   "GTC",
+		LimitOrderSequence: 5,
+		StopOrderID:        "oco-stp",
+		StopPrice:          fixed.MustParse("52000"),
+		StopLimitPrice:     fixed.MustParse("51500"),
+		StopOrderSequence:  6,
+	}, 6)
+
+	// Print @ 52000 triggers both stop-1 and oco-stp into triggeringQueue simultaneously
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "trig-ask",
+		UserID:        "u6",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("52000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 7,
+	}, 7)
+	cascadeEvents := eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "trig-bid",
+		UserID:        "u7",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("52000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 8,
+	}, 8)
+
+	var ocoStopTriggered, ocoStopCancelled bool
+	for _, ev := range cascadeEvents {
+		if ev.MessageType == "OrderTriggered" {
+			if p, ok := ev.Payload.(OrderTriggeredPayload); ok && p.OrderID == "oco-stp" {
+				ocoStopTriggered = true
+			}
+		}
+		if ev.MessageType == "OrderCancelled" {
+			if p, ok := ev.Payload.(OrderCancelledPayload); ok && p.OrderID == "oco-stp" && p.ReasonCode == "OCO_PAIRED_FILLED" {
+				ocoStopCancelled = true
+			}
+		}
+	}
+	if ocoStopTriggered {
+		t.Fatalf("expected oco-stp not to trigger after stop-1 filled oco-lim")
+	}
+	if !ocoStopCancelled {
+		t.Fatalf("expected oco-stp in triggering queue to emit OCO_PAIRED_FILLED cancellation")
+	}
+	bidResting := eng.Book.ActiveOrders["bid-51500"]
+	if bidResting == nil || bidResting.RemainingQuantity.Cmp(fixed.MustParse("1.0")) != 0 {
+		t.Fatalf("expected bid-51500 to remain untouched at 1.0, got %+v", bidResting)
+	}
+	if len(eng.StopOrders) != 0 {
+		t.Fatalf("expected no remaining stop orders, got %d", len(eng.StopOrders))
+	}
+}
+
+func TestPlaceOcoImmediatePartialFillResolvesStopDirectionAgainstTradePrice(t *testing.T) {
+	eng := openReadyTestPair()
+
+	// Stale LastTradePrice = 49000
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "stale-buy",
+		UserID:        "u1",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("49000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 1,
+	}, 2)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "stale-sell",
+		UserID:        "u2",
+		Side:          orderbook.Sell,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("49000"),
+		Quantity:      fixed.MustParse("0.1"),
+		OrderSequence: 2,
+	}, 3)
+
+	// Resting high bid @ 52000 causes immediate partial fill above stopPrice (50000)
+	eng.HandlePlaceOrder(message.PlaceOrderCommand{
+		TradingPairID: "pair-p4",
+		Market:        "BTC_USDT",
+		OrderID:       "high-bid",
+		UserID:        "u3",
+		Side:          orderbook.Buy,
+		Type:          "LIMIT",
+		Price:         fixed.MustParse("52000"),
+		Quantity:      fixed.MustParse("0.4"),
+		OrderSequence: 3,
+	}, 4)
+
+	events := eng.HandlePlaceOco(message.PlaceOcoCommand{
+		TradingPairID:      "pair-p4",
+		Market:             "BTC_USDT",
+		OcoGroupID:         "oco-stale",
+		UserID:             "seller-1",
+		Side:               orderbook.Sell,
+		Quantity:           fixed.MustParse("1.0"),
+		LimitOrderID:       "oco-stale-lim",
+		LimitPrice:         fixed.MustParse("51500"),
+		LimitTimeInForce:   "GTC",
+		LimitOrderSequence: 4,
+		StopOrderID:        "oco-stale-stp",
+		StopPrice:          fixed.MustParse("50000"),
+		StopLimitPrice:     fixed.MustParse("49500"),
+		StopOrderSequence:  5,
+	}, 5)
+
+	for _, ev := range events {
+		if ev.MessageType == "OrderTriggered" || ev.MessageType == "OrderCancelled" {
+			t.Fatalf("did not expect self-trigger/cancel event on immediate partial fill, got %+v", ev)
+		}
+	}
+	if len(eng.StopOrders) != 1 || eng.StopOrders[0].TriggerDirection != orderbook.TriggerLTE {
+		t.Fatalf("expected TriggerLTE stop leg resting (len=%d), got %+v", len(eng.StopOrders), eng.StopOrders)
+	}
+	rested := eng.Book.ActiveOrders["oco-stale-lim"]
+	if rested == nil || rested.RemainingQuantity.Cmp(fixed.MustParse("0.6")) != 0 {
+		t.Fatalf("expected rested oco-stale-lim with 0.6 remaining, got %+v", rested)
+	}
+}

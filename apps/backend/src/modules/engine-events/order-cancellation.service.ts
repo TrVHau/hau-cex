@@ -10,7 +10,12 @@ import {
   OrderTriggeredPayload,
   OrderTriggerPendingPayload,
 } from './types';
-import { PrismaTx, ReferenceType } from '../../common';
+import {
+  enqueueEngineCommandOutboxEvent,
+  InsufficientBalanceException,
+  PrismaTx,
+  ReferenceType,
+} from '../../common';
 import { v7 as uuidv7 } from 'uuid';
 
 @Injectable()
@@ -245,6 +250,7 @@ export class OrderCancellationService {
     const refund = order.remainingLockedAmount.minus(targetRemainingLock);
     let nextLockedAmount = order.lockedAmount;
     let nextRemainingLocked = order.remainingLockedAmount;
+    let insufficientForShortfall = false;
 
     if (refund.greaterThan(0)) {
       await this.unlockOrderLockedAmount(
@@ -266,15 +272,25 @@ export class OrderCancellationService {
         order.userId,
         order.lockedAssetId,
       );
-      await this.walletBalance.moveAvailableToLocked(tx, {
-        walletId: wallet.id,
-        amount: shortfall,
-        operationId: uuidv7(),
-        referenceType: ReferenceType.ORDER,
-        referenceId: order.id,
-      });
-      nextRemainingLocked = targetRemainingLock;
-      nextLockedAmount = order.lockedAmount.plus(shortfall);
+      try {
+        await this.walletBalance.moveAvailableToLocked(tx, {
+          walletId: wallet.id,
+          amount: shortfall,
+          operationId: uuidv7(),
+          referenceType: ReferenceType.ORDER,
+          referenceId: order.id,
+        });
+        nextRemainingLocked = targetRemainingLock;
+        nextLockedAmount = order.lockedAmount.plus(shortfall);
+      } catch (error) {
+        if (!(error instanceof InsufficientBalanceException)) {
+          throw error;
+        }
+        insufficientForShortfall = true;
+        this.logger.error(
+          `Insufficient available balance for order ${order.id} amend shortfall ${shortfall.toString()}; scheduling system cancel to avoid PEL stall`,
+        );
+      }
     }
 
     await tx.order.update({
@@ -285,8 +301,26 @@ export class OrderCancellationService {
         remainingQuantity: newRemaining,
         lockedAmount: nextLockedAmount,
         remainingLockedAmount: nextRemainingLocked,
+        ...(insufficientForShortfall
+          ? { status: OrderStatus.CANCEL_PENDING }
+          : {}),
       },
     });
+
+    if (insufficientForShortfall) {
+      await enqueueEngineCommandOutboxEvent(tx, {
+        messageType: 'CancelOrder',
+        tradingPairId: payload.tradingPairId,
+        payload: {
+          tradingPairId: payload.tradingPairId,
+          market: payload.market,
+          orderId: order.id,
+          userId: order.userId,
+          requestedBy: 'SYSTEM',
+          requestedAt: new Date().toISOString(),
+        },
+      });
+    }
 
     this.logger.log(
       `Order ${order.id} amended to price=${newPrice.toString()} qty=${newQuantity.toString()} remaining=${newRemaining.toString()}`,

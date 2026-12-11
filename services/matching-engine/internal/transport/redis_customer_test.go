@@ -255,4 +255,89 @@ func TestFindInFlightEventsReturnsStoredBatchOnDuplicate(t *testing.T) {
 	if len(cached) != len(firstEvents) || cached[0].MessageID != firstEvents[0].MessageID {
 		t.Fatalf("expected identical InFlight events on retry, got %+v vs %+v", cached, firstEvents)
 	}
+
+	// Verify clearInFlightIfMatching only clears matching sequence
+	nonMatchMsg := redis.XMessage{
+		ID: "4001-1",
+		Values: map[string]any{
+			"partitionKey": "pair-1",
+			"commandSeq":   "1",
+		},
+	}
+	c.clearInFlightIfMatching(nonMatchMsg)
+	if len(c.findInFlightEvents(placeMsg)) == 0 {
+		t.Fatalf("expected non-matching clearInFlightIfMatching not to clear InFlight")
+	}
+	c.clearInFlightIfMatching(placeMsg)
+	if len(c.findInFlightEvents(placeMsg)) != 0 {
+		t.Fatalf("expected matching clearInFlightIfMatching to clear InFlight")
+	}
+}
+
+func TestSnapshotRoundTripPreservesInFlightBatch(t *testing.T) {
+	c := New(nil, nil)
+	if _, err := c.executeCommand(redis.XMessage{
+		ID: "5000-0",
+		Values: map[string]any{
+			"messageType":  "OpenMarket",
+			"partitionKey": "pair-1",
+			"commandSeq":   "1",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","stepSize":"0.00001"}`,
+		},
+	}); err != nil {
+		t.Fatalf("open market: %v", err)
+	}
+	placeMsg := redis.XMessage{
+		ID: "5001-0",
+		Values: map[string]any{
+			"messageType":  "PlaceOrder",
+			"partitionKey": "pair-1",
+			"commandSeq":   "2",
+			"payload":      `{"tradingPairId":"pair-1","market":"BTC_USDT","orderId":"bid-snap-inf","userId":"u1","side":"BUY","type":"LIMIT","timeInForce":"GTC","price":"50000","quantity":"1","orderSequence":"1"}`,
+		},
+	}
+	firstEvents, err := c.executeCommand(placeMsg)
+	if err != nil || len(firstEvents) == 0 {
+		t.Fatalf("expected events on first execution, got len=%d err=%v", len(firstEvents), err)
+	}
+
+	raw, err := json.Marshal(c.buildSnapshot("5000-0"))
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	var doc SnapshotDocument
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+
+	restored := New(nil, nil)
+	restored.restoreSnapshot(doc)
+
+	dupEvents, err := restored.executeCommand(placeMsg)
+	if err != nil || dupEvents != nil {
+		t.Fatalf("expected duplicate executeCommand after restore, got len=%d err=%v", len(dupEvents), err)
+	}
+	cached := restored.findInFlightEvents(placeMsg)
+	if len(cached) != len(firstEvents) || cached[0].MessageID != firstEvents[0].MessageID {
+		t.Fatalf("expected InFlight events restored across snapshot, got %+v vs %+v", cached, firstEvents)
+	}
+}
+
+func TestUnackedMsgsIsolatedAcrossPairs(t *testing.T) {
+	c := New(nil, nil)
+	c.markUnacked("10-0", "pair-a")
+	c.markUnacked("20-0", "pair-b")
+
+	c.clearUnacked("20-0")
+	if !c.hasAnyUnackedState() {
+		t.Fatalf("clearing pair-b ack must not clear pair-a unacked state")
+	}
+	if got := c.unackedMsgs["10-0"]; got != "pair-a" {
+		t.Fatalf("expected 10-0 still unacked for pair-a, got %q", got)
+	}
+
+	c.clearUnacked("10-0")
+	if c.hasAnyUnackedState() {
+		t.Fatalf("expected all unacked state cleared after pair-a ack")
+	}
 }

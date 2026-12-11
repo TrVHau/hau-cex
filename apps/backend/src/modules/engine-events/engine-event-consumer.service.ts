@@ -247,6 +247,17 @@ export class EngineEventConsumerService
         );
       }
 
+      if (
+        (messageType === 'OrderAmended' ||
+          messageType === 'AmendOrderRejected' ||
+          messageType === 'OrderCancelled' ||
+          messageType === 'OrderRejected') &&
+        typeof payload.orderId === 'string' &&
+        payload.orderId.length > 0
+      ) {
+        await this.redis.del(`amend:inflight:${payload.orderId}`);
+      }
+
       await this.publishPrivateEngineUpdates(messageType, payload);
     } catch (error) {
       this.logger.error('Failed to post-process market event', error);

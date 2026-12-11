@@ -29,14 +29,15 @@ type Customer struct {
 	lastSnapshotStreamID  string
 	lastAckedStreamID     string
 	commandsSinceSnapshot int
-	hasUnackedState       bool
+	unackedMsgs           map[string]string // stream msg ID -> pair ID
 }
 
 func New(redisClient *redis.Client, pub *publisher.Publisher) *Customer {
 	return &Customer{
-		redis:     redisClient,
-		publisher: pub,
-		engines:   make(map[string]*pair.PairEngine),
+		redis:       redisClient,
+		publisher:   pub,
+		engines:     make(map[string]*pair.PairEngine),
+		unackedMsgs: make(map[string]string),
 	}
 }
 
@@ -74,7 +75,7 @@ func (c *Customer) Run(ctx context.Context) error {
 		if err != nil {
 			// Context cancelled — persist snapshot before exit only when no unpublished command mutation exists
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				if !c.hasUnackedState {
+				if !c.hasAnyUnackedState() {
 					c.saveSnapshot(ctx)
 				}
 				return nil
@@ -90,21 +91,29 @@ func (c *Customer) Run(ctx context.Context) error {
 			batchFailed := false
 			for _, msg := range stream.Messages {
 				if err := c.dispatch(ctx, msg); err != nil {
-					// Keep failed command in PEL and stop advancing the stream batch; retry drainPending first.
+					// Keep failed command in PEL and stop advancing the stream batch; retry drainPending until clear.
 					log.Printf("failed to process msg %s: %v", msg.ID, err)
 					batchFailed = true
 					break
 				}
 			}
 			if batchFailed {
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-time.After(200 * time.Millisecond):
+				for backoff := 200 * time.Millisecond; ; backoff = min(backoff*2, 2*time.Second) {
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-time.After(backoff):
+					}
+					if err := c.drainPending(ctx); err != nil {
+						log.Printf("drainPending retry failed: %v", err)
+						continue
+					}
+					if ctx.Err() != nil {
+						return nil
+					}
+					break
 				}
-				if err := c.drainPending(ctx); err != nil {
-					log.Printf("drainPending retry failed: %v", err)
-				}
+				break
 			}
 		}
 	}
@@ -377,22 +386,53 @@ func (c *Customer) findInFlightEvents(msg redis.XMessage) []message.EventEnvelop
 	return eng.InFlight.Events
 }
 
+func (c *Customer) markUnacked(msgID, pairID string) {
+	if msgID == "" {
+		return
+	}
+	if c.unackedMsgs == nil {
+		c.unackedMsgs = make(map[string]string)
+	}
+	c.unackedMsgs[msgID] = pairID
+}
+
+func (c *Customer) clearUnacked(msgID string) {
+	delete(c.unackedMsgs, msgID)
+}
+
+func (c *Customer) hasAnyUnackedState() bool {
+	return len(c.unackedMsgs) > 0
+}
+
+func (c *Customer) clearInFlightIfMatching(msg redis.XMessage) {
+	pairID, _ := msg.Values["partitionKey"].(string)
+	cmdSeqStr, _ := msg.Values["commandSeq"].(string)
+	cmdSeq, err := strconv.ParseUint(cmdSeqStr, 10, 64)
+	if err != nil || pairID == "" {
+		return
+	}
+	eng, ok := c.engines[pairID]
+	if ok && eng.InFlight != nil && eng.InFlight.CommandSequence == cmdSeq {
+		eng.InFlight = nil
+	}
+}
+
 func (c *Customer) dispatch(
 	ctx context.Context,
 	msg redis.XMessage,
 ) error {
+	pairID, _ := msg.Values["partitionKey"].(string)
 	cmdStart := time.Now()
 	events, err := c.executeCommand(msg)
 	if err != nil {
 		return err
 	}
 	if len(events) > 0 {
-		c.hasUnackedState = true
-	} else if c.hasUnackedState {
+		c.markUnacked(msg.ID, pairID)
+	} else if cached := c.findInFlightEvents(msg); len(cached) > 0 {
 		// Retry of an in-memory committed command whose prior PublishBatch/ACK did not complete
-		if cached := c.findInFlightEvents(msg); len(cached) > 0 {
-			events = cached
-		}
+		events = cached
+		c.markUnacked(msg.ID, pairID)
 	}
 	metrics.Global.ObserveCommandDuration(time.Since(cmdStart))
 
@@ -405,7 +445,7 @@ func (c *Customer) dispatch(
 		if err := c.ack(ioCtx, msg.ID); err != nil {
 			return err
 		}
-		c.hasUnackedState = false
+		c.clearUnacked(msg.ID)
 		return nil
 	}
 
@@ -417,7 +457,8 @@ func (c *Customer) dispatch(
 	if err := c.ack(ioCtx, msg.ID); err != nil {
 		return err
 	}
-	c.hasUnackedState = false
+	c.clearUnacked(msg.ID)
+	c.clearInFlightIfMatching(msg)
 
 	metrics.Global.CommandsTotal.Add(1)
 	for _, ev := range events {
@@ -430,9 +471,11 @@ func (c *Customer) dispatch(
 	}
 	c.updateGauges()
 
-	c.lastAckedStreamID = msg.ID
+	if !c.hasAnyUnackedState() {
+		c.lastAckedStreamID = msg.ID
+	}
 	c.commandsSinceSnapshot++
-	if c.commandsSinceSnapshot >= SnapshotCommandInterval {
+	if c.commandsSinceSnapshot >= SnapshotCommandInterval && !c.hasAnyUnackedState() {
 		c.saveSnapshot(ctx)
 		c.commandsSinceSnapshot = 0
 	}

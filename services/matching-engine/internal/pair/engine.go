@@ -34,6 +34,7 @@ type PairEngine struct {
 	StepSize            fixed.Decimal
 	LastTradePrice      fixed.Decimal
 	StopOrders          []*orderbook.Order
+	triggeringQueue     []*orderbook.Order
 	LastProcessedCmdSeq uint64
 	LastTradeSequence   uint64
 	LastBookSequence    uint64
@@ -41,8 +42,8 @@ type PairEngine struct {
 }
 
 type InFlightBatch struct {
-	CommandSequence uint64
-	Events          []message.EventEnvelope
+	CommandSequence uint64                  `json:"commandSequence"`
+	Events          []message.EventEnvelope `json:"events"`
 }
 
 var (
@@ -222,7 +223,11 @@ func (e *PairEngine) HandlePlaceOco(cmd message.PlaceOcoCommand, cmdSeq uint64) 
 	restedOco := limitIncoming.RemainingQuantity.Cmp(fixed.Zero()) > 0 && result.IncomingRested
 	if restedOco {
 		stopIncoming.RemainingQuantity = limitIncoming.RemainingQuantity
-		stopIncoming.TriggerDirection = e.resolveTriggerDirection(cmd.Side, cmd.StopPrice)
+		refPrice := e.LastTradePrice
+		if n := len(result.Trades); n > 0 {
+			refPrice = result.Trades[n-1].ExecutionPrice
+		}
+		stopIncoming.TriggerDirection = resolveTriggerDirectionAt(cmd.Side, cmd.StopPrice, refPrice)
 		e.StopOrders = append(e.StopOrders, stopIncoming)
 		events = append(events, buildOrderTriggerPending(e, stopIncoming, cmdSeq))
 	}
@@ -520,7 +525,12 @@ func (e *PairEngine) appendMatchEvents(
 }
 
 func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, bookChanged *bool, cmdSeq uint64, matchIdx *int) {
-	var readyQueue []*orderbook.Order
+	prevQueue := e.triggeringQueue
+	e.triggeringQueue = nil
+	defer func() {
+		e.triggeringQueue = prevQueue
+	}()
+
 	evaluatedFirst := false
 	lastEvaluatedPrice := fixed.Zero()
 
@@ -528,13 +538,13 @@ func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, book
 		if !evaluatedFirst || e.LastTradePrice.Cmp(lastEvaluatedPrice) != 0 {
 			evaluatedFirst = true
 			lastEvaluatedPrice = e.LastTradePrice
-			readyQueue = append(readyQueue, e.collectTriggeredStopOrders(e.LastTradePrice)...)
+			e.triggeringQueue = append(e.triggeringQueue, e.collectTriggeredStopOrders(e.LastTradePrice)...)
 		}
-		if len(readyQueue) == 0 {
+		if len(e.triggeringQueue) == 0 {
 			return
 		}
-		stopOrd := readyQueue[0]
-		readyQueue = readyQueue[1:]
+		stopOrd := e.triggeringQueue[0]
+		e.triggeringQueue = e.triggeringQueue[1:]
 
 		// If OCO stop leg triggers, cancel paired resting limit leg first and sync unfilled quantity.
 		if stopOrd.LinkedOrderID != "" {
@@ -578,8 +588,12 @@ func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, book
 }
 
 func (e *PairEngine) resolveTriggerDirection(side orderbook.Side, stopPrice fixed.Decimal) orderbook.TriggerDirection {
-	if e.LastTradePrice.Cmp(fixed.Zero()) > 0 {
-		cmp := stopPrice.Cmp(e.LastTradePrice)
+	return resolveTriggerDirectionAt(side, stopPrice, e.LastTradePrice)
+}
+
+func resolveTriggerDirectionAt(side orderbook.Side, stopPrice, referencePrice fixed.Decimal) orderbook.TriggerDirection {
+	if referencePrice.Cmp(fixed.Zero()) > 0 {
+		cmp := stopPrice.Cmp(referencePrice)
 		if cmp > 0 {
 			return orderbook.TriggerGTE
 		}
@@ -619,6 +633,11 @@ func (e *PairEngine) findStopOrderByLinkedID(linkedID string) *orderbook.Order {
 			return ord
 		}
 	}
+	for _, ord := range e.triggeringQueue {
+		if ord.LinkedOrderID == linkedID {
+			return ord
+		}
+	}
 	return nil
 }
 
@@ -626,6 +645,12 @@ func (e *PairEngine) removeStopOrder(orderID string) *orderbook.Order {
 	for i, ord := range e.StopOrders {
 		if ord.OrderID == orderID {
 			e.StopOrders = slices.Delete(e.StopOrders, i, i+1)
+			return ord
+		}
+	}
+	for i, ord := range e.triggeringQueue {
+		if ord.OrderID == orderID {
+			e.triggeringQueue = slices.Delete(e.triggeringQueue, i, i+1)
 			return ord
 		}
 	}

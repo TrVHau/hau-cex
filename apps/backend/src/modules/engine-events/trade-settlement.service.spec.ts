@@ -1,5 +1,9 @@
 import { OrderSide, OrderStatus, Prisma } from '../../generated/prisma';
-import { PrismaTx, ReferenceType } from '../../common';
+import {
+  InsufficientBalanceException,
+  PrismaTx,
+  ReferenceType,
+} from '../../common';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { OrderCancellationService } from './order-cancellation.service';
 import { TradeSettlementService } from './trade-settlement.service';
@@ -549,6 +553,78 @@ describe('TradeSettlementService & OrderCancellationService (P0-3)', () => {
       data: expect.objectContaining({
         lockedAmount: new Prisma.Decimal('220'),
         remainingLockedAmount: new Prisma.Decimal('220'),
+      }) as unknown,
+    });
+  });
+
+  it('handleOrderAmended schedules SYSTEM CancelOrder instead of throwing on InsufficientBalanceException', async () => {
+    const moveAvailableToLocked = jest
+      .fn()
+      .mockRejectedValue(new InsufficientBalanceException());
+    const orderUpdate = jest.fn().mockResolvedValue({});
+    const outboxCreate = jest.fn().mockResolvedValue({});
+    const tx = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ nextval: 7n }]),
+      order: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          id: 'ord-race-insuff',
+          userId: 'user-1',
+          side: OrderSide.BUY,
+          status: OrderStatus.OPEN,
+          lockedAmount: new Prisma.Decimal('200'),
+          remainingLockedAmount: new Prisma.Decimal('200'),
+          lockedAssetId: 'asset-usdt',
+        }),
+        update: orderUpdate,
+      },
+      wallet: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'w-usdt' }),
+      },
+      outboxEvent: {
+        create: outboxCreate,
+      },
+    } as unknown as PrismaTx;
+
+    const cancellation = new OrderCancellationService({
+      moveAvailableToLocked,
+    } as unknown as WalletBalanceService);
+
+    await expect(
+      cancellation.handleOrderAmended(
+        {
+          orderId: 'ord-race-insuff',
+          tradingPairId: 'pair-1',
+          market: 'BTC_USDT',
+          newPrice: '110',
+          newQuantity: '2',
+          newRemainingQuantity: '2',
+          oldPrice: '100',
+          oldQuantity: '2',
+          preLockedDelta: '0',
+          amendedAt: '2026-12-01T00:00:00.000Z',
+        },
+        tx,
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(orderUpdate).toHaveBeenCalledWith({
+      where: { id: 'ord-race-insuff' },
+      data: expect.objectContaining({
+        status: OrderStatus.CANCEL_PENDING,
+        lockedAmount: new Prisma.Decimal('200'),
+        remainingLockedAmount: new Prisma.Decimal('200'),
+      }) as unknown,
+    });
+    expect(outboxCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        messageType: 'CancelOrder',
+        payload: expect.objectContaining({
+          orderId: 'ord-race-insuff',
+          requestedBy: 'SYSTEM',
+        }) as unknown,
       }) as unknown,
     });
   });
