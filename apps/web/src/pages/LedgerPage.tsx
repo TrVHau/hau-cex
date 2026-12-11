@@ -74,7 +74,9 @@ export function LedgerPage() {
     }
     if (activeTab === 'LOCK') return entry.entryType === 'ORDER_LOCK' || entry.entryType === 'ORDER_UNLOCK';
     if (activeTab === 'TRADE') return entry.entryType === 'TRADE_SETTLEMENT';
-    if (activeTab === 'FEE') return entry.entryType === 'TRADING_FEE';
+    if (activeTab === 'FEE') {
+      return entry.entryType === 'TRADING_FEE' || entry.entryType === 'WITHDRAWAL_FEE';
+    }
     return true;
   });
 
@@ -90,7 +92,9 @@ export function LedgerPage() {
       const amt = new Decimal(entry.amount);
       if (amt.gt(0)) creditEntries += 1;
       if (amt.lt(0)) debitEntries += 1;
-      if (entry.entryType === 'TRADING_FEE') feeEntries += 1;
+      if (entry.entryType === 'TRADING_FEE' || entry.entryType === 'WITHDRAWAL_FEE') {
+        feeEntries += 1;
+      }
 
       if (entry.balanceType === 'AVAILABLE') {
         if (entry.asset === 'USDT') {
@@ -317,7 +321,8 @@ export function LedgerPage() {
                                 ? 'green'
                                 : entry.entryType === 'ORDER_LOCK'
                                 ? 'red'
-                                : entry.entryType === 'TRADING_FEE'
+                                : entry.entryType === 'TRADING_FEE' ||
+                                    entry.entryType === 'WITHDRAWAL_FEE'
                                 ? 'yellow'
                                 : 'blue'
                             }

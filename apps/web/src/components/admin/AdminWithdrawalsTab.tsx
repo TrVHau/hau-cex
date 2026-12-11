@@ -45,6 +45,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
       adminApi.completeWithdrawal(id, txHash),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       onSuccess(t('admin.wdApprovedMsg'));
@@ -57,6 +58,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
       adminApi.rejectWithdrawal(id, reason),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       onSuccess(t('admin.wdRejectedMsg'));

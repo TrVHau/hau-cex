@@ -105,6 +105,7 @@ export const LedgerEntryType = {
   ORDER_UNLOCK: 'ORDER_UNLOCK',
   TRADE_SETTLEMENT: 'TRADE_SETTLEMENT',
   TRADING_FEE: 'TRADING_FEE',
+  WITHDRAWAL_FEE: 'WITHDRAWAL_FEE',
 } as const;
 export type LedgerEntryType =
   (typeof LedgerEntryType)[keyof typeof LedgerEntryType];

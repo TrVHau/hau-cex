@@ -133,7 +133,7 @@ export class AdminWithdrawalsService {
         return { mode: 'ONCHAIN' as const, saved };
       }
 
-      const saved = await completeWithdrawalTx(tx, {
+      const saved = await completeWithdrawalTx(tx, this.walletBalanceService, {
         withdrawalId,
         userId: row.userId,
         txHash: manualTxHash,

@@ -9,4 +9,5 @@ export * from './idempotency.helper';
 export * from './private-event.helper';
 export * from './redis-stream.helper';
 export * from './sequence.helper';
+export * from './treasury.helper';
 export * from './validation.helper';

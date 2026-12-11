@@ -11,6 +11,7 @@ import {
   buildWithdrawalUpdatedPayload,
   enqueuePrivateOutboxEvent,
   enqueueWalletSnapshotById,
+  findOrCreateTreasuryWallet,
   findWalletByAssetIdOrThrow,
   formatDecimal,
   InvalidAmountException,
@@ -19,6 +20,7 @@ import {
 } from '../../common';
 import type { PrismaService } from '../../core/prisma/prisma.service';
 import type { WalletBalanceService } from './wallet-balance.service';
+import { v7 as uuidv7 } from 'uuid';
 
 export type WithdrawalWithAsset = Prisma.WithdrawalGetPayload<{
   include: { asset: { select: { symbol: true } } };
@@ -155,6 +157,7 @@ export async function refundAndCloseWithdrawalTx(
 
 export async function completeWithdrawalTx(
   tx: PrismaTx,
+  walletBalanceService: WalletBalanceService,
   params: {
     withdrawalId: string;
     userId: string;
@@ -176,6 +179,18 @@ export async function completeWithdrawalTx(
       asset: { select: { symbol: true, contractAddress: true } },
     },
   });
+
+  if (saved.fee.greaterThan(0)) {
+    const treasuryWallet = await findOrCreateTreasuryWallet(tx, saved.assetId);
+    await walletBalanceService.creditAvailable(tx, {
+      walletId: treasuryWallet.id,
+      amount: saved.fee,
+      entryType: LedgerEntryType.WITHDRAWAL_FEE,
+      referenceType: ReferenceType.WITHDRAWAL,
+      referenceId: saved.id,
+      operationId: uuidv7(),
+    });
+  }
 
   await tx.notification.create({
     data: {

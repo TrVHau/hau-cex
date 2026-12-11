@@ -2,7 +2,11 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { OrderStatus, Prisma } from '../../generated/prisma';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { TradeCreatedPayload } from './types';
-import { PrismaTx, ReferenceType } from '../../common';
+import {
+  findOrCreateTreasuryWallet,
+  PrismaTx,
+  ReferenceType,
+} from '../../common';
 import { LedgerEntryType } from '../../generated/prisma';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -390,11 +394,6 @@ export class TradeSettlementService implements OnModuleInit {
 
   private async findOrCreateTreasuryWallet(tx: PrismaTx, assetId: string) {
     // BUG-06 fix: use pre-validated this.treasuryUserId (set in constructor)
-    return tx.wallet.upsert({
-      where: { userId_assetId: { userId: this.treasuryUserId, assetId } },
-      create: { userId: this.treasuryUserId, assetId },
-      update: {},
-      select: { id: true },
-    });
+    return findOrCreateTreasuryWallet(tx, assetId, this.treasuryUserId);
   }
 }

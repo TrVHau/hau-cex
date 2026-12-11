@@ -253,13 +253,22 @@ export class WithdrawalRelayerService {
     txHash: string | null,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      const row = await tx.withdrawal.findUnique({
-        where: { id: withdrawalId },
-        select: { userId: true, status: true },
-      });
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          userId: string;
+          status: WithdrawalStatus;
+        }>
+      >`
+        SELECT id, user_id as "userId", status
+        FROM withdrawals
+        WHERE id = ${withdrawalId}::uuid
+        FOR UPDATE
+      `;
+      const row = rows[0];
       if (!row || row.status !== WithdrawalStatus.PROCESSING) return;
 
-      await completeWithdrawalTx(tx, {
+      await completeWithdrawalTx(tx, this.walletBalanceService, {
         withdrawalId,
         userId: row.userId,
         txHash,
