@@ -82,10 +82,16 @@ func (e *PairEngine) commitEvents(cmdSeq uint64, events ...message.EventEnvelope
 }
 
 func (e *PairEngine) HandleOpenMarket(cmd message.OpenMarketCommand, cmdSeq uint64) []message.EventEnvelope {
-	if e.LastProcessedCmdSeq > 0 {
-		if errEvents, ok := e.checkSeq(cmdSeq); !ok {
-			return errEvents
-		}
+	if errEvents, ok := e.checkSeq(cmdSeq); !ok {
+		return errEvents
+	}
+	if e.State == StateFailed {
+		return e.commitEvents(cmdSeq, buildEngineFailed(
+			e,
+			cmdSeq,
+			"ENGINE_IN_FAILED_STATE",
+			"Cannot open market while engine is in FAILED state",
+		))
 	}
 
 	if e.Book == nil {
@@ -352,27 +358,29 @@ func (e *PairEngine) HandleCancelOrder(cmd message.CancelOrderCommand, cmdSeq ui
 		return e.commitEvents(cmdSeq, buildCancelOrderRejected(e, cmd, cmdSeq, "MARKET_NOT_READY"))
 	}
 
-	if order, ok := e.Book.ActiveOrders[cmd.OrderID]; ok {
-		cancelledQty := order.RemainingQuantity
-		e.Book.RemoveOrder(cmd.OrderID)
-		e.LastBookSequence++
+	if e.Book != nil {
+		if order, ok := e.Book.ActiveOrders[cmd.OrderID]; ok {
+			cancelledQty := order.RemainingQuantity
+			e.Book.RemoveOrder(cmd.OrderID)
+			e.LastBookSequence++
 
-		events := []message.EventEnvelope{
-			buildOrderCancelled(e, cmd, cmdSeq, cancelledQty),
-		}
-		if order.LinkedOrderID != "" {
-			if linkedStop := e.removeStopOrder(order.LinkedOrderID); linkedStop != nil {
-				events = append(events, buildOrderCancelledByID(
-					e,
-					linkedStop.OrderID,
-					cmdSeq,
-					linkedStop.RemainingQuantity,
-					"OCO_CANCELLED",
-				))
+			events := []message.EventEnvelope{
+				buildOrderCancelled(e, cmd, cmdSeq, cancelledQty),
 			}
+			if order.LinkedOrderID != "" {
+				if linkedStop := e.removeStopOrder(order.LinkedOrderID); linkedStop != nil {
+					events = append(events, buildOrderCancelledByID(
+						e,
+						linkedStop.OrderID,
+						cmdSeq,
+						linkedStop.RemainingQuantity,
+						"OCO_CANCELLED",
+					))
+				}
+			}
+			events = append(events, buildOrderBookChanged(e, cmdSeq))
+			return e.commitEvents(cmdSeq, events...)
 		}
-		events = append(events, buildOrderBookChanged(e, cmdSeq))
-		return e.commitEvents(cmdSeq, events...)
 	}
 
 	if stopOrd := e.removeStopOrder(cmd.OrderID); stopOrd != nil {
@@ -380,7 +388,7 @@ func (e *PairEngine) HandleCancelOrder(cmd message.CancelOrderCommand, cmdSeq ui
 		bookChanged := false
 
 		// Cancel paired limit leg first so shared pool lock unlocks in DB before closing stop leg.
-		if stopOrd.LinkedOrderID != "" {
+		if stopOrd.LinkedOrderID != "" && e.Book != nil {
 			if linkedLimit, ok := e.Book.ActiveOrders[stopOrd.LinkedOrderID]; ok {
 				linkedRem := linkedLimit.RemainingQuantity
 				e.Book.RemoveOrder(linkedLimit.OrderID)
@@ -409,6 +417,14 @@ func (e *PairEngine) HandleCancelOrder(cmd message.CancelOrderCommand, cmdSeq ui
 func (e *PairEngine) HandleSuspendMarket(cmd message.SuspendMarketCommand, cmdSeq uint64) []message.EventEnvelope {
 	if errEvents, ok := e.checkSeq(cmdSeq); !ok {
 		return errEvents
+	}
+	if e.State == StateFailed {
+		return e.commitEvents(cmdSeq, buildEngineFailed(
+			e,
+			cmdSeq,
+			"ENGINE_IN_FAILED_STATE",
+			"Cannot suspend market while engine is in FAILED state",
+		))
 	}
 
 	e.State = StateSuspended
@@ -553,7 +569,7 @@ func (e *PairEngine) cascadeTriggeredStops(events *[]message.EventEnvelope, book
 		e.triggeringQueue = e.triggeringQueue[1:]
 
 		// If OCO stop leg triggers, cancel paired resting limit leg first and sync unfilled quantity.
-		if stopOrd.LinkedOrderID != "" {
+		if stopOrd.LinkedOrderID != "" && e.Book != nil {
 			if linkedLimit, ok := e.Book.ActiveOrders[stopOrd.LinkedOrderID]; ok {
 				stopOrd.RemainingQuantity = linkedLimit.RemainingQuantity
 				e.Book.RemoveOrder(linkedLimit.OrderID)

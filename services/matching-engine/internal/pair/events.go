@@ -1,6 +1,7 @@
 package pair
 
 import (
+	"encoding/json"
 	"strconv"
 	"time"
 
@@ -383,4 +384,61 @@ func bookLevels(book orderbook.SideBook, descending bool) [][3]string {
 		}
 	}
 	return levels
+}
+
+// BuildSequenceGapRejectionEvents creates compensating rejection events for order/amend/cancel
+// commands aborted due to COMMAND_SEQUENCE_GAP so database locks are released cleanly.
+func BuildSequenceGapRejectionEvents(
+	e *PairEngine,
+	msgType string,
+	payloadJSON []byte,
+	cmdSeq uint64,
+) ([]message.EventEnvelope, error) {
+	if e == nil {
+		return nil, nil
+	}
+	switch msgType {
+	case "PlaceOrder":
+		var cmd message.PlaceOrderCommand
+		if err := json.Unmarshal(payloadJSON, &cmd); err != nil {
+			return nil, err
+		}
+		if cmd.OrderID == "" {
+			return nil, nil
+		}
+		return []message.EventEnvelope{buildOrderRejectedByID(e, cmd.OrderID, cmdSeq, "COMMAND_SEQUENCE_GAP")}, nil
+	case "PlaceOco":
+		var cmd message.PlaceOcoCommand
+		if err := json.Unmarshal(payloadJSON, &cmd); err != nil {
+			return nil, err
+		}
+		events := make([]message.EventEnvelope, 0, 2)
+		if cmd.LimitOrderID != "" {
+			events = append(events, buildOrderRejectedByID(e, cmd.LimitOrderID, cmdSeq, "COMMAND_SEQUENCE_GAP"))
+		}
+		if cmd.StopOrderID != "" {
+			events = append(events, buildOrderRejectedByID(e, cmd.StopOrderID, cmdSeq, "COMMAND_SEQUENCE_GAP"))
+		}
+		return events, nil
+	case "AmendOrder":
+		var cmd message.AmendOrderCommand
+		if err := json.Unmarshal(payloadJSON, &cmd); err != nil {
+			return nil, err
+		}
+		if cmd.OrderID == "" {
+			return nil, nil
+		}
+		return []message.EventEnvelope{buildAmendOrderRejected(e, cmd, cmdSeq, "COMMAND_SEQUENCE_GAP")}, nil
+	case "CancelOrder":
+		var cmd message.CancelOrderCommand
+		if err := json.Unmarshal(payloadJSON, &cmd); err != nil {
+			return nil, err
+		}
+		if cmd.OrderID == "" {
+			return nil, nil
+		}
+		return []message.EventEnvelope{buildCancelOrderRejected(e, cmd, cmdSeq, "COMMAND_SEQUENCE_GAP")}, nil
+	default:
+		return nil, nil
+	}
 }

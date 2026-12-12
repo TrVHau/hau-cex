@@ -643,3 +643,102 @@ func TestMarketRejectsUnsupportedTimeInForce(t *testing.T) {
 	}
 }
 
+func TestOpenMarketValidatesInitialSequenceZeroAndGap(t *testing.T) {
+	engZero := &PairEngine{
+		PairID: "pair-seq-0",
+		Market: "BTC_USDT",
+		State:  StateRecovering,
+	}
+	zeroEvents := engZero.HandleOpenMarket(message.OpenMarketCommand{
+		TradingPairID: "pair-seq-0",
+		Market:        "BTC_USDT",
+	}, 0)
+	if zeroEvents != nil || engZero.State != StateRecovering {
+		t.Fatalf("expected cmdSeq=0 ignored and StateRecovering preserved, got events=%+v state=%s", zeroEvents, engZero.State)
+	}
+
+	engGap := &PairEngine{
+		PairID: "pair-seq-gap",
+		Market: "BTC_USDT",
+		State:  StateRecovering,
+	}
+	gapEvents := engGap.HandleOpenMarket(message.OpenMarketCommand{
+		TradingPairID: "pair-seq-gap",
+		Market:        "BTC_USDT",
+	}, 2)
+	if len(gapEvents) != 1 || gapEvents[0].MessageType != "EngineFailed" {
+		t.Fatalf("expected EngineFailed on initial OpenMarket gap, got %+v", gapEvents)
+	}
+	if gapEvents[0].Payload.(EngineFailedPayload).FailureCode != "COMMAND_SEQUENCE_GAP" {
+		t.Fatalf("expected COMMAND_SEQUENCE_GAP, got %+v", gapEvents[0].Payload)
+	}
+	if engGap.State != StateFailed {
+		t.Fatalf("expected StateFailed after initial gap, got %s", engGap.State)
+	}
+}
+
+func TestOpenAndSuspendMarketRejectWhenStateFailed(t *testing.T) {
+	eng := &PairEngine{
+		PairID:              "pair-failed",
+		Market:              "BTC_USDT",
+		State:               StateFailed,
+		LastProcessedCmdSeq: 1,
+	}
+
+	openFailed := eng.HandleOpenMarket(message.OpenMarketCommand{
+		TradingPairID: "pair-failed",
+		Market:        "BTC_USDT",
+	}, 2)
+	if len(openFailed) != 1 || openFailed[0].MessageType != "EngineFailed" {
+		t.Fatalf("expected EngineFailed on OpenMarket while StateFailed, got %+v", openFailed)
+	}
+	if openFailed[0].Payload.(EngineFailedPayload).FailureCode != "ENGINE_IN_FAILED_STATE" || eng.State != StateFailed {
+		t.Fatalf("expected ENGINE_IN_FAILED_STATE and StateFailed preserved, got %+v state=%s", openFailed[0].Payload, eng.State)
+	}
+
+	suspendFailed := eng.HandleSuspendMarket(message.SuspendMarketCommand{
+		TradingPairID: "pair-failed",
+		Market:        "BTC_USDT",
+		Reason:        "ops pause",
+	}, 3)
+	if len(suspendFailed) != 1 || suspendFailed[0].MessageType != "EngineFailed" {
+		t.Fatalf("expected EngineFailed on SuspendMarket while StateFailed, got %+v", suspendFailed)
+	}
+	if suspendFailed[0].Payload.(EngineFailedPayload).FailureCode != "ENGINE_IN_FAILED_STATE" || eng.State != StateFailed {
+		t.Fatalf("expected ENGINE_IN_FAILED_STATE and StateFailed preserved on suspend, got %+v state=%s", suspendFailed[0].Payload, eng.State)
+	}
+}
+
+func TestCancelOrderDoesNotPanicWhenSuspendedBeforeOpen(t *testing.T) {
+	eng := &PairEngine{
+		PairID: "pair-nil-book",
+		Market: "BTC_USDT",
+		State:  StateRecovering,
+	}
+
+	suspendEvents := eng.HandleSuspendMarket(message.SuspendMarketCommand{
+		TradingPairID: "pair-nil-book",
+		Market:        "BTC_USDT",
+		Reason:        "maintenance before open",
+	}, 1)
+	if len(suspendEvents) != 1 || suspendEvents[0].MessageType != "MarketSuspended" {
+		t.Fatalf("expected MarketSuspended event, got %+v", suspendEvents)
+	}
+	if eng.Book != nil {
+		t.Fatalf("precondition failed: expected Book to be nil before OpenMarket")
+	}
+
+	cancelEvents := eng.HandleCancelOrder(message.CancelOrderCommand{
+		TradingPairID: "pair-nil-book",
+		Market:        "BTC_USDT",
+		OrderID:       "missing-ord",
+		UserID:        "u1",
+	}, 2)
+	if len(cancelEvents) != 1 || cancelEvents[0].MessageType != "CancelOrderRejected" {
+		t.Fatalf("expected CancelOrderRejected without panic, got %+v", cancelEvents)
+	}
+	if cancelEvents[0].Payload.(CancelOrderRejectedPayload).ReasonCode != "ORDER_NOT_FOUND" {
+		t.Fatalf("expected ORDER_NOT_FOUND reason, got %+v", cancelEvents[0].Payload)
+	}
+}
+

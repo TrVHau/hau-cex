@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	EngineCommandsStream = "stream:engine:commands"
-	CommandGroup         = "matching-engine-v1"
-	CustomerName         = "engine-1"
+	EngineCommandsStream    = "stream:engine:commands"
+	EngineCommandsDLQStream = "stream:engine:commands:dlq"
+	CommandGroup            = "matching-engine-v1"
+	CustomerName            = "engine-1"
 )
 
 type Customer struct {
@@ -29,15 +30,17 @@ type Customer struct {
 	lastSnapshotStreamID  string
 	lastAckedStreamID     string
 	commandsSinceSnapshot int
-	unackedMsgs           map[string]string // stream msg ID -> pair ID
+	unackedMsgs           map[string]string                // stream msg ID -> pair ID
+	unackedGapEvents      map[string][]message.EventEnvelope // cached gap + rejection batch until DLQ+ACK
 }
 
 func New(redisClient *redis.Client, pub *publisher.Publisher) *Customer {
 	return &Customer{
-		redis:       redisClient,
-		publisher:   pub,
-		engines:     make(map[string]*pair.PairEngine),
-		unackedMsgs: make(map[string]string),
+		redis:            redisClient,
+		publisher:        pub,
+		engines:          make(map[string]*pair.PairEngine),
+		unackedMsgs:      make(map[string]string),
+		unackedGapEvents: make(map[string][]message.EventEnvelope),
 	}
 }
 
@@ -417,6 +420,70 @@ func (c *Customer) clearInFlightIfMatching(msg redis.XMessage) {
 	}
 }
 
+func extractSequenceGapFailure(events []message.EventEnvelope) (string, string, bool) {
+	for _, ev := range events {
+		if ev.MessageType != "EngineFailed" {
+			continue
+		}
+		if p, ok := ev.Payload.(pair.EngineFailedPayload); ok && p.FailureCode == "COMMAND_SEQUENCE_GAP" {
+			return p.FailureCode, p.FailureMessage, true
+		}
+	}
+	return "", "", false
+}
+
+func (c *Customer) prepareEventsForDispatch(
+	msg redis.XMessage,
+	events []message.EventEnvelope,
+) ([]message.EventEnvelope, bool, string, string) {
+	failureCode, failureMsg, isSeqGap := extractSequenceGapFailure(events)
+	if !isSeqGap {
+		return events, false, "", ""
+	}
+	if cached, ok := c.unackedGapEvents[msg.ID]; ok && len(cached) > 0 {
+		return cached, true, failureCode, failureMsg
+	}
+
+	pairID, _ := msg.Values["partitionKey"].(string)
+	msgType, _ := msg.Values["messageType"].(string)
+	payloadStr, _ := msg.Values["payload"].(string)
+	cmdSeqStr, _ := msg.Values["commandSeq"].(string)
+	cmdSeq, _ := strconv.ParseUint(cmdSeqStr, 10, 64)
+
+	eng := c.engines[pairID]
+	compEvents, err := pair.BuildSequenceGapRejectionEvents(eng, msgType, []byte(payloadStr), cmdSeq)
+	if err != nil {
+		log.Printf("warning: failed to build sequence-gap compensation for msg %s (%s): %v", msg.ID, msgType, err)
+	}
+	combined := append(events, compEvents...)
+	if c.unackedGapEvents == nil {
+		c.unackedGapEvents = make(map[string][]message.EventEnvelope)
+	}
+	c.unackedGapEvents[msg.ID] = combined
+	return combined, true, failureCode, failureMsg
+}
+
+func (c *Customer) quarantineGapCommand(
+	ctx context.Context,
+	msg redis.XMessage,
+	failureCode string,
+	failureMessage string,
+) error {
+	return c.redis.XAdd(ctx, &redis.XAddArgs{
+		Stream: EngineCommandsDLQStream,
+		Values: map[string]any{
+			"streamMsgId":    msg.ID,
+			"messageType":    msg.Values["messageType"],
+			"partitionKey":   msg.Values["partitionKey"],
+			"commandSeq":     msg.Values["commandSeq"],
+			"payload":        msg.Values["payload"],
+			"failureCode":    failureCode,
+			"failureMessage": failureMessage,
+			"quarantinedAt":  time.Now().UTC().Format(time.RFC3339Nano),
+		},
+	}).Err()
+}
+
 func (c *Customer) dispatch(
 	ctx context.Context,
 	msg redis.XMessage,
@@ -427,7 +494,10 @@ func (c *Customer) dispatch(
 	if err != nil {
 		return err
 	}
+	var isSeqGap bool
+	var gapCode, gapMsg string
 	if len(events) > 0 {
+		events, isSeqGap, gapCode, gapMsg = c.prepareEventsForDispatch(msg, events)
 		c.markUnacked(msg.ID, pairID)
 	} else if cached := c.findInFlightEvents(msg); len(cached) > 0 {
 		// Retry of an in-memory committed command whose prior PublishBatch/ACK did not complete
@@ -449,14 +519,28 @@ func (c *Customer) dispatch(
 		return nil
 	}
 
-	// Publish events — ACK only after successful publish
+	// Publish events (including gap compensation rejections) before quarantining/ACKing
 	if err := c.publisher.PublishBatch(ioCtx, events); err != nil {
 		return fmt.Errorf("publish events: %w", err)
+	}
+
+	if isSeqGap {
+		if err := c.quarantineGapCommand(ioCtx, msg, gapCode, gapMsg); err != nil {
+			return fmt.Errorf("quarantine gap command: %w", err)
+		}
+		log.Printf(
+			"quarantined msg %s (pair=%s) to %s after emitting %s and lock compensation",
+			msg.ID,
+			pairID,
+			EngineCommandsDLQStream,
+			gapCode,
+		)
 	}
 
 	if err := c.ack(ioCtx, msg.ID); err != nil {
 		return err
 	}
+	delete(c.unackedGapEvents, msg.ID)
 	c.clearUnacked(msg.ID)
 	c.clearInFlightIfMatching(msg)
 
