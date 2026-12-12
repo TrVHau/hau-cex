@@ -8,12 +8,12 @@ import { OpenMarketBootstrapService } from './modules/engine/open-market.bootstr
 import { EngineEventsModule } from './modules/engine-events/engine-events.module';
 import { DepositsModule } from './modules/deposits/deposits.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
-import { NotificationDispatcherConsumer } from './modules/notifications/notification-dispatcher.consumer';
+import { NotificationDispatcherConsumer } from './modules/notifications/consumers/notification-dispatcher.consumer';
 import { WalletsModule } from './modules/wallets/wallets.module';
-import { BlockchainListenerWorker } from './workers/blockchain-listener.worker';
-import { BlockchainDepositConsumer } from './workers/blockchain-deposit.consumer';
-import { DepositConfirmationWorker } from './workers/deposit-confirmation.worker';
-import { WithdrawalExecutorWorker } from './workers/withdrawal-executor.worker';
+import { BlockchainListenerWorker } from './workers/deposits/blockchain-listener.worker';
+import { BlockchainDepositConsumer } from './workers/deposits/blockchain-deposit.consumer';
+import { DepositConfirmationWorker } from './workers/deposits/deposit-confirmation.worker';
+import { WithdrawalExecutorWorker } from './workers/withdrawals/withdrawal-executor.worker';
 
 @Module({
   imports: [

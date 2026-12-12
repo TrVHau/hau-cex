@@ -8,7 +8,7 @@ import {
   formatDecimal,
   ReferenceType,
 } from '../../common';
-import { WalletBalanceService } from '../wallets/wallet-balance.service';
+import { WalletBalanceService } from '../wallets/services/wallet-balance.service';
 
 const CONSUMER_NAME = 'deposit-credit-v1';
 

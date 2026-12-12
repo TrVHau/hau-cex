@@ -13,7 +13,7 @@ import {
   extractBearerToken,
   type AuthenticatedUser,
 } from '../../../common';
-import { AuthApiKeysService } from '../auth-api-keys.service';
+import { AuthApiKeysService } from '../services/auth-api-keys.service';
 
 @Injectable()
 export class JwtOrApiKeyGuard extends AuthGuard('jwt-access') {

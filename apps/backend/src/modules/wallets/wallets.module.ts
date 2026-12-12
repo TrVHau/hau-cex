@@ -1,14 +1,14 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
-import { LedgerController } from './ledger.controller';
-import { WalletsController } from './wallets.controller';
-import { WalletWithdrawalsController } from './wallet-withdrawals.controller';
-import { WalletTransfersController } from './wallet-transfers.controller';
-import { WalletsService } from './wallets.service';
-import { WalletBalanceService } from './wallet-balance.service';
-import { WalletWithdrawalsService } from './wallet-withdrawals.service';
-import { WalletTransfersService } from './wallet-transfers.service';
-import { WithdrawalRelayerService } from './withdrawal-relayer.service';
+import { LedgerController } from './controllers/ledger.controller';
+import { WalletTransfersController } from './controllers/wallet-transfers.controller';
+import { WalletWithdrawalsController } from './controllers/wallet-withdrawals.controller';
+import { WalletsController } from './controllers/wallets.controller';
+import { WalletBalanceService } from './services/wallet-balance.service';
+import { WalletTransfersService } from './services/wallet-transfers.service';
+import { WalletWithdrawalsService } from './services/wallet-withdrawals.service';
+import { WalletsService } from './services/wallets.service';
+import { WithdrawalRelayerService } from './services/withdrawal-relayer.service';
 
 @Module({
   imports: [AuthModule],

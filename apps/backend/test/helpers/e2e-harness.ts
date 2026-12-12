@@ -9,7 +9,7 @@ import { configureApiApp } from '../../src/app.setup';
 import { ORDERBOOK_CACHE_PREFIX } from '../../src/common';
 import { PrismaService } from '../../src/core/prisma/prisma.service';
 import { LedgerBalanceType, LedgerEntryType } from '../../src/generated/prisma';
-import { RedisIoAdapter } from '../../src/modules/market/redis-io.adapter';
+import { RedisIoAdapter } from '../../src/modules/market/gateways/redis-io.adapter';
 
 export interface TokenPair {
   accessToken: string;

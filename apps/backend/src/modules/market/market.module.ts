@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
-import { MarketController } from './market.controller';
-import { MarketService } from './market.service';
-import { MarketOrderbookService } from './market-orderbook.service';
-import { MarketKlinesService } from './market-klines.service';
-import { MarketGateway } from './market.gateway';
-import { MarketEventsConsumerService } from './market-events-consumer.service';
+import { MarketEventsConsumerService } from './consumers/market-events-consumer.service';
+import { MarketController } from './controllers/market.controller';
+import { MarketGateway } from './gateways/market.gateway';
+import { MarketKlinesService } from './services/market-klines.service';
+import { MarketOrderbookService } from './services/market-orderbook.service';
+import { MarketStatsService } from './services/market-stats.service';
+import { MarketService } from './services/market.service';
 
 @Module({
   imports: [AuthModule],
@@ -13,6 +14,7 @@ import { MarketEventsConsumerService } from './market-events-consumer.service';
   providers: [
     MarketGateway,
     MarketService,
+    MarketStatsService,
     MarketOrderbookService,
     MarketKlinesService,
     MarketEventsConsumerService,

@@ -11,7 +11,7 @@ import {
   PASSWORD_MIN_LENGTH,
   STRONG_PASSWORD_MESSAGE,
   STRONG_PASSWORD_REGEX,
-} from '../password-policy';
+} from '../helpers/password-policy';
 
 export class RegisterDto {
   @IsEmail()

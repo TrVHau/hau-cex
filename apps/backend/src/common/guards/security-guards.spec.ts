@@ -10,7 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Redis } from 'ioredis';
 import { ApiKeyPermission, UserRole } from '../../generated/prisma';
 import { RedisRateLimitGuard } from './redis-rate-limit.guard';
-import { AuthApiKeysService } from '../../modules/auth/auth-api-keys.service';
+import { AuthApiKeysService } from '../../modules/auth/services/auth-api-keys.service';
 import { JwtOrApiKeyGuard } from '../../modules/auth/guards/jwt-or-api-key.guard';
 
 jest.mock('uuid', () => ({

@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { configureApiApp } from './app.setup';
 import { corsOriginValidator, StructuredLoggerService } from './common';
-import { RedisIoAdapter } from './modules/market/redis-io.adapter';
+import { RedisIoAdapter } from './modules/market/gateways/redis-io.adapter';
 
 async function bootstrap(): Promise<void> {
   const logger = new StructuredLoggerService({ service: 'api' });
