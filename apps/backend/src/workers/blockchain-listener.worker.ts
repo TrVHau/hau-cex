@@ -146,6 +146,7 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
       }
 
       let hadFailure = false;
+      const blockTimes = new Map<number, Date>();
       for (const evt of events) {
         if (!('args' in evt) || evt.removed) continue;
         const [accountReference, depositor, token, amount] =
@@ -161,6 +162,7 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
             blockNumber: evt.blockNumber,
             blockHash: evt.blockHash,
           },
+          blockTimes,
         );
         if (!ok) hadFailure = true;
       }
@@ -191,6 +193,26 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
     this.seenEvents.add(dedupKey);
   }
 
+  private async resolveBlockTimestamp(
+    blockNumber: number,
+    blockTimes?: Map<number, Date>,
+  ): Promise<Date> {
+    const cached = blockTimes?.get(blockNumber);
+    if (cached) return cached;
+
+    if (typeof this.provider?.getBlock === 'function') {
+      const block = await this.provider.getBlock(blockNumber);
+      if (!block) {
+        throw new Error(`Block ${blockNumber} not found on RPC provider`);
+      }
+      const blockDate = new Date(Number(block.timestamp) * 1000);
+      blockTimes?.set(blockNumber, blockDate);
+      return blockDate;
+    }
+
+    return new Date();
+  }
+
   private async processDepositedEvent(
     accountReference: string,
     depositor: string,
@@ -202,6 +224,7 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
       blockNumber: number;
       blockHash: string;
     },
+    blockTimes?: Map<number, Date>,
   ): Promise<boolean> {
     if (!this.running || amount <= 0n) return true;
     const dedupKey = this.getDedupKey(
@@ -236,8 +259,14 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
         this.markSeen(dedupKey);
         return true;
       }
-      if (new Date() > deposit.expiresAt) {
-        this.logger.warn(`Deposit ${deposit.id} has expired, marking EXPIRED`);
+      const blockTimestamp = await this.resolveBlockTimestamp(
+        eventMeta.blockNumber,
+        blockTimes,
+      );
+      if (blockTimestamp > deposit.expiresAt) {
+        this.logger.warn(
+          `Deposit ${deposit.id} has expired at block ${eventMeta.blockNumber} (${blockTimestamp.toISOString()} > ${deposit.expiresAt.toISOString()}), marking EXPIRED`,
+        );
         await this.prisma.deposit.update({
           where: { id: deposit.id },
           data: { status: 'EXPIRED' },

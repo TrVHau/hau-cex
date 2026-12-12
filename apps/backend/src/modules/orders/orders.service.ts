@@ -87,6 +87,18 @@ export class OrdersService {
     return qty;
   }
 
+  private async findLatestTradePrice(
+    tx: PrismaTx,
+    tradingPairId: string,
+  ): Promise<Prisma.Decimal | null> {
+    const lastTrade = await tx.trade?.findFirst?.({
+      where: { tradingPairId, settledAt: { not: null } },
+      orderBy: { matchedAt: 'desc' },
+      select: { executionPrice: true },
+    });
+    return lastTrade?.executionPrice ?? null;
+  }
+
   private async computeQuoteBudgetOrderSizing(
     tx: PrismaTx,
     pair: {
@@ -118,12 +130,7 @@ export class OrdersService {
       overrideRefPrice ??
       (asks.length > 0 ? new Prisma.Decimal(asks[0][0]) : null);
     if (!refPrice) {
-      const lastTrade = await tx.trade.findFirst({
-        where: { tradingPairId: pair.id, settledAt: { not: null } },
-        orderBy: { matchedAt: 'desc' },
-        select: { executionPrice: true },
-      });
-      refPrice = lastTrade?.executionPrice ?? null;
+      refPrice = await this.findLatestTradePrice(tx, pair.id);
     }
     if (!refPrice || refPrice.lte(0)) {
       throw new ValidationException(
@@ -347,6 +354,20 @@ export class OrdersService {
             const validQty = this.validateQuantityConstraints(rawQty, pair);
             if (limitPrice) {
               this.validateLimitConstraints(limitPrice, validQty, pair);
+            } else {
+              const refSellPrice =
+                activationPrice ??
+                (cachedBook?.bids?.length
+                  ? new Prisma.Decimal(cachedBook.bids[0][0])
+                  : await this.findLatestTradePrice(tx, pair.id));
+              if (
+                refSellPrice &&
+                validQty.mul(refSellPrice).lt(pair.minNotional)
+              ) {
+                throw new ValidationException(
+                  `Estimated order notional must be at least min notional (${pair.minNotional.toString()})`,
+                );
+              }
             }
             quantity = validQty;
             lockedAmount = validQty;
@@ -433,12 +454,7 @@ export class OrdersService {
               }
 
               if (!worstSeenAsk) {
-                const lastTrade = await tx.trade.findFirst({
-                  where: { tradingPairId: pair.id, settledAt: { not: null } },
-                  orderBy: { matchedAt: 'desc' },
-                  select: { executionPrice: true },
-                });
-                worstSeenAsk = lastTrade?.executionPrice ?? null;
+                worstSeenAsk = await this.findLatestTradePrice(tx, pair.id);
               }
 
               if (!worstSeenAsk || worstSeenAsk.lte(0)) {
@@ -487,13 +503,17 @@ export class OrdersService {
                   `No buy liquidity available in ${pair.symbol} orderbook`,
                 );
               }
-              if (bids.length > 0) {
-                const bestBid = new Prisma.Decimal(bids[0][0]);
-                if (quantity.mul(bestBid).lt(pair.minNotional)) {
-                  throw new ValidationException(
-                    `Estimated notional must be at least min notional (${pair.minNotional.toString()})`,
-                  );
-                }
+              const refBidPrice =
+                bids.length > 0
+                  ? new Prisma.Decimal(bids[0][0])
+                  : await this.findLatestTradePrice(tx, pair.id);
+              if (
+                refBidPrice &&
+                quantity.mul(refBidPrice).lt(pair.minNotional)
+              ) {
+                throw new ValidationException(
+                  `Estimated notional must be at least min notional (${pair.minNotional.toString()})`,
+                );
               }
               lockedAmount = quantity;
             }
@@ -514,7 +534,7 @@ export class OrdersService {
           dto.side.toString(),
           dto.type.toString(),
           limitPrice,
-          rawQty ?? quantity,
+          rawQty,
           rawQuoteAmount,
           timeInForce,
           stopPrice,

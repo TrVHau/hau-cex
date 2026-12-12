@@ -61,6 +61,27 @@ export class AdminMarketsService {
     return pairs.map((p) => this.toMarketItem(p));
   }
 
+  private validateMarketFeeAndNotional(params: {
+    minNotional: Prisma.Decimal;
+    makerFeeRate: Prisma.Decimal;
+    takerFeeRate: Prisma.Decimal;
+  }): void {
+    const { minNotional, makerFeeRate, takerFeeRate } = params;
+    if (minNotional.lt(0)) {
+      throw new BadRequestException('minNotional must be non-negative');
+    }
+    if (
+      makerFeeRate.lt(0) ||
+      takerFeeRate.lt(0) ||
+      makerFeeRate.gt('0.1') ||
+      takerFeeRate.gt('0.1')
+    ) {
+      throw new BadRequestException(
+        'Fee rates must be between 0 and 10% (0.1)',
+      );
+    }
+  }
+
   /** Niêm yết cặp giao dịch mới + tạo Postgres sequence + gửi OpenMarket tới Matching Engine */
   async createMarket(
     dto: CreateMarketDto,
@@ -86,9 +107,11 @@ export class AdminMarketsService {
         'tickSize, stepSize, and minQuantity must be greater than zero',
       );
     }
-    if (makerFeeRate.gt('0.1') || takerFeeRate.gt('0.1')) {
-      throw new BadRequestException('Fee rate cannot exceed 10% (0.1)');
-    }
+    this.validateMarketFeeAndNotional({
+      minNotional,
+      makerFeeRate,
+      takerFeeRate,
+    });
 
     const created = await this.prisma.$transaction(
       async (tx) => {
@@ -210,23 +233,28 @@ export class AdminMarketsService {
         }
         data.minQuantity = minQ;
       }
+      let nextMinNotional = existing.minNotional;
+      let nextMakerFee = existing.makerFeeRate;
+      let nextTakerFee = existing.takerFeeRate;
+
       if (dto.minNotional !== undefined) {
-        data.minNotional = new Prisma.Decimal(dto.minNotional);
+        nextMinNotional = new Prisma.Decimal(dto.minNotional);
+        data.minNotional = nextMinNotional;
       }
       if (dto.makerFeeRate !== undefined) {
-        const maker = new Prisma.Decimal(dto.makerFeeRate);
-        if (maker.gt('0.1')) {
-          throw new BadRequestException('makerFeeRate cannot exceed 10%');
-        }
-        data.makerFeeRate = maker;
+        nextMakerFee = new Prisma.Decimal(dto.makerFeeRate);
+        data.makerFeeRate = nextMakerFee;
       }
       if (dto.takerFeeRate !== undefined) {
-        const taker = new Prisma.Decimal(dto.takerFeeRate);
-        if (taker.gt('0.1')) {
-          throw new BadRequestException('takerFeeRate cannot exceed 10%');
-        }
-        data.takerFeeRate = taker;
+        nextTakerFee = new Prisma.Decimal(dto.takerFeeRate);
+        data.takerFeeRate = nextTakerFee;
       }
+
+      this.validateMarketFeeAndNotional({
+        minNotional: nextMinNotional,
+        makerFeeRate: nextMakerFee,
+        takerFeeRate: nextTakerFee,
+      });
 
       const saved = await tx.tradingPair.update({
         where: { id: marketId },
@@ -290,6 +318,11 @@ export class AdminMarketsService {
           );
         }
 
+        await tx.tradingPair.update({
+          where: { id: pair.id },
+          data: { status: TradingPairStatus.RECOVERING },
+        });
+
         await enqueueOpenMarketCommand(tx, pair);
 
         await this.audit?.record(tx, {
@@ -298,13 +331,13 @@ export class AdminMarketsService {
           targetType: 'TRADING_PAIR',
           targetId: pair.id,
           before: { status: pair.status },
-          after: { status: 'OPENING' },
+          after: { status: TradingPairStatus.RECOVERING },
         });
       },
       { timeout: 10_000 },
     );
 
-    return { status: 'OPENING' };
+    return { status: TradingPairStatus.RECOVERING };
   }
 
   /** Set DB SUSPENDED và ghi outbox SuspendMarket trong cùng transaction */

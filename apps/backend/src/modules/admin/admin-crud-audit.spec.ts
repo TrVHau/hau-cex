@@ -2,10 +2,16 @@ jest.mock('uuid', () => ({
   v7: () => '01900000-0000-7000-8000-000000000001',
 }));
 
-import { LedgerEntryType, Prisma } from '../../generated/prisma';
+import { BadRequestException } from '@nestjs/common';
+import {
+  LedgerEntryType,
+  Prisma,
+  TradingPairStatus,
+} from '../../generated/prisma';
 import { ReferenceType } from '../../common';
 import type { PrismaService } from '../../core/prisma/prisma.service';
 import type { WalletBalanceService } from '../wallets/wallet-balance.service';
+import { DepositsService } from '../deposits/deposits.service';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminAssetsService } from './admin-assets.service';
 import { AdminMarketsService } from './admin-markets.service';
@@ -300,5 +306,100 @@ describe('Admin CRUD & AuditLog (P3-4)', () => {
     } finally {
       process.env['TREASURY_USER_ID'] = origTreasury;
     }
+  });
+
+  it('validates admin asset/market bounds, transitions openMarket to RECOVERING, and returns depositorAddress in DepositIntentDto', async () => {
+    const assetRow = {
+      id: 'asset-1',
+      symbol: 'USDT',
+      name: 'Tether',
+      decimals: 6,
+      contractAddress: '0x2222222222222222222222222222222222222222',
+      status: 'ACTIVE',
+      depositEnabled: true,
+      tradingEnabled: true,
+      withdrawalEnabled: true,
+      withdrawalFee: new Prisma.Decimal('1'),
+      minWithdrawal: new Prisma.Decimal('20'),
+      dailyWithdrawalLimit: new Prisma.Decimal('1000'),
+      createdAt: new Date('2026-12-01T00:00:00.000Z'),
+    };
+    const assetPrisma = {
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) =>
+        cb({
+          asset: { findUnique: jest.fn().mockResolvedValue(assetRow) },
+        }),
+      ),
+    } as unknown as PrismaService;
+    const assetsSvc = new AdminAssetsService(assetPrisma);
+    await expect(
+      assetsSvc.updateAsset('asset-1', { dailyWithdrawalLimit: '10' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    const pairUpdate = jest.fn().mockResolvedValue({});
+    const outboxCreate = jest.fn().mockResolvedValue({});
+    const mktTx = {
+      tradingPair: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'pair-1',
+          symbol: 'BTC_USDT',
+          baseAssetId: 'a-btc',
+          quoteAssetId: 'a-usdt',
+          pricePrecision: 2,
+          quantityPrecision: 6,
+          tickSize: new Prisma.Decimal('0.01'),
+          stepSize: new Prisma.Decimal('0.0001'),
+          minQuantity: new Prisma.Decimal('0.0001'),
+          minNotional: new Prisma.Decimal('10'),
+          makerFeeRate: new Prisma.Decimal('0.001'),
+          takerFeeRate: new Prisma.Decimal('0.001'),
+          status: TradingPairStatus.SUSPENDED,
+        }),
+        update: pairUpdate,
+      },
+      outboxEvent: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: outboxCreate,
+      },
+      $queryRaw: jest.fn().mockResolvedValue([{ nextval: 5n }]),
+    };
+    const mktPrisma = {
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) =>
+        cb(mktTx),
+      ),
+    } as unknown as PrismaService;
+    const mktSvc = new AdminMarketsService(mktPrisma);
+    const openRes = await mktSvc.openMarket('pair-1', 'admin-1');
+    expect(openRes).toEqual({ status: TradingPairStatus.RECOVERING });
+    expect(pairUpdate).toHaveBeenCalledWith({
+      where: { id: 'pair-1' },
+      data: { status: TradingPairStatus.RECOVERING },
+    });
+
+    const depPrisma = {
+      asset: { findFirst: jest.fn().mockResolvedValue(assetRow) },
+      deposit: {
+        create: jest.fn().mockResolvedValue({
+          id: 'dep-1',
+          userId: 'u-1',
+          assetId: 'asset-1',
+          accountReference: '0x' + 'aa'.repeat(32),
+          depositorAddress: '0x1111111111111111111111111111111111111111',
+          tokenAddress: '0x2222222222222222222222222222222222222222',
+          chainId: 31337n,
+          status: 'PENDING',
+          expiresAt: new Date('2026-12-12T00:00:00.000Z'),
+          createdAt: new Date('2026-12-11T00:00:00.000Z'),
+        }),
+      },
+    } as unknown as PrismaService;
+    const depSvc = new DepositsService(depPrisma);
+    const intent = await depSvc.createIntent('u-1', {
+      asset: 'USDT',
+      depositorAddress: '0x1111111111111111111111111111111111111111',
+    });
+    expect(intent.depositorAddress).toBe(
+      '0x1111111111111111111111111111111111111111',
+    );
   });
 });

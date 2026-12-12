@@ -1,6 +1,7 @@
 import axios from 'axios';
 import Decimal from 'decimal.js';
 import { isAddress } from 'ethers';
+import { isSameEvmAddress } from './evmAddress';
 import type { DepositStatus, OrderStatus, WithdrawalStatus } from '../types';
 
 export type BadgeVariant = 'green' | 'red' | 'yellow' | 'gray' | 'blue' | 'purple';
@@ -163,6 +164,8 @@ export function truncateMiddle(value: string, head = 10, tail = 6): string {
     ? `${value.slice(0, head)}...${value.slice(-tail)}`
     : `${value.slice(0, head)}...`;
 }
+
+export { isSameEvmAddress };
 
 export function isValidEvmAddress(value: string): boolean {
   return isAddress(value.trim());

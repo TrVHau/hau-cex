@@ -703,4 +703,103 @@ describe('OrdersService P2 (MARKET orders, Asset guards, Cancel All)', () => {
     ).rejects.toThrow('wallet balance failed');
     expect(rollbackDel).toHaveBeenCalledWith('amend:inflight:ord-open-1');
   });
+
+  it('retries quoteAmount MARKET BUY idempotently even when best ask price shifts between calls', async () => {
+    const moveAvailableToLocked = jest.fn().mockResolvedValue({});
+    const outboxCreate = jest.fn().mockResolvedValue({});
+    let savedHash = '';
+    const orderCreate = jest.fn(
+      (args: { data: { idempotencyPayloadHash: string } }) => {
+        savedHash = args.data.idempotencyPayloadHash;
+        return Promise.resolve({
+          id: 'ord-qbm-idem',
+          status: OrderStatus.PENDING,
+        });
+      },
+    );
+    const findOrder = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(() =>
+        Promise.resolve({
+          id: 'ord-qbm-idem',
+          status: OrderStatus.PENDING,
+          idempotencyPayloadHash: savedHash,
+        }),
+      );
+
+    const tx = {
+      order: { findUnique: findOrder, create: orderCreate },
+      wallet: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+      },
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ nextval: 1n }])
+        .mockResolvedValueOnce([{ nextval: 2n }]),
+      outboxEvent: { create: outboxCreate },
+    };
+
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaService;
+
+    const redis = {
+      get: jest
+        .fn()
+        .mockResolvedValueOnce(
+          JSON.stringify({ asks: [['60000', '1.0']], bids: [] }),
+        )
+        .mockResolvedValueOnce(
+          JSON.stringify({ asks: [['61500', '1.0']], bids: [] }),
+        ),
+    } as unknown as Redis;
+
+    const service = new OrdersService(
+      prisma,
+      { moveAvailableToLocked } as unknown as WalletBalanceService,
+      redis,
+    );
+
+    const first = await service.placeOrder('user-1', 'idem-qbm-retry', {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: OrderType.MARKET,
+      quoteAmount: '120',
+    });
+    const retry = await service.placeOrder('user-1', 'idem-qbm-retry', {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: OrderType.MARKET,
+      quoteAmount: '120',
+    });
+
+    expect(first).toEqual({
+      orderId: 'ord-qbm-idem',
+      status: OrderStatus.PENDING,
+    });
+    expect(retry).toEqual(first);
+    expect(moveAvailableToLocked).toHaveBeenCalledTimes(1);
+    expect(outboxCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects SELL TRAILING_STOP whose estimated notional is below minNotional', async () => {
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+      $transaction: jest.fn((cb: (t: unknown) => Promise<unknown>) => cb({})),
+    } as unknown as PrismaService;
+
+    const service = new OrdersService(prisma, {} as WalletBalanceService);
+    await expect(
+      service.placeOrder('user-1', 'idem-trail-small', {
+        symbol: 'BTC_USDT',
+        side: OrderSide.SELL,
+        type: OrderType.TRAILING_STOP,
+        quantity: '0.0001',
+        callbackRate: '2',
+        activationPrice: '60000',
+      }),
+    ).rejects.toThrow(ValidationException);
+  });
 });

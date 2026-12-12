@@ -19,6 +19,7 @@ export interface DepositIntentDto {
   faucetAddress?: string;
   decimals?: number;
   accountReference: string;
+  depositorAddress?: string;
   status: DepositStatus | string;
   amount: string | null;
   txHash?: string | null;
