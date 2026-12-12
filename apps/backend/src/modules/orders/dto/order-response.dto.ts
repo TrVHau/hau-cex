@@ -1,5 +1,5 @@
-import { OrderType, PaginatedResponseDto } from '../../../common';
-import { OrderSide, TimeInForce } from '../../../generated/prisma';
+import { PaginatedResponseDto } from '../../../common';
+import { OrderSide, OrderType, TimeInForce } from '../../../generated/prisma';
 
 export type OrderResponseDto = {
   orderId: string;

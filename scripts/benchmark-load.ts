@@ -8,14 +8,16 @@
  *   pnpm bench:load --mode=trade --vus=2 --duration=10 --trade-delay-ms=220
  */
 
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {
+  cancelAllOrdersForSymbol,
+  loginAccount,
+  sleep,
+  unwrapApiResponse,
+} from './lib/api-client';
+import { getApiBaseUrl, loadRootEnv } from './lib/env';
 
-const rootEnvPath = resolve(__dirname, '../.env');
-if (existsSync(rootEnvPath)) {
-  process.loadEnvFile(rootEnvPath);
-}
+loadRootEnv();
 
 type LoadMode = 'read' | 'trade' | 'mixed';
 
@@ -43,7 +45,7 @@ function parseArgs(): Config {
     rawMode === 'trade' || rawMode === 'mixed' ? rawMode : 'read';
 
   return {
-    baseUrl: (args.get('url') ?? process.env.API_URL ?? 'http://localhost:3000/api/v1').replace(/\/$/, ''),
+    baseUrl: getApiBaseUrl(args.get('url')),
     symbol: (args.get('symbol') ?? 'BTC_USDT').toUpperCase(),
     mode,
     vus: Math.max(1, Number(args.get('vus') ?? (mode === 'trade' ? 2 : 4))),
@@ -60,23 +62,6 @@ function percentile(sorted: number[], p: number): number {
     Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
   );
   return sorted[idx];
-}
-
-async function loginAccount(baseUrl: string, email: string, password: string): Promise<string> {
-  const res = await fetch(`${baseUrl}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  if (!res.ok) {
-    throw new Error(`Login failed for ${email}: HTTP ${res.status} ${await res.text()}`);
-  }
-  const json = (await res.json()) as { accessToken?: string; data?: { accessToken?: string } };
-  const token = json.accessToken ?? json.data?.accessToken;
-  if (!token) {
-    throw new Error(`Missing accessToken in login response for ${email}`);
-  }
-  return token;
 }
 
 async function main() {
@@ -104,7 +89,8 @@ async function main() {
       },
     ];
     for (const acc of accounts) {
-      tokens.push(await loginAccount(cfg.baseUrl, acc.email, acc.password));
+      const auth = await loginAccount(cfg.baseUrl, acc.email, acc.password);
+      tokens.push(auth.accessToken);
     }
     console.log(`Authenticated ${tokens.length} trading test accounts.`);
   }
@@ -144,7 +130,7 @@ async function main() {
     const path = readPaths[iter % readPaths.length];
     await timedFetch(`${cfg.baseUrl}${path}`);
     if (cfg.readDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, cfg.readDelayMs));
+      await sleep(cfg.readDelayMs);
     }
   };
 
@@ -181,7 +167,7 @@ async function main() {
       );
       if (placeRes.ok) {
         const parsed = JSON.parse(text) as { orderId?: string; data?: { orderId?: string } };
-        orderId = parsed.orderId ?? parsed.data?.orderId;
+        orderId = unwrapApiResponse<{ orderId?: string }>(parsed).orderId;
       }
     } catch {
       recordSample('POST:ERR', performance.now() - start, true);
@@ -199,7 +185,7 @@ async function main() {
     }
 
     if (cfg.tradeDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, cfg.tradeDelayMs));
+      await sleep(cfg.tradeDelayMs);
     }
   };
 
@@ -229,10 +215,7 @@ async function main() {
 
   // Clean up any leftover test orders from benchmark accounts
   for (const token of tokens) {
-    await fetch(`${cfg.baseUrl}/orders?symbol=${cfg.symbol}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => undefined);
+    await cancelAllOrdersForSymbol(cfg.baseUrl, token, cfg.symbol).catch(() => undefined);
   }
 
   const sorted = [...latenciesMs].sort((a, b) => a - b);

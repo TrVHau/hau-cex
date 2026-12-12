@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import { ethers } from 'ethers';
 import { Redis } from 'ioredis';
-import { queryLogsChunked } from '../common';
+import {
+  BLOCKCHAIN_EVENTS_STREAM,
+  getBlockchainEnvConfig,
+  queryLogsChunked,
+} from '../common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -15,9 +19,6 @@ const VAULT_ABI = [
   'event Deposited(bytes32 indexed accountReference, address indexed depositor, address indexed token, uint256 amount)',
 ];
 
-const BLOCKCHAIN_EVENTS_STREAM = 'stream:blockchain:events';
-const DEFAULT_POLL_INTERVAL_MS = 5000;
-const DEFAULT_LOG_CHUNK_SIZE = 500;
 const REORG_LOOKBACK_BLOCKS = 12;
 const BACKFILL_LOOKBACK_BLOCKS = 50;
 const INITIAL_LOOKBACK_BLOCKS = 100;
@@ -38,30 +39,19 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   private get chainId(): bigint {
-    return BigInt(process.env['BLOCKCHAIN_CHAIN_ID'] ?? '31337');
+    return getBlockchainEnvConfig().chainId;
   }
 
   private get logChunkSize(): number {
-    return Math.max(
-      1,
-      Number(
-        process.env['BLOCKCHAIN_LOG_CHUNK_SIZE'] ?? DEFAULT_LOG_CHUNK_SIZE,
-      ) || DEFAULT_LOG_CHUNK_SIZE,
-    );
+    return getBlockchainEnvConfig().logChunkSize;
   }
 
   private get pollIntervalMs(): number {
-    return Math.max(
-      1000,
-      Number(
-        process.env['BLOCKCHAIN_POLL_INTERVAL_MS'] ?? DEFAULT_POLL_INTERVAL_MS,
-      ) || DEFAULT_POLL_INTERVAL_MS,
-    );
+    return getBlockchainEnvConfig().pollIntervalMs;
   }
 
   onModuleInit(): void {
-    const rpcUrl = process.env['BLOCKCHAIN_RPC_URL']?.trim();
-    const vaultAddress = process.env['EXCHANGE_VAULT_ADDRESS']?.trim();
+    const { rpcUrl, vaultAddress } = getBlockchainEnvConfig();
 
     if (!rpcUrl || !vaultAddress) {
       this.logger.warn(
@@ -156,6 +146,7 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
       }
 
       let hadFailure = false;
+      const blockTimes = new Map<number, Date>();
       for (const evt of events) {
         if (!('args' in evt) || evt.removed) continue;
         const [accountReference, depositor, token, amount] =
@@ -171,6 +162,7 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
             blockNumber: evt.blockNumber,
             blockHash: evt.blockHash,
           },
+          blockTimes,
         );
         if (!ok) hadFailure = true;
       }
@@ -201,6 +193,26 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
     this.seenEvents.add(dedupKey);
   }
 
+  private async resolveBlockTimestamp(
+    blockNumber: number,
+    blockTimes?: Map<number, Date>,
+  ): Promise<Date> {
+    const cached = blockTimes?.get(blockNumber);
+    if (cached) return cached;
+
+    if (typeof this.provider?.getBlock === 'function') {
+      const block = await this.provider.getBlock(blockNumber);
+      if (!block) {
+        throw new Error(`Block ${blockNumber} not found on RPC provider`);
+      }
+      const blockDate = new Date(Number(block.timestamp) * 1000);
+      blockTimes?.set(blockNumber, blockDate);
+      return blockDate;
+    }
+
+    return new Date();
+  }
+
   private async processDepositedEvent(
     accountReference: string,
     depositor: string,
@@ -212,6 +224,7 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
       blockNumber: number;
       blockHash: string;
     },
+    blockTimes?: Map<number, Date>,
   ): Promise<boolean> {
     if (!this.running || amount <= 0n) return true;
     const dedupKey = this.getDedupKey(
@@ -246,8 +259,14 @@ export class BlockchainListenerWorker implements OnModuleInit, OnModuleDestroy {
         this.markSeen(dedupKey);
         return true;
       }
-      if (new Date() > deposit.expiresAt) {
-        this.logger.warn(`Deposit ${deposit.id} has expired, marking EXPIRED`);
+      const blockTimestamp = await this.resolveBlockTimestamp(
+        eventMeta.blockNumber,
+        blockTimes,
+      );
+      if (blockTimestamp > deposit.expiresAt) {
+        this.logger.warn(
+          `Deposit ${deposit.id} has expired at block ${eventMeta.blockNumber} (${blockTimestamp.toISOString()} > ${deposit.expiresAt.toISOString()}), marking EXPIRED`,
+        );
         await this.prisma.deposit.update({
           where: { id: deposit.id },
           data: { status: 'EXPIRED' },

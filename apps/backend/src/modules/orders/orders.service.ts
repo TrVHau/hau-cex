@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
@@ -9,29 +15,28 @@ import {
   AssetStatus,
   OrderSide,
   OrderStatus,
-  OrderType as PrismaOrderType,
+  OrderType,
+  OutboxStatus,
   Prisma,
   TimeInForce,
   TradingPairStatus,
 } from '../../generated/prisma';
 import {
-  ENGINE_COMMANDS_STREAM,
+  enqueueEngineCommandOutboxEvent,
+  findWalletByAssetIdOrThrow,
   hashOcoOrderPayload,
   hashOrderPayload,
   IdempotencyConflictException,
   MarketNotFoundException,
   MarketNotReadyException,
   MarketSuspendedException,
-  nextCommandSequence,
   nextOrderSequence,
-  ORDERBOOK_CACHE_PREFIX,
   OrderNotCancellableException,
   OrderNotFoundException,
-  OrderType,
   PrismaTx,
+  readCachedOrderBook,
   ReferenceType,
   ValidationException,
-  WalletNotFoundException,
 } from '../../common';
 import { v7 as uuidv7 } from 'uuid';
 import { CancelAllOrdersResult, CancelOrderRow } from './types';
@@ -59,20 +64,122 @@ export class OrdersService {
     return val.div(step).floor().mul(step);
   }
 
-  private async getCachedOrderBook(
-    pairId: string,
-    symbol: string,
-  ): Promise<CachedOrderBookSnapshot | null> {
-    if (!this.redis) return null;
-    try {
-      const raw =
-        (await this.redis.get(`${ORDERBOOK_CACHE_PREFIX}${pairId}`)) ??
-        (await this.redis.get(`${ORDERBOOK_CACHE_PREFIX}${symbol}`));
-      if (!raw) return null;
-      return JSON.parse(raw) as CachedOrderBookSnapshot;
-    } catch {
-      return null;
+  private validateQuantityConstraints(
+    qty: Prisma.Decimal | null,
+    pair: {
+      stepSize: Prisma.Decimal;
+      minQuantity: Prisma.Decimal;
+    },
+  ): Prisma.Decimal {
+    if (!qty || qty.lte(0)) {
+      throw new ValidationException('Quantity must be greater than zero');
     }
+    if (!qty.mod(pair.stepSize).isZero()) {
+      throw new ValidationException(
+        `Quantity must be a multiple of step size (${pair.stepSize.toString()})`,
+      );
+    }
+    if (qty.lt(pair.minQuantity)) {
+      throw new ValidationException(
+        `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
+      );
+    }
+    return qty;
+  }
+
+  private async findLatestTradePrice(
+    tx: PrismaTx,
+    tradingPairId: string,
+  ): Promise<Prisma.Decimal | null> {
+    const lastTrade = await tx.trade?.findFirst?.({
+      where: { tradingPairId, settledAt: { not: null } },
+      orderBy: { matchedAt: 'desc' },
+      select: { executionPrice: true },
+    });
+    return lastTrade?.executionPrice ?? null;
+  }
+
+  private async computeQuoteBudgetOrderSizing(
+    tx: PrismaTx,
+    pair: {
+      id: string;
+      symbol: string;
+      tickSize: Prisma.Decimal;
+      stepSize: Prisma.Decimal;
+      minQuantity: Prisma.Decimal;
+      minNotional: Prisma.Decimal;
+    },
+    rawQuoteAmount: Prisma.Decimal,
+    asks: Array<[string, string] | [string, string, string]>,
+    overrideRefPrice?: Prisma.Decimal | null,
+  ): Promise<{
+    quantity: Prisma.Decimal;
+    quoteBudget: Prisma.Decimal;
+    lockedAmount: Prisma.Decimal;
+  }> {
+    if (rawQuoteAmount.lte(0)) {
+      throw new ValidationException('Quote amount must be greater than zero');
+    }
+    if (rawQuoteAmount.lt(pair.minNotional)) {
+      throw new ValidationException(
+        `Order notional must be at least min notional (${pair.minNotional.toString()})`,
+      );
+    }
+
+    let refPrice: Prisma.Decimal | null =
+      overrideRefPrice ??
+      (asks.length > 0 ? new Prisma.Decimal(asks[0][0]) : null);
+    if (!refPrice) {
+      refPrice = await this.findLatestTradePrice(tx, pair.id);
+    }
+    if (!refPrice || refPrice.lte(0)) {
+      throw new ValidationException(
+        `No reference market price available for ${pair.symbol}`,
+      );
+    }
+
+    // Đặt giới hạn base qty đủ lớn (floor price = 50% giá tham chiếu) để Go Engine khớp hết budget
+    const floorPrice = Prisma.Decimal.max(refPrice.mul('0.5'), pair.tickSize);
+    const upperQty = this.floorToStep(
+      rawQuoteAmount.div(floorPrice),
+      pair.stepSize,
+    );
+    if (upperQty.lt(pair.minQuantity)) {
+      throw new ValidationException(
+        `Budget too small for min quantity (${pair.minQuantity.toString()})`,
+      );
+    }
+
+    const quoteBudget = rawQuoteAmount.toDecimalPlaces(
+      18,
+      Prisma.Decimal.ROUND_DOWN,
+    );
+    return {
+      quantity: upperQty,
+      quoteBudget,
+      lockedAmount: quoteBudget,
+    };
+  }
+
+  private async enqueueCancelOrderCommand(
+    tx: PrismaTx,
+    tradingPairId: string,
+    market: string,
+    orderId: string,
+    userId: string,
+  ): Promise<void> {
+    await enqueueEngineCommandOutboxEvent(tx, {
+      messageType: 'CancelOrder',
+      tradingPairId,
+      payload: {
+        tradingPairId,
+        market,
+        orderId,
+        userId,
+        requestedBy: 'USER',
+        requestedAt: new Date().toISOString(),
+      },
+    });
   }
 
   private validateLimitConstraints(
@@ -89,9 +196,6 @@ export class OrdersService {
     if (!price || price.lte(0)) {
       throw new ValidationException('Price must be greater than zero');
     }
-    if (!qty || qty.lte(0)) {
-      throw new ValidationException('Quantity must be greater than zero');
-    }
     if (!price.mod(pair.tickSize).isZero()) {
       throw new ValidationException(
         `Price must be a multiple of tick size (${pair.tickSize.toString()})`,
@@ -107,28 +211,19 @@ export class OrdersService {
         );
       }
     }
-    if (!qty.mod(pair.stepSize).isZero()) {
-      throw new ValidationException(
-        `Quantity must be a multiple of step size (${pair.stepSize.toString()})`,
-      );
-    }
-    if (qty.lt(pair.minQuantity)) {
-      throw new ValidationException(
-        `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
-      );
-    }
-    const quantizedNotional = qty
+    const validQty = this.validateQuantityConstraints(qty, pair);
+    const quantizedNotional = validQty
       .mul(price)
       .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
     if (quantizedNotional.lte(0)) {
       throw new ValidationException('Order notional must exceed zero');
     }
-    if (qty.mul(price).lt(pair.minNotional)) {
+    if (validQty.mul(price).lt(pair.minNotional)) {
       throw new ValidationException(
         `Order notional (price * quantity) must be at least min notional (${pair.minNotional.toString()})`,
       );
     }
-    return { price, qty };
+    return { price, qty: validQty };
   }
 
   private async validatePairReady(normalizedSymbol: string) {
@@ -188,9 +283,9 @@ export class OrdersService {
     const timeInForce =
       dto.timeInForce ?? (isMarket ? TimeInForce.IOC : TimeInForce.GTC);
 
-    if (isMarket && timeInForce === TimeInForce.POST_ONLY) {
+    if (isMarket && timeInForce !== TimeInForce.IOC) {
       throw new ValidationException(
-        'POST_ONLY time-in-force is only allowed for LIMIT orders',
+        'MARKET orders only support IOC time-in-force',
       );
     }
     if (isTrailingStop && timeInForce !== TimeInForce.GTC) {
@@ -202,7 +297,11 @@ export class OrdersService {
     const pairMeta = await this.validatePairReady(normalizedSymbol);
     const cachedBook =
       isMarket || isTrailingStop
-        ? await this.getCachedOrderBook(pairMeta.id, pairMeta.symbol)
+        ? await readCachedOrderBook<CachedOrderBookSnapshot>(
+            this.redis,
+            pairMeta.symbol,
+            pairMeta.id,
+          )
         : null;
 
     return this.prismaService.$transaction(
@@ -252,26 +351,26 @@ export class OrdersService {
           }
 
           if (!isBuy) {
-            if (!rawQty || rawQty.lte(0)) {
-              throw new ValidationException(
-                'Quantity must be greater than zero',
-              );
-            }
-            if (!rawQty.mod(pair.stepSize).isZero()) {
-              throw new ValidationException(
-                `Quantity must be a multiple of step size (${pair.stepSize.toString()})`,
-              );
-            }
-            if (rawQty.lt(pair.minQuantity)) {
-              throw new ValidationException(
-                `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
-              );
-            }
+            const validQty = this.validateQuantityConstraints(rawQty, pair);
             if (limitPrice) {
-              this.validateLimitConstraints(limitPrice, rawQty, pair);
+              this.validateLimitConstraints(limitPrice, validQty, pair);
+            } else {
+              const refSellPrice =
+                activationPrice ??
+                (cachedBook?.bids?.length
+                  ? new Prisma.Decimal(cachedBook.bids[0][0])
+                  : await this.findLatestTradePrice(tx, pair.id));
+              if (
+                refSellPrice &&
+                validQty.mul(refSellPrice).lt(pair.minNotional)
+              ) {
+                throw new ValidationException(
+                  `Estimated order notional must be at least min notional (${pair.minNotional.toString()})`,
+                );
+              }
             }
-            quantity = rawQty;
-            lockedAmount = rawQty;
+            quantity = validQty;
+            lockedAmount = validQty;
           } else if (limitPrice) {
             const validated = this.validateLimitConstraints(
               limitPrice,
@@ -281,53 +380,17 @@ export class OrdersService {
             quantity = validated.qty;
             lockedAmount = validated.price.mul(quantity);
           } else if (rawQuoteAmount) {
-            if (rawQuoteAmount.lte(0)) {
-              throw new ValidationException(
-                'Quote amount must be greater than zero',
-              );
-            }
-            if (rawQuoteAmount.lt(pair.minNotional)) {
-              throw new ValidationException(
-                `Order notional must be at least min notional (${pair.minNotional.toString()})`,
-              );
-            }
-            const asks = cachedBook?.asks ?? [];
-            let refPrice: Prisma.Decimal | null =
-              activationPrice ??
-              (asks.length > 0 ? new Prisma.Decimal(asks[0][0]) : null);
-            if (!refPrice) {
-              const lastTrade = await tx.trade.findFirst({
-                where: { tradingPairId: pair.id, settledAt: { not: null } },
-                orderBy: { matchedAt: 'desc' },
-                select: { executionPrice: true },
-              });
-              refPrice = lastTrade?.executionPrice ?? null;
-            }
-            if (!refPrice || refPrice.lte(0)) {
-              throw new ValidationException(
-                `No reference market price available for ${pair.symbol}`,
-              );
-            }
-            const floorPrice = Prisma.Decimal.max(
-              refPrice.mul('0.5'),
-              pair.tickSize,
+            const sized = await this.computeQuoteBudgetOrderSizing(
+              tx,
+              pair,
+              rawQuoteAmount,
+              cachedBook?.asks ?? [],
+              activationPrice,
             );
-            const upperQty = this.floorToStep(
-              rawQuoteAmount.div(floorPrice),
-              pair.stepSize,
-            );
-            if (upperQty.lt(pair.minQuantity)) {
-              throw new ValidationException(
-                `Budget too small for min quantity (${pair.minQuantity.toString()})`,
-              );
-            }
             quoteBudgetMode = true;
-            quantity = upperQty;
-            quoteBudget = rawQuoteAmount.toDecimalPlaces(
-              18,
-              Prisma.Decimal.ROUND_DOWN,
-            );
-            lockedAmount = quoteBudget;
+            quantity = sized.quantity;
+            quoteBudget = sized.quoteBudget;
+            lockedAmount = sized.lockedAmount;
           } else {
             throw new ValidationException(
               'BUY TRAILING_STOP requires either quoteAmount or limit price + quantity',
@@ -350,78 +413,23 @@ export class OrdersService {
         } else {
           // MARKET order
           if (isBuy && rawQuoteAmount) {
-            if (rawQuoteAmount.lte(0)) {
-              throw new ValidationException(
-                'Quote amount must be greater than zero',
-              );
-            }
-            if (rawQuoteAmount.lt(pair.minNotional)) {
-              throw new ValidationException(
-                `Order notional must be at least min notional (${pair.minNotional.toString()})`,
-              );
-            }
-
             const asks = cachedBook?.asks ?? [];
             if (cachedBook && asks.length === 0) {
               throw new ValidationException(
                 `No sell liquidity available in ${pair.symbol} orderbook`,
               );
             }
-
-            let referencePrice: Prisma.Decimal | null =
-              asks.length > 0 ? new Prisma.Decimal(asks[0][0]) : null;
-            if (!referencePrice) {
-              const lastTrade = await tx.trade.findFirst({
-                where: { tradingPairId: pair.id, settledAt: { not: null } },
-                orderBy: { matchedAt: 'desc' },
-                select: { executionPrice: true },
-              });
-              referencePrice = lastTrade?.executionPrice ?? null;
-            }
-            if (!referencePrice || referencePrice.lte(0)) {
-              throw new ValidationException(
-                `No reference market price available for ${pair.symbol}`,
-              );
-            }
-
-            // Đặt giới hạn base qty đủ lớn (floor price = 50% giá tốt nhất) để Go Engine khớp hết budget
-            const floorPrice = Prisma.Decimal.max(
-              referencePrice.mul('0.5'),
-              pair.tickSize,
+            const sized = await this.computeQuoteBudgetOrderSizing(
+              tx,
+              pair,
+              rawQuoteAmount,
+              asks,
             );
-            const upperQty = this.floorToStep(
-              rawQuoteAmount.div(floorPrice),
-              pair.stepSize,
-            );
-            if (upperQty.lt(pair.minQuantity)) {
-              throw new ValidationException(
-                `Budget too small for min quantity (${pair.minQuantity.toString()})`,
-              );
-            }
-
-            quantity = upperQty;
-            quoteBudget = rawQuoteAmount.toDecimalPlaces(
-              18,
-              Prisma.Decimal.ROUND_DOWN,
-            );
-            lockedAmount = quoteBudget;
+            quantity = sized.quantity;
+            quoteBudget = sized.quoteBudget;
+            lockedAmount = sized.lockedAmount;
           } else {
-            if (!rawQty || rawQty.lte(0)) {
-              throw new ValidationException(
-                'Quantity must be greater than zero',
-              );
-            }
-            if (!rawQty.mod(pair.stepSize).isZero()) {
-              throw new ValidationException(
-                `Quantity must be a multiple of step size (${pair.stepSize.toString()})`,
-              );
-            }
-            if (rawQty.lt(pair.minQuantity)) {
-              throw new ValidationException(
-                `Quantity must be at least min quantity (${pair.minQuantity.toString()})`,
-              );
-            }
-            quantity = rawQty;
+            quantity = this.validateQuantityConstraints(rawQty, pair);
 
             if (isBuy) {
               const asks = cachedBook?.asks ?? [];
@@ -446,12 +454,7 @@ export class OrdersService {
               }
 
               if (!worstSeenAsk) {
-                const lastTrade = await tx.trade.findFirst({
-                  where: { tradingPairId: pair.id, settledAt: { not: null } },
-                  orderBy: { matchedAt: 'desc' },
-                  select: { executionPrice: true },
-                });
-                worstSeenAsk = lastTrade?.executionPrice ?? null;
+                worstSeenAsk = await this.findLatestTradePrice(tx, pair.id);
               }
 
               if (!worstSeenAsk || worstSeenAsk.lte(0)) {
@@ -500,13 +503,17 @@ export class OrdersService {
                   `No buy liquidity available in ${pair.symbol} orderbook`,
                 );
               }
-              if (bids.length > 0) {
-                const bestBid = new Prisma.Decimal(bids[0][0]);
-                if (quantity.mul(bestBid).lt(pair.minNotional)) {
-                  throw new ValidationException(
-                    `Estimated notional must be at least min notional (${pair.minNotional.toString()})`,
-                  );
-                }
+              const refBidPrice =
+                bids.length > 0
+                  ? new Prisma.Decimal(bids[0][0])
+                  : await this.findLatestTradePrice(tx, pair.id);
+              if (
+                refBidPrice &&
+                quantity.mul(refBidPrice).lt(pair.minNotional)
+              ) {
+                throw new ValidationException(
+                  `Estimated notional must be at least min notional (${pair.minNotional.toString()})`,
+                );
               }
               lockedAmount = quantity;
             }
@@ -527,7 +534,7 @@ export class OrdersService {
           dto.side.toString(),
           dto.type.toString(),
           limitPrice,
-          rawQty ?? quantity,
+          rawQty,
           rawQuoteAmount,
           timeInForce,
           stopPrice,
@@ -547,20 +554,11 @@ export class OrdersService {
 
         const lockedAssetId = isBuy ? pair.quoteAssetId : pair.baseAssetId;
 
-        const wallet = await tx.wallet.findUnique({
-          where: {
-            userId_assetId: {
-              userId,
-              assetId: lockedAssetId,
-            },
-          },
-          select: { id: true },
-        });
-        if (!wallet) {
-          throw new WalletNotFoundException(
-            `user ${userId} and asset ${lockedAssetId}`,
-          );
-        }
+        const wallet = await findWalletByAssetIdOrThrow(
+          tx,
+          userId,
+          lockedAssetId,
+        );
 
         await this.walletBalanceService.moveAvailableToLocked(tx, {
           walletId: wallet.id,
@@ -572,21 +570,13 @@ export class OrdersService {
 
         const orderSeq = await nextOrderSequence(tx, pair.id);
 
-        const prismaOrderType = isMarket
-          ? PrismaOrderType.MARKET
-          : isStopLimit
-            ? PrismaOrderType.STOP_LIMIT
-            : isTrailingStop
-              ? PrismaOrderType.TRAILING_STOP
-              : PrismaOrderType.LIMIT;
-
         const order = await tx.order.create({
           data: {
             id: orderId,
             userId,
             tradingPairId: pair.id,
             side: dto.side,
-            type: prismaOrderType,
+            type: dto.type,
             timeInForce,
             status: OrderStatus.PENDING,
             price: limitPrice,
@@ -606,48 +596,28 @@ export class OrdersService {
           },
         });
 
-        const cmdSeq = await nextCommandSequence(tx, pair.id);
-
-        await tx.outboxEvent.create({
-          data: {
-            messageId: uuidv7(),
-            version: 1,
-            correlationId: uuidv7(),
-            streamName: ENGINE_COMMANDS_STREAM,
-            messageType: 'PlaceOrder',
-            partitionKey: pair.id,
-            commandSequence: cmdSeq,
-            occurredAt: new Date(),
-            payload: {
-              tradingPairId: pair.id,
-              market: pair.symbol,
-              orderId: order.id,
-              userId,
-              side: dto.side,
-              type: isMarket
-                ? 'MARKET'
-                : isStopLimit
-                  ? 'STOP_LIMIT'
-                  : isTrailingStop
-                    ? 'TRAILING_STOP'
-                    : 'LIMIT',
-              timeInForce,
-              price: (limitPrice ?? new Prisma.Decimal(0)).toFixed(18),
-              ...(stopPrice ? { stopPrice: stopPrice.toFixed(18) } : {}),
-              ...(callbackRate
-                ? { callbackRate: callbackRate.toFixed(4) }
-                : {}),
-              ...(activationPrice
-                ? { activationPrice: activationPrice.toFixed(18) }
-                : {}),
-              quantity: quantity.toFixed(18),
-              maxQuoteBudget: (quoteBudget ?? new Prisma.Decimal(0)).toFixed(
-                18,
-              ),
-              quoteBudgetMode,
-              orderSequence: orderSeq.toString(),
-              createdAt: new Date().toISOString(),
-            },
+        await enqueueEngineCommandOutboxEvent(tx, {
+          messageType: 'PlaceOrder',
+          tradingPairId: pair.id,
+          payload: {
+            tradingPairId: pair.id,
+            market: pair.symbol,
+            orderId: order.id,
+            userId,
+            side: dto.side,
+            type: dto.type,
+            timeInForce,
+            price: (limitPrice ?? new Prisma.Decimal(0)).toFixed(18),
+            ...(stopPrice ? { stopPrice: stopPrice.toFixed(18) } : {}),
+            ...(callbackRate ? { callbackRate: callbackRate.toFixed(4) } : {}),
+            ...(activationPrice
+              ? { activationPrice: activationPrice.toFixed(18) }
+              : {}),
+            quantity: quantity.toFixed(18),
+            maxQuoteBudget: (quoteBudget ?? new Prisma.Decimal(0)).toFixed(18),
+            quoteBudgetMode,
+            orderSequence: orderSeq.toString(),
+            createdAt: new Date().toISOString(),
           },
         });
 
@@ -733,20 +703,11 @@ export class OrdersService {
           ? Prisma.Decimal.max(limitPrice, stopLimitPrice).mul(quantity)
           : quantity;
 
-        const wallet = await tx.wallet.findUnique({
-          where: {
-            userId_assetId: {
-              userId,
-              assetId: lockedAssetId,
-            },
-          },
-          select: { id: true },
-        });
-        if (!wallet) {
-          throw new WalletNotFoundException(
-            `user ${userId} and asset ${lockedAssetId}`,
-          );
-        }
+        const wallet = await findWalletByAssetIdOrThrow(
+          tx,
+          userId,
+          lockedAssetId,
+        );
 
         await this.walletBalanceService.moveAvailableToLocked(tx, {
           walletId: wallet.id,
@@ -765,7 +726,7 @@ export class OrdersService {
             userId,
             tradingPairId: pairMeta.id,
             side: dto.side,
-            type: PrismaOrderType.LIMIT,
+            type: OrderType.LIMIT,
             timeInForce: limitTIF,
             status: OrderStatus.PENDING,
             price: limitPrice,
@@ -789,7 +750,7 @@ export class OrdersService {
             userId,
             tradingPairId: pairMeta.id,
             side: dto.side,
-            type: PrismaOrderType.STOP_LIMIT,
+            type: OrderType.STOP_LIMIT,
             timeInForce: TimeInForce.GTC,
             status: OrderStatus.PENDING,
             price: stopLimitPrice,
@@ -808,34 +769,26 @@ export class OrdersService {
           },
         });
 
-        const cmdSeq = await nextCommandSequence(tx, pairMeta.id);
-        await tx.outboxEvent.create({
-          data: {
-            messageId: uuidv7(),
-            version: 1,
-            correlationId: ocoGroupId,
-            streamName: ENGINE_COMMANDS_STREAM,
-            messageType: 'PlaceOco',
-            partitionKey: pairMeta.id,
-            commandSequence: cmdSeq,
-            occurredAt: new Date(),
-            payload: {
-              tradingPairId: pairMeta.id,
-              market: pairMeta.symbol,
-              ocoGroupId,
-              userId,
-              side: dto.side,
-              quantity: quantity.toFixed(18),
-              limitOrderId,
-              limitPrice: limitPrice.toFixed(18),
-              limitTimeInForce: limitTIF,
-              limitOrderSequence: limitOrderSeq.toString(),
-              stopOrderId,
-              stopPrice: stopPrice.toFixed(18),
-              stopLimitPrice: stopLimitPrice.toFixed(18),
-              stopOrderSequence: stopOrderSeq.toString(),
-              createdAt: new Date().toISOString(),
-            },
+        await enqueueEngineCommandOutboxEvent(tx, {
+          messageType: 'PlaceOco',
+          tradingPairId: pairMeta.id,
+          correlationId: ocoGroupId,
+          payload: {
+            tradingPairId: pairMeta.id,
+            market: pairMeta.symbol,
+            ocoGroupId,
+            userId,
+            side: dto.side,
+            quantity: quantity.toFixed(18),
+            limitOrderId,
+            limitPrice: limitPrice.toFixed(18),
+            limitTimeInForce: limitTIF,
+            limitOrderSequence: limitOrderSeq.toString(),
+            stopOrderId,
+            stopPrice: stopPrice.toFixed(18),
+            stopLimitPrice: stopLimitPrice.toFixed(18),
+            stopOrderSequence: stopOrderSeq.toString(),
+            createdAt: new Date().toISOString(),
           },
         });
 
@@ -880,28 +833,13 @@ export class OrdersService {
         data: { status: OrderStatus.CANCEL_PENDING },
       });
 
-      const cmdSeq = await nextCommandSequence(tx, order.trading_pair_id);
-
-      await tx.outboxEvent.create({
-        data: {
-          messageId: uuidv7(),
-          version: 1,
-          correlationId: uuidv7(),
-          streamName: ENGINE_COMMANDS_STREAM,
-          messageType: 'CancelOrder',
-          partitionKey: order.trading_pair_id,
-          commandSequence: cmdSeq,
-          occurredAt: new Date(),
-          payload: {
-            tradingPairId: order.trading_pair_id,
-            market: order.market,
-            orderId,
-            userId,
-            requestedBy: 'USER',
-            requestedAt: new Date().toISOString(),
-          },
-        },
-      });
+      await this.enqueueCancelOrderCommand(
+        tx,
+        order.trading_pair_id,
+        order.market,
+        orderId,
+        userId,
+      );
       return { orderId, status: OrderStatus.CANCEL_PENDING };
     });
   }
@@ -947,27 +885,13 @@ export class OrdersService {
         });
 
         for (const row of rows) {
-          const cmdSeq = await nextCommandSequence(tx, row.trading_pair_id);
-          await tx.outboxEvent.create({
-            data: {
-              messageId: uuidv7(),
-              version: 1,
-              correlationId: uuidv7(),
-              streamName: ENGINE_COMMANDS_STREAM,
-              messageType: 'CancelOrder',
-              partitionKey: row.trading_pair_id,
-              commandSequence: cmdSeq,
-              occurredAt: new Date(),
-              payload: {
-                tradingPairId: row.trading_pair_id,
-                market: row.market,
-                orderId: row.id,
-                userId,
-                requestedBy: 'USER',
-                requestedAt: new Date().toISOString(),
-              },
-            },
-          });
+          await this.enqueueCancelOrderCommand(
+            tx,
+            row.trading_pair_id,
+            row.market,
+            row.id,
+            userId,
+          );
         }
 
         this.logger.log(
@@ -980,6 +904,40 @@ export class OrdersService {
     );
   }
 
+  private async releaseAmendLockIfOwned(
+    lockKey: string,
+    lockToken: string,
+  ): Promise<void> {
+    if (!this.redis) return;
+    try {
+      const redisWithEval = this.redis as Redis & {
+        eval?: (
+          script: string,
+          numkeys: number,
+          ...args: string[]
+        ) => Promise<unknown>;
+      };
+      if (typeof redisWithEval.eval === 'function') {
+        await redisWithEval.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+          1,
+          lockKey,
+          lockToken,
+        );
+        return;
+      }
+      const current = await this.redis.get(lockKey);
+      if (current === lockToken) {
+        await this.redis.del(lockKey);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Failed to release amend lock ${lockKey}`,
+        error as Error,
+      );
+    }
+  }
+
   async amendOrder(userId: string, orderId: string, dto: AmendOrderDto) {
     if (!dto.price && !dto.quantity) {
       throw new ValidationException(
@@ -987,130 +945,153 @@ export class OrdersService {
       );
     }
 
-    return this.prismaService.$transaction(async (tx: PrismaTx) => {
-      await tx.$queryRaw`
-        SELECT id FROM orders
-        WHERE id = ${orderId}::uuid
-        FOR UPDATE
-      `;
+    const acquiredAmendLock: { key: string | null; token: string | null } = {
+      key: null,
+      token: null,
+    };
 
-      const order = await tx.order.findUnique({
-        where: { id: orderId },
-        include: {
-          tradingPair: {
-            select: {
-              id: true,
-              symbol: true,
-              status: true,
-              tickSize: true,
-              stepSize: true,
-              minQuantity: true,
-              minNotional: true,
+    try {
+      return await this.prismaService.$transaction(async (tx: PrismaTx) => {
+        await tx.$queryRaw`
+          SELECT id FROM orders
+          WHERE id = ${orderId}::uuid
+          FOR UPDATE
+        `;
+
+        const order = await tx.order.findUnique({
+          where: { id: orderId },
+          include: {
+            tradingPair: {
+              select: {
+                id: true,
+                symbol: true,
+                status: true,
+                tickSize: true,
+                stepSize: true,
+                minQuantity: true,
+                minNotional: true,
+              },
             },
           },
-        },
-      });
-
-      if (!order || order.userId !== userId) {
-        throw new OrderNotFoundException();
-      }
-      if (order.tradingPair.status === TradingPairStatus.SUSPENDED) {
-        throw new MarketSuspendedException();
-      }
-      if (order.tradingPair.status !== TradingPairStatus.READY) {
-        throw new MarketNotReadyException();
-      }
-      if (
-        order.type !== PrismaOrderType.LIMIT ||
-        Boolean(order.ocoGroupId) ||
-        (order.status !== OrderStatus.OPEN &&
-          order.status !== OrderStatus.PARTIALLY_FILLED)
-      ) {
-        throw new ValidationException(
-          'Only standalone active LIMIT orders (OPEN or PARTIALLY_FILLED) can be amended',
-        );
-      }
-
-      const oldPrice = order.price ?? new Prisma.Decimal(0);
-      const newPrice = dto.price ? new Prisma.Decimal(dto.price) : oldPrice;
-      const newQuantity = dto.quantity
-        ? new Prisma.Decimal(dto.quantity)
-        : order.quantity;
-
-      if (newQuantity.lte(order.filledQuantity)) {
-        throw new ValidationException(
-          `Quantity must exceed filled quantity (${order.filledQuantity.toString()})`,
-        );
-      }
-
-      this.validateLimitConstraints(newPrice, newQuantity, order.tradingPair);
-
-      const newRemaining = newQuantity.minus(order.filledQuantity);
-      const isBuy = order.side === OrderSide.BUY;
-      let requiredLock: Prisma.Decimal;
-      if (!isBuy) {
-        requiredLock = newRemaining;
-      } else {
-        const targetAtNoFill = newPrice.mul(newRemaining);
-        const targetAtMaxFill =
-          newPrice.lt(oldPrice) && newQuantity.gt(order.quantity)
-            ? oldPrice
-                .mul(order.remainingQuantity)
-                .plus(newPrice.mul(newQuantity.minus(order.quantity)))
-            : targetAtNoFill;
-        requiredLock = Prisma.Decimal.max(targetAtNoFill, targetAtMaxFill);
-      }
-
-      const preLockedDelta = requiredLock.gt(order.remainingLockedAmount)
-        ? requiredLock.minus(order.remainingLockedAmount)
-        : new Prisma.Decimal(0);
-
-      if (preLockedDelta.gt(0)) {
-        const wallet = await tx.wallet.findUnique({
-          where: {
-            userId_assetId: {
-              userId,
-              assetId: order.lockedAssetId,
-            },
-          },
-          select: { id: true },
         });
-        if (!wallet) {
-          throw new WalletNotFoundException(
-            `user ${userId} and asset ${order.lockedAssetId}`,
+
+        if (!order || order.userId !== userId) {
+          throw new OrderNotFoundException();
+        }
+        if (order.tradingPair.status === TradingPairStatus.SUSPENDED) {
+          throw new MarketSuspendedException();
+        }
+        if (order.tradingPair.status !== TradingPairStatus.READY) {
+          throw new MarketNotReadyException();
+        }
+        if (
+          order.type !== OrderType.LIMIT ||
+          Boolean(order.ocoGroupId) ||
+          (order.status !== OrderStatus.OPEN &&
+            order.status !== OrderStatus.PARTIALLY_FILLED)
+        ) {
+          throw new ValidationException(
+            'Only standalone active LIMIT orders (OPEN or PARTIALLY_FILLED) can be amended',
           );
         }
 
-        await this.walletBalanceService.moveAvailableToLocked(tx, {
-          walletId: wallet.id,
-          amount: preLockedDelta,
-          operationId: uuidv7(),
-          referenceType: ReferenceType.ORDER,
-          referenceId: order.id,
-        });
-
-        await tx.order.update({
-          where: { id: order.id },
-          data: {
-            lockedAmount: { increment: preLockedDelta },
-            remainingLockedAmount: { increment: preLockedDelta },
+        const pendingAmend = await tx.outboxEvent?.findFirst?.({
+          where: {
+            correlationId: order.id,
+            messageType: 'AmendOrder',
+            status: OutboxStatus.PENDING,
           },
+          select: { id: true },
         });
-      }
+        if (pendingAmend) {
+          throw new ConflictException(
+            'An amend request for this order is already pending',
+          );
+        }
 
-      const newOrderSeq = await nextOrderSequence(tx, order.tradingPairId);
-      const cmdSeq = await nextCommandSequence(tx, order.tradingPairId);
+        const oldPrice = order.price ?? new Prisma.Decimal(0);
+        const newPrice = dto.price ? new Prisma.Decimal(dto.price) : oldPrice;
+        const newQuantity = dto.quantity
+          ? new Prisma.Decimal(dto.quantity)
+          : order.quantity;
 
-      await tx.outboxEvent.create({
-        data: {
-          messageId: uuidv7(),
-          version: 1,
-          correlationId: uuidv7(),
-          streamName: ENGINE_COMMANDS_STREAM,
+        if (newQuantity.lte(order.filledQuantity)) {
+          throw new ValidationException(
+            `Quantity must exceed filled quantity (${order.filledQuantity.toString()})`,
+          );
+        }
+
+        this.validateLimitConstraints(newPrice, newQuantity, order.tradingPair);
+
+        const newRemaining = newQuantity.minus(order.filledQuantity);
+        const isBuy = order.side === OrderSide.BUY;
+        let requiredLock: Prisma.Decimal;
+        if (!isBuy) {
+          requiredLock = newRemaining;
+        } else {
+          const targetAtNoFill = newPrice.mul(newRemaining);
+          const targetAtMaxFill =
+            newPrice.lt(oldPrice) && newQuantity.gt(order.quantity)
+              ? oldPrice
+                  .mul(order.remainingQuantity)
+                  .plus(newPrice.mul(newQuantity.minus(order.quantity)))
+              : targetAtNoFill;
+          requiredLock = Prisma.Decimal.max(targetAtNoFill, targetAtMaxFill);
+        }
+
+        const preLockedDelta = requiredLock.gt(order.remainingLockedAmount)
+          ? requiredLock.minus(order.remainingLockedAmount)
+          : new Prisma.Decimal(0);
+
+        if (this.redis) {
+          const lockKey = `amend:inflight:${order.id}`;
+          const lockToken = uuidv7();
+          const locked = await this.redis.set(
+            lockKey,
+            lockToken,
+            'EX',
+            30,
+            'NX',
+          );
+          if (locked !== 'OK') {
+            throw new ConflictException(
+              'An amend request for this order is already pending',
+            );
+          }
+          acquiredAmendLock.key = lockKey;
+          acquiredAmendLock.token = lockToken;
+        }
+
+        if (preLockedDelta.gt(0)) {
+          const wallet = await findWalletByAssetIdOrThrow(
+            tx,
+            userId,
+            order.lockedAssetId,
+          );
+
+          await this.walletBalanceService.moveAvailableToLocked(tx, {
+            walletId: wallet.id,
+            amount: preLockedDelta,
+            operationId: uuidv7(),
+            referenceType: ReferenceType.ORDER,
+            referenceId: order.id,
+          });
+
+          await tx.order.update({
+            where: { id: order.id },
+            data: {
+              lockedAmount: { increment: preLockedDelta },
+              remainingLockedAmount: { increment: preLockedDelta },
+            },
+          });
+        }
+
+        const newOrderSeq = await nextOrderSequence(tx, order.tradingPairId);
+
+        await enqueueEngineCommandOutboxEvent(tx, {
           messageType: 'AmendOrder',
-          partitionKey: order.tradingPairId,
-          commandSequence: cmdSeq,
-          occurredAt: new Date(),
+          tradingPairId: order.tradingPairId,
+          correlationId: order.id,
           payload: {
             tradingPairId: order.tradingPairId,
             market: order.tradingPair.symbol,
@@ -1122,10 +1103,18 @@ export class OrdersService {
             preLockedDelta: preLockedDelta.toFixed(18),
             amendedAt: new Date().toISOString(),
           },
-        },
-      });
+        });
 
-      return { orderId: order.id, status: order.status };
-    });
+        return { orderId: order.id, status: order.status };
+      });
+    } catch (error) {
+      if (acquiredAmendLock.key && acquiredAmendLock.token) {
+        await this.releaseAmendLockIfOwned(
+          acquiredAmendLock.key,
+          acquiredAmendLock.token,
+        );
+      }
+      throw error;
+    }
   }
 }

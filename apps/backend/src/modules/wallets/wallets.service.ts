@@ -1,11 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, Wallet } from '../../generated/prisma';
+import { Prisma } from '../../generated/prisma';
 import {
   buildCursorWhere,
   buildPaginatedResult,
   formatDecimal,
   ReferenceType,
-  WalletNotFoundException,
 } from '../../common';
 import { LedgerQueryDto } from './dto/ledger-query.dto';
 import { LedgerPageDto } from './dto/ledger-page.dto';
@@ -65,41 +64,6 @@ export class WalletsService {
     return buildPaginatedResult(rows, limit, (row) =>
       this.toLedgerItemDto(row),
     );
-  }
-
-  async findWalletOrThrow(
-    userId: string,
-    assetSymbol: string,
-  ): Promise<Wallet> {
-    const normalizedSymbol = assetSymbol.trim().toUpperCase();
-    const wallet = await this.prisma.wallet.findFirst({
-      where: {
-        userId,
-        asset: {
-          symbol: normalizedSymbol,
-        },
-      },
-    });
-
-    if (!wallet) {
-      throw new WalletNotFoundException(
-        `user ${userId} and asset ${assetSymbol}`,
-      );
-    }
-
-    return wallet;
-  }
-
-  async findWalletByAssetId(userId: string, assetId: string): Promise<Wallet> {
-    const wallet = await this.prisma.wallet.findUnique({
-      where: { userId_assetId: { userId, assetId } },
-    });
-
-    if (!wallet) {
-      throw new WalletNotFoundException(`user ${userId} and asset ${assetId}`);
-    }
-
-    return wallet;
   }
 
   private toWalletResponseDto(wallet: WalletWithAsset): WalletResponseDto {

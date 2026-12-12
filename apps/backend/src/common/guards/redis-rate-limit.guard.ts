@@ -6,7 +6,9 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
@@ -17,6 +19,7 @@ import {
   SKIP_RATE_LIMIT_KEY,
   type RateLimitOptions,
 } from '../decorators/rate-limit.decorator';
+import { extractBearerToken } from '../helpers';
 
 const DEFAULT_RATE_LIMIT: RateLimitOptions = {
   limit: 600,
@@ -37,11 +40,13 @@ return c
 @Injectable()
 export class RedisRateLimitGuard implements CanActivate {
   private readonly logger = new Logger(RedisRateLimitGuard.name);
-  private readonly jwtService = new JwtService();
+  private readonly fallbackJwtService = new JwtService();
 
   constructor(
     private readonly reflector: Reflector,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    @Optional() private readonly jwtService?: JwtService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -128,19 +133,16 @@ export class RedisRateLimitGuard implements CanActivate {
       if (userReq.user?.userId) {
         return `u:${userReq.user.userId}`;
       }
-      const authHeader =
-        typeof req.headers['authorization'] === 'string'
-          ? req.headers['authorization'].trim()
-          : '';
-      const bearerMatch = /^bearer\s+(.+)$/i.exec(authHeader);
-      if (bearerMatch) {
-        const token = bearerMatch[1].trim();
-        const secret = process.env['JWT_ACCESS_SECRET'];
+      const token = extractBearerToken(req.headers['authorization']);
+      if (token) {
+        const secret =
+          this.configService?.get<string>('JWT_ACCESS_SECRET') ??
+          process.env['JWT_ACCESS_SECRET'];
         if (secret) {
           try {
-            const payload = this.jwtService.verify<{ sub?: string }>(token, {
-              secret,
-            });
+            const payload = (
+              this.jwtService ?? this.fallbackJwtService
+            ).verify<{ sub?: string }>(token, { secret });
             if (typeof payload.sub === 'string' && payload.sub) {
               return `u:${payload.sub}`;
             }

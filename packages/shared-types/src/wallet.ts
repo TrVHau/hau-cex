@@ -19,10 +19,11 @@ export interface DepositIntentDto {
   faucetAddress?: string;
   decimals?: number;
   accountReference: string;
+  depositorAddress?: string;
   status: DepositStatus | string;
   amount: string | null;
   txHash?: string | null;
-  blockNumber?: number | null;
+  blockNumber?: string | null;
   confirmationCount?: number;
   requiredConfirmations?: number;
   expiresAt: string;
@@ -37,7 +38,7 @@ export interface WithdrawalItemDto {
   toAddress: string;
   amount: string;
   fee: string;
-  netAmount?: string;
+  netAmount: string;
   status: WithdrawalStatus;
   txHash: string | null;
   failureReason: string | null;
@@ -45,12 +46,48 @@ export interface WithdrawalItemDto {
   createdAt: string;
 }
 
-export interface WalletItemDto {
-  assetId: string;
-  asset: string;
+export interface WalletResponseDto {
+  id: string;
+  assetSymbol: string;
   assetName: string;
-  decimals: number;
-  available: string;
-  locked: string;
-  total: string;
+  availableBalance: string;
+  lockedBalance: string;
+  totalBalance: string;
+  updatedAt: string;
+}
+
+export interface ApiResponseDto<T> {
+  data: T;
+  requestId: string;
+}
+
+export interface WsDepositUpdatedEvent {
+  depositId: string;
+  assetSymbol?: string | null;
+  status: DepositStatus;
+  amount: string | null;
+  txHash: string | null;
+}
+
+export interface WsWalletUpdatedEvent {
+  userId: string;
+  assetId: string;
+  assetSymbol: string;
+  availableBalance: string;
+  lockedBalance: string;
+  totalBalance: string;
+  updatedAt: string;
+}
+
+export interface WsWithdrawalUpdatedEvent {
+  withdrawalId: string;
+  userId: string;
+  assetId: string;
+  assetSymbol: string;
+  amount: string;
+  netAmount: string;
+  status: WithdrawalStatus | string;
+  txHash: string | null;
+  failureReason: string | null;
+  updatedAt: string;
 }

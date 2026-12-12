@@ -2,22 +2,18 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ethers } from 'ethers';
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
-import {
-  LedgerEntryType,
-  NotificationType,
-  Prisma,
-  WithdrawalStatus,
-} from '../../generated/prisma';
+import { Prisma, WithdrawalStatus } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
-  buildWithdrawalUpdatedPayload,
-  enqueuePrivateOutboxEvent,
-  enqueueWalletSnapshotById,
   formatDecimal,
+  getBlockchainEnvConfig,
   queryLogsChunked,
-  ReferenceType,
 } from '../../common';
 import { WalletBalanceService } from './wallet-balance.service';
+import {
+  completeWithdrawalTx,
+  refundAndCloseWithdrawalTx,
+} from './wallet-withdrawal.helper';
 import { v7 as uuidv7 } from 'uuid';
 
 const EXCHANGE_VAULT_WITHDRAW_ABI = [
@@ -41,14 +37,6 @@ export class WithdrawalRelayerService {
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
-  private get rpcUrl(): string {
-    return process.env['BLOCKCHAIN_RPC_URL']?.trim() ?? '';
-  }
-
-  private get vaultAddress(): string {
-    return process.env['EXCHANGE_VAULT_ADDRESS']?.trim() ?? '';
-  }
-
   private get relayerKey(): string {
     return (
       process.env['HOT_WALLET_PRIVATE_KEY']?.trim() ||
@@ -58,14 +46,16 @@ export class WithdrawalRelayerService {
   }
 
   isConfigured(): boolean {
-    return Boolean(this.rpcUrl && this.vaultAddress && this.relayerKey);
+    const env = getBlockchainEnvConfig();
+    return Boolean(env.rpcUrl && env.vaultAddress && this.relayerKey);
   }
 
   protected createRelayerClient() {
-    const provider = new ethers.JsonRpcProvider(this.rpcUrl);
+    const env = getBlockchainEnvConfig();
+    const provider = new ethers.JsonRpcProvider(env.rpcUrl);
     const signer = new ethers.Wallet(this.relayerKey, provider);
     const vault = new ethers.Contract(
-      this.vaultAddress,
+      env.vaultAddress,
       EXCHANGE_VAULT_WITHDRAW_ABI,
       signer,
     );
@@ -171,24 +161,18 @@ export class WithdrawalRelayerService {
           if (alreadyProcessed) {
             alreadyOnChain = true;
             const latestBlock = await provider.getBlockNumber();
-            const startEnv = Number(
-              process.env['BLOCKCHAIN_START_BLOCK'] ?? '',
-            );
+            const env = getBlockchainEnvConfig();
             const fromBlock =
-              Number.isInteger(startEnv) && startEnv >= 0
-                ? startEnv
+              env.startBlock !== undefined && env.startBlock >= 0n
+                ? Number(env.startBlock)
                 : Math.max(0, latestBlock - 5000);
-            const chunkSize = Math.max(
-              1,
-              Number(process.env['BLOCKCHAIN_LOG_CHUNK_SIZE'] ?? '500') || 500,
-            );
             const filter = vault.filters.Withdrawn(onChainId);
             const logs = await queryLogsChunked(
               vault,
               filter,
               fromBlock,
               latestBlock,
-              chunkSize,
+              env.logChunkSize,
             );
             const matched = logs[logs.length - 1];
             const foundHash =
@@ -269,35 +253,27 @@ export class WithdrawalRelayerService {
     txHash: string | null,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      const row = await tx.withdrawal.findUnique({
-        where: { id: withdrawalId },
-        include: { asset: { select: { symbol: true } } },
-      });
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          userId: string;
+          status: WithdrawalStatus;
+        }>
+      >`
+        SELECT id, user_id as "userId", status
+        FROM withdrawals
+        WHERE id = ${withdrawalId}::uuid
+        FOR UPDATE
+      `;
+      const row = rows[0];
       if (!row || row.status !== WithdrawalStatus.PROCESSING) return;
 
-      const saved = await tx.withdrawal.update({
-        where: { id: withdrawalId },
-        data: {
-          status: WithdrawalStatus.COMPLETED,
-          txHash,
-          processedAt: new Date(),
-        },
-        include: { asset: { select: { symbol: true } } },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId: row.userId,
-          type: NotificationType.WALLET,
-          title: `Rút ${formatDecimal(row.amount)} ${row.asset.symbol} hoàn tất`,
-          message: `Lệnh rút ${formatDecimal(row.amount)} ${row.asset.symbol} đã được xử lý on-chain${txHash ? ` (TX: ${txHash.slice(0, 14)}...)` : ''}.`,
-        },
-      });
-      await enqueuePrivateOutboxEvent(tx, {
-        messageType: 'WithdrawalUpdated',
-        userId: saved.userId,
-        correlationId: saved.id,
-        payload: buildWithdrawalUpdatedPayload(saved),
+      await completeWithdrawalTx(tx, this.walletBalanceService, {
+        withdrawalId,
+        userId: row.userId,
+        txHash,
+        notificationMessage: (w) =>
+          `Lệnh rút ${formatDecimal(w.amount)} ${w.asset.symbol} đã được xử lý on-chain${txHash ? ` (TX: ${txHash.slice(0, 14)}...)` : ''}.`,
       });
     });
   }
@@ -325,47 +301,19 @@ export class WithdrawalRelayerService {
       const row = rows[0];
       if (!row || row.status !== WithdrawalStatus.PROCESSING) return;
 
-      const wallet = await tx.wallet.findUnique({
-        where: { userId_assetId: { userId: row.userId, assetId: row.assetId } },
+      await refundAndCloseWithdrawalTx(tx, this.walletBalanceService, {
+        withdrawalId: row.id,
+        userId: row.userId,
+        assetId: row.assetId,
+        amount: row.amount,
+        operationId,
+        nextStatus: WithdrawalStatus.FAILED,
+        failureReason: reason.slice(0, 500),
+        throwIfWalletMissing: false,
+        notificationTitle: (symbol) => `Rút ${symbol} thất bại`,
+        notificationMessage: (symbol, refundAmount) =>
+          `Giao dịch on-chain thất bại và số dư ${formatDecimal(refundAmount)} ${symbol} đã được hoàn trả.`,
       });
-      if (wallet) {
-        await this.walletBalanceService.creditAvailable(tx, {
-          walletId: wallet.id,
-          amount: new Prisma.Decimal(row.amount),
-          entryType: LedgerEntryType.WITHDRAWAL,
-          referenceType: ReferenceType.WITHDRAWAL,
-          referenceId: row.id,
-          operationId,
-        });
-      }
-
-      const saved = await tx.withdrawal.update({
-        where: { id: row.id },
-        data: {
-          status: WithdrawalStatus.FAILED,
-          failureReason: reason.slice(0, 500),
-          processedAt: new Date(),
-        },
-        include: { asset: { select: { symbol: true } } },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId: row.userId,
-          type: NotificationType.WALLET,
-          title: `Rút ${saved.asset.symbol} thất bại`,
-          message: `Giao dịch on-chain thất bại và số dư ${formatDecimal(saved.amount)} ${saved.asset.symbol} đã được hoàn trả.`,
-        },
-      });
-      await enqueuePrivateOutboxEvent(tx, {
-        messageType: 'WithdrawalUpdated',
-        userId: saved.userId,
-        correlationId: saved.id,
-        payload: buildWithdrawalUpdatedPayload(saved),
-      });
-      if (wallet) {
-        await enqueueWalletSnapshotById(tx, wallet.id);
-      }
     });
   }
 

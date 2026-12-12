@@ -93,6 +93,11 @@ func (o *Order) IsStopTriggered(lastPrice fixed.Decimal) bool {
 	return lastPrice.Cmp(o.StopPrice) >= 0
 }
 
+func (o *Order) SetTrailingStopFromExtreme(extreme fixed.Decimal) {
+	o.TrailingExtremePrice = extreme
+	o.StopPrice = o.ComputeTrailingStopPrice(extreme)
+}
+
 func (o *Order) UpdateAndCheckTrailing(lastPrice fixed.Decimal) (bool, bool) {
 	if lastPrice.Cmp(fixed.Zero()) <= 0 || o.CallbackRate.Cmp(fixed.Zero()) <= 0 {
 		return false, false
@@ -100,52 +105,37 @@ func (o *Order) UpdateAndCheckTrailing(lastPrice fixed.Decimal) (bool, bool) {
 
 	if o.TrailingExtremePrice.Cmp(fixed.Zero()) <= 0 {
 		if o.ActivationPrice.Cmp(fixed.Zero()) > 0 {
-			if o.Side == Sell && lastPrice.Cmp(o.ActivationPrice) < 0 {
-				return false, false
-			}
-			if o.Side == Buy && lastPrice.Cmp(o.ActivationPrice) > 0 {
+			if (o.Side == Sell && lastPrice.Cmp(o.ActivationPrice) < 0) ||
+				(o.Side == Buy && lastPrice.Cmp(o.ActivationPrice) > 0) {
 				return false, false
 			}
 		}
-		o.TrailingExtremePrice = lastPrice
-		o.StopPrice = o.ComputeTrailingStopPrice(lastPrice)
+		o.SetTrailingStopFromExtreme(lastPrice)
 		return true, false
 	}
 
 	updated := false
-	if o.Side == Sell {
-		if lastPrice.Cmp(o.TrailingExtremePrice) > 0 {
-			o.TrailingExtremePrice = lastPrice
-			o.StopPrice = o.ComputeTrailingStopPrice(lastPrice)
-			updated = true
-		}
-		if o.StopPrice.Cmp(fixed.Zero()) > 0 && lastPrice.Cmp(o.StopPrice) <= 0 {
-			return updated, true
-		}
-		return updated, false
-	}
-
-	if lastPrice.Cmp(o.TrailingExtremePrice) < 0 {
-		o.TrailingExtremePrice = lastPrice
-		o.StopPrice = o.ComputeTrailingStopPrice(lastPrice)
+	isNewExtreme := (o.Side == Sell && lastPrice.Cmp(o.TrailingExtremePrice) > 0) ||
+		(o.Side == Buy && lastPrice.Cmp(o.TrailingExtremePrice) < 0)
+	if isNewExtreme {
+		o.SetTrailingStopFromExtreme(lastPrice)
 		updated = true
 	}
-	if o.StopPrice.Cmp(fixed.Zero()) > 0 && lastPrice.Cmp(o.StopPrice) >= 0 {
-		return updated, true
-	}
-	return updated, false
+
+	hasStop := o.StopPrice.Cmp(fixed.Zero()) > 0
+	crossed := hasStop && ((o.Side == Sell && lastPrice.Cmp(o.StopPrice) <= 0) ||
+		(o.Side == Buy && lastPrice.Cmp(o.StopPrice) >= 0))
+	return updated, crossed
 }
 
 func (o *Order) ComputeTrailingStopPrice(extreme fixed.Decimal) fixed.Decimal {
-	hundred := fixed.MustParse("100")
-	one := fixed.MustParse("1")
-	ratio := o.CallbackRate.DivFloor(hundred)
+	ratio := o.CallbackRate.DivFloor(fixed.Hundred)
 	if o.Side == Sell {
-		factor := one.Sub(ratio)
+		factor := fixed.One.Sub(ratio)
 		if factor.Cmp(fixed.Zero()) <= 0 {
 			return fixed.Zero()
 		}
 		return extreme.Mul(factor)
 	}
-	return extreme.Mul(one.Add(ratio))
+	return extreme.Mul(fixed.One.Add(ratio))
 }

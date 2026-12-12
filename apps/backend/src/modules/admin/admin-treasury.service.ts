@@ -1,5 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { LedgerEntryType, Prisma, UserRole } from '../../generated/prisma';
+import { Injectable } from '@nestjs/common';
+import { LedgerEntryType, Prisma } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
   buildCursorWhere,
@@ -7,50 +7,23 @@ import {
   formatDecimal,
   PaginatedResponseDto,
   ReferenceType,
+  resolveTreasuryAccount,
 } from '../../common';
-import {
-  AdminTreasuryAccountInfo,
-  AdminTreasuryLedgerItem,
-  AdminTreasuryOverview,
-} from './types';
+import { AdminTreasuryLedgerItem, AdminTreasuryOverview } from './types';
 import { TreasuryLedgerQueryDto } from './dto/treasury-ledger-query.dto';
+
+const TREASURY_FEE_ENTRY_TYPES = [
+  LedgerEntryType.TRADING_FEE,
+  LedgerEntryType.WITHDRAWAL_FEE,
+];
 
 @Injectable()
 export class AdminTreasuryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private async resolveTreasuryAccount(): Promise<AdminTreasuryAccountInfo> {
-    const envTreasuryId = process.env['TREASURY_USER_ID']?.trim();
-    const select = {
-      id: true,
-      email: true,
-      fullName: true,
-      role: true,
-    } as const;
-
-    const account = envTreasuryId
-      ? await this.prisma.user.findUnique({
-          where: { id: envTreasuryId },
-          select,
-        })
-      : await this.prisma.user.findFirst({
-          where: { role: UserRole.SYSTEM },
-          orderBy: { createdAt: 'asc' },
-          select,
-        });
-
-    if (!account) {
-      throw new NotFoundException(
-        'Treasury system account not found (check TREASURY_USER_ID or seed data)',
-      );
-    }
-
-    return account;
-  }
-
-  /** Tổng quan ví Treasury và tổng doanh thu phí giao dịch theo asset */
+  /** Tổng quan ví Treasury và tổng doanh thu phí giao dịch & phí rút theo asset */
   async getTreasuryOverview(): Promise<AdminTreasuryOverview> {
-    const account = await this.resolveTreasuryAccount();
+    const account = await resolveTreasuryAccount(this.prisma);
 
     const [assets, wallets, feeStats, lastFeeEntry] = await Promise.all([
       this.prisma.asset.findMany({
@@ -76,7 +49,7 @@ export class AdminTreasuryService {
         by: ['assetId'],
         where: {
           userId: account.id,
-          entryType: LedgerEntryType.TRADING_FEE,
+          entryType: { in: TREASURY_FEE_ENTRY_TYPES },
         },
         _sum: { amount: true },
         _count: { id: true },
@@ -84,7 +57,7 @@ export class AdminTreasuryService {
       this.prisma.ledgerEntry.findFirst({
         where: {
           userId: account.id,
-          entryType: LedgerEntryType.TRADING_FEE,
+          entryType: { in: TREASURY_FEE_ENTRY_TYPES },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { createdAt: true },
@@ -135,7 +108,7 @@ export class AdminTreasuryService {
   async getTreasuryLedger(
     query: TreasuryLedgerQueryDto,
   ): Promise<PaginatedResponseDto<AdminTreasuryLedgerItem>> {
-    const account = await this.resolveTreasuryAccount();
+    const account = await resolveTreasuryAccount(this.prisma);
     const { assetSymbol, entryType, limit = 20, cursor } = query;
     const normalizedSymbol = assetSymbol?.trim().toUpperCase();
     const cursorFilter = buildCursorWhere(cursor);

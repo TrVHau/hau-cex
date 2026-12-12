@@ -4,22 +4,13 @@
  */
 
 import { useSyncExternalStore } from 'react';
+import type { StoredUser } from '../types';
+
+export type { StoredUser };
 
 const ACCESS_TOKEN_KEY = 'hau_cex_access_token';
 const REFRESH_TOKEN_KEY = 'hau_cex_refresh_token';
 const USER_KEY = 'hau_cex_user';
-
-export interface StoredUser {
-  id?: string;
-  userId: string;
-  email: string;
-  fullName?: string | null;
-  role: 'USER' | 'ADMIN' | 'SYSTEM';
-  status?: 'ACTIVE' | 'LOCKED';
-  twoFactorEnabled?: boolean;
-  createdAt?: string;
-  lastLoginAt?: string | null;
-}
 
 const authListeners = new Set<() => void>();
 

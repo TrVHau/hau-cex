@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
@@ -29,9 +30,20 @@ type EngineSnapshot struct {
 	LastProcessedCmdSeq uint64             `json:"lastProcessedCmdSeq"`
 	LastTradeSequence   uint64             `json:"lastTradeSequence"`
 	LastBookSequence    uint64             `json:"lastBookSequence"`
-	Bids                []*orderbook.Order `json:"bids"`
-	Asks                []*orderbook.Order `json:"asks"`
-	StopOrders          []*orderbook.Order `json:"stopOrders,omitempty"`
+	Bids                []*orderbook.Order   `json:"bids"`
+	Asks                []*orderbook.Order   `json:"asks"`
+	StopOrders          []*orderbook.Order   `json:"stopOrders,omitempty"`
+	InFlight            *pair.InFlightBatch  `json:"inFlight,omitempty"`
+}
+
+func cloneInFlightBatch(batch *pair.InFlightBatch) *pair.InFlightBatch {
+	if batch == nil {
+		return nil
+	}
+	return &pair.InFlightBatch{
+		CommandSequence: batch.CommandSequence,
+		Events:          slices.Clone(batch.Events),
+	}
 }
 
 type SnapshotDocument struct {
@@ -60,7 +72,8 @@ func (c *Customer) buildSnapshot(streamID string) SnapshotDocument {
 			LastBookSequence:    eng.LastBookSequence,
 			Bids:                bids,
 			Asks:                asks,
-			StopOrders:          append([]*orderbook.Order(nil), eng.StopOrders...),
+			StopOrders:          slices.Clone(eng.StopOrders),
+			InFlight:            cloneInFlightBatch(eng.InFlight),
 		})
 	}
 	return SnapshotDocument{
@@ -102,6 +115,7 @@ func (c *Customer) restoreSnapshot(doc SnapshotDocument) {
 			LastProcessedCmdSeq: snap.LastProcessedCmdSeq,
 			LastTradeSequence:   snap.LastTradeSequence,
 			LastBookSequence:    snap.LastBookSequence,
+			InFlight:            cloneInFlightBatch(snap.InFlight),
 		}
 	}
 	c.lastSnapshotStreamID = doc.SnapshotStreamID

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '../../generated/prisma';
 
-const UUID_REGEX =
+export const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function toDeterministicUuid(seed: string): string {
@@ -19,7 +19,7 @@ export function hashOrderPayload(
   side: string,
   type: string,
   price: Prisma.Decimal | null,
-  quantity: Prisma.Decimal,
+  quantity: Prisma.Decimal | null,
   quoteAmount?: Prisma.Decimal | null,
   timeInForce = 'GTC',
   stopPrice?: Prisma.Decimal | null,
@@ -27,11 +27,12 @@ export function hashOrderPayload(
   activationPrice?: Prisma.Decimal | null,
 ): string {
   const priceStr = price ? price.toFixed(18) : 'MARKET';
+  const qtyStr = quantity ? quantity.toFixed(18) : 'QUOTE_BUDGET';
   const stopStr = stopPrice ? stopPrice.toFixed(18) : '';
   const budgetStr = quoteAmount ? quoteAmount.toFixed(18) : '';
   const rateStr = callbackRate ? callbackRate.toFixed(4) : '';
   const actStr = activationPrice ? activationPrice.toFixed(18) : '';
-  const raw = `${symbol}|${side}|${type}|${timeInForce}|${priceStr}|${stopStr}|${quantity.toFixed(18)}|${budgetStr}|${rateStr}|${actStr}`;
+  const raw = `${symbol}|${side}|${type}|${timeInForce}|${priceStr}|${stopStr}|${qtyStr}|${budgetStr}|${rateStr}|${actStr}`;
   return createHash('sha256').update(raw).digest('hex');
 }
 

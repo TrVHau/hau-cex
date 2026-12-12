@@ -9,7 +9,15 @@ import (
 
 const Scale = 18
 
-var scaleInt = new(big.Int).Exp(big.NewInt(10), big.NewInt(Scale), nil)
+var (
+	scaleInt   = new(big.Int).Exp(big.NewInt(10), big.NewInt(Scale), nil)
+	zeroBigInt = big.NewInt(0)
+
+	// ZeroDecimal, One, and Hundred are immutable shared fixed.Decimal constants.
+	ZeroDecimal = Decimal{raw: zeroBigInt}
+	One         = MustParse("1")
+	Hundred     = MustParse("100")
+)
 
 // decimal là fixed point integer: value = raw /10^18
 type Decimal struct {
@@ -17,7 +25,7 @@ type Decimal struct {
 }
 
 func Zero() Decimal {
-	return Decimal{raw: big.NewInt(0)}
+	return ZeroDecimal
 }
 
 func MustParse(value string) Decimal {
@@ -30,7 +38,7 @@ func MustParse(value string) Decimal {
 
 func (d Decimal) rawValue() *big.Int {
 	if d.raw == nil {
-		return big.NewInt(0)
+		return zeroBigInt
 	}
 	return d.raw
 }
@@ -39,30 +47,55 @@ func (d Decimal) IsZero() bool {
 	return d.rawValue().Sign() == 0
 }
 
-// parse tu string "1.5000000000000000"
+func isASCIIUnsignedDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// parse tu string "1.5000000000000000" (also accepts ".5", rejects "1.-5")
 func Parse(s string) (Decimal, error) {
+	if s == "" {
+		return Zero(), fmt.Errorf("invalid decimal: empty string")
+	}
+
+	rawInput := s
 	negative := strings.HasPrefix(s, "-")
 	if negative {
 		s = s[1:]
 	}
 
-	parts := strings.SplitN(s, ".", 2)
+	intStr, fracStr, hasDot := strings.Cut(s, ".")
+	if intStr == "" && (!hasDot || fracStr == "") {
+		return Zero(), fmt.Errorf("invalid decimal: %s", rawInput)
+	}
+	if intStr != "" && !isASCIIUnsignedDigits(intStr) {
+		return Zero(), fmt.Errorf("invalid decimal: %s", rawInput)
+	}
+
 	intPart := new(big.Int)
-	if _, ok := intPart.SetString(parts[0], 10); !ok {
-		return Zero(), fmt.Errorf("invalid decimal: %s", s)
+	if intStr != "" {
+		if _, ok := intPart.SetString(intStr, 10); !ok {
+			return Zero(), fmt.Errorf("invalid decimal: %s", rawInput)
+		}
 	}
 
 	raw := new(big.Int).Mul(intPart, scaleInt)
-	if len(parts) == 2 {
-		frac := parts[1]
-		if len(frac) > Scale {
-			frac = frac[:Scale]
+	if hasDot {
+		if !isASCIIUnsignedDigits(fracStr) {
+			return Zero(), fmt.Errorf("invalid decimal fraction: %s", rawInput)
+		}
+		if len(fracStr) > Scale {
+			fracStr = fracStr[:Scale]
 		} else {
-			frac = frac + strings.Repeat("0", Scale-len(frac))
+			fracStr = fracStr + strings.Repeat("0", Scale-len(fracStr))
 		}
 		fracInt := new(big.Int)
-		if _, ok := fracInt.SetString(frac, 10); !ok {
-			return Zero(), fmt.Errorf("invalid decimal fraction: %s", s)
+		if _, ok := fracInt.SetString(fracStr, 10); !ok {
+			return Zero(), fmt.Errorf("invalid decimal fraction: %s", rawInput)
 		}
 		raw.Add(raw, fracInt)
 	}

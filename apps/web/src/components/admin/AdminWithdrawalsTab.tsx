@@ -1,9 +1,16 @@
 import { useState } from 'react';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, XCircle } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { Card, Badge, Button, Spinner } from '../ui';
-import { parseApiError, formatDateTime, formatDecimal } from '../../lib/utils';
+import { useCursorInfiniteQuery } from '../../hooks/useApi';
+import { Card, Badge, Button, Spinner, LoadMoreFooter } from '../ui';
+import {
+  formatDateTime,
+  formatDecimal,
+  getWithdrawalStatusVariant,
+  parseApiError,
+  truncateMiddle,
+} from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { WithdrawalStatus } from '../../types';
 
@@ -23,17 +30,14 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
     hasNextPage: hasNextWithdrawals,
     isFetchingNextPage: fetchingNextWithdrawals,
     fetchNextPage: fetchNextWithdrawals,
-  } = useInfiniteQuery({
+  } = useCursorInfiniteQuery({
     queryKey: ['admin', 'withdrawals', withdrawalStatusFilter],
-    queryFn: ({ pageParam }) =>
+    queryFn: (cursor) =>
       adminApi.getWithdrawals({
         status: withdrawalStatusFilter || undefined,
-        cursor: pageParam,
+        cursor,
         limit: 20,
       }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
   });
 
   const completeWithdrawal = useMutation({
@@ -41,6 +45,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
       adminApi.completeWithdrawal(id, txHash),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       onSuccess(t('admin.wdApprovedMsg'));
@@ -53,6 +58,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
       adminApi.rejectWithdrawal(id, reason),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
       void queryClient.invalidateQueries({ queryKey: ['wallets'] });
       onSuccess(t('admin.wdRejectedMsg'));
@@ -129,19 +135,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                       </td>
                       <td className="py-3 px-4 font-mono text-[#848e9c]">{w.toAddress}</td>
                       <td className="py-3 px-4">
-                        <Badge
-                          variant={
-                            w.status === 'COMPLETED'
-                              ? 'green'
-                              : w.status === 'PENDING'
-                                ? 'yellow'
-                                : w.status === 'PROCESSING'
-                                  ? 'blue'
-                                  : w.status === 'FAILED'
-                                    ? 'red'
-                                    : 'gray'
-                          }
-                        >
+                        <Badge variant={getWithdrawalStatusVariant(w.status)}>
                           {w.status}
                         </Badge>
                       </td>
@@ -189,7 +183,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
                           </div>
                         ) : (
                           <span className="text-[#5e6673] font-mono">
-                            {w.txHash ? `${w.txHash.slice(0, 10)}...` : (w.failureReason ?? '—')}
+                            {w.txHash ? truncateMiddle(w.txHash, 10, 0) : (w.failureReason ?? '—')}
                           </span>
                         )}
                       </td>
@@ -200,18 +194,12 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
             </table>
           </div>
 
-          {hasNextWithdrawals && (
-            <div className="p-3 border-t border-[#232933] flex justify-center">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void fetchNextWithdrawals()}
-                isLoading={fetchingNextWithdrawals}
-              >
-                {t('admin.wdLoadMore')}
-              </Button>
-            </div>
-          )}
+          <LoadMoreFooter
+            hasNextPage={hasNextWithdrawals}
+            isFetchingNextPage={fetchingNextWithdrawals}
+            onLoadMore={() => { void fetchNextWithdrawals(); }}
+            label={t('admin.wdLoadMore')}
+          />
         </>
       )}
     </Card>

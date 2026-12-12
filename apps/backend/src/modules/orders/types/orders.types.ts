@@ -36,28 +36,3 @@ export interface OrderTradeItem {
   takerSide: string;
   matchedAt: string;
 }
-
-export interface PlaceOrderOutboxPayload {
-  tradingPairId: string;
-  market: string;
-  orderId: string;
-  userId: string;
-  side: string;
-  type: string;
-  timeInForce?: string;
-  price: string;
-  stopPrice?: string;
-  quantity: string;
-  maxQuoteBudget?: string;
-  quoteBudgetMode?: boolean;
-  orderSequence: string;
-  createdAt: string;
-}
-
-export interface CancelOrderOutboxPayload {
-  tradingPairId: string;
-  market: string;
-  orderId: string;
-  userId: string;
-  cancelledAt: string;
-}

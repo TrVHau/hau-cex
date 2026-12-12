@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Key, Eye, EyeOff, AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { Key, Eye, EyeOff, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useChangePassword } from '../../hooks/useAuth';
-import { Button } from '../ui';
+import { Button, Modal } from '../ui';
 import { PasswordRequirements } from '../ui/PasswordRequirements';
 import { validateStrongPassword } from '../../lib/passwordPolicy';
 import { useI18n } from '../../lib/i18nContext';
@@ -61,27 +61,19 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-[#14171d] border border-[#2b3240] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative">
-        <div className="flex items-center justify-between pb-4 border-b border-[#232933]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#f5b642]/10 text-[#f5b642] flex items-center justify-center">
-              <Key className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-white">{t('profile.changePassword')}</h3>
-              <p className="text-[11px] text-[#848e9c]">{t('profile.pwdModalSubtitle')}</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-[#848e9c] hover:text-white p-1 rounded-lg hover:bg-[#1e232d] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => { void handleSubmit(e); }} className="mt-4 space-y-4">
+    <Modal
+      onClose={onClose}
+      title={t('profile.changePassword')}
+      subtitle={t('profile.pwdModalSubtitle')}
+      icon={<Key className="w-5 h-5" />}
+      iconClassName="w-9 h-9 rounded-xl bg-[#f5b642]/10 text-[#f5b642]"
+      maxWidthClassName="max-w-md"
+      panelClassName="bg-[#14171d] border border-[#2b3240] rounded-2xl"
+      backdropClassName="bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+      bodyClassName="p-6"
+      closeIconSize="md"
+    >
+      <form onSubmit={(e) => { void handleSubmit(e); }} className="space-y-4">
           {passwordError && (
             <div className="p-3 bg-[#f6465d]/10 border border-[#f6465d]/30 rounded-lg flex items-center gap-2.5 text-xs text-[#f6465d]">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -191,7 +183,6 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </Modal>
   );
 }

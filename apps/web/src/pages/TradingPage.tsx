@@ -16,7 +16,7 @@ import { ActiveOrdersPanel } from '../components/trading/ActiveOrdersPanel';
 import { CandlestickChart } from '../components/trading/CandlestickChart';
 import { Spinner, CoinIcon, PairIcon } from '../components/ui';
 import { useI18n } from '../lib/i18nContext';
-import { formatPrice } from '../lib/utils';
+import { formatPrice, toDecimalOrNull } from '../lib/utils';
 
 export function TradingPage() {
   const { symbol: rawSymbol = 'BTC_USDT' } = useParams<{ symbol: string }>();
@@ -75,8 +75,9 @@ export function TradingPage() {
 
   const lastPrice = ticker?.lastPrice ?? market.lastPrice ?? market.ticker?.lastPrice ?? null;
   const rawChange24h = ticker?.priceChange24h ?? market.ticker?.priceChange24h ?? null;
-  const change24h = rawChange24h !== null ? parseFloat(rawChange24h) : null;
-  const isPositive = change24h !== null && change24h >= 0;
+  const change24hDec = toDecimalOrNull(rawChange24h);
+  const change24h = change24hDec ? change24hDec.toNumber() : null;
+  const isPositive = change24hDec !== null && change24hDec.gte(0);
   const isCurrentFav = favorites.includes(market.symbol);
 
   const filteredMiniMarkets = allMarkets.filter((m) => {
@@ -234,10 +235,9 @@ export function TradingPage() {
                   const isSelected = m.symbol === market.symbol;
                   const mLastPrice = m.lastPrice ?? m.ticker?.lastPrice;
                   const mPrice = mLastPrice ? formatPrice(mLastPrice, m.tickSize) : '—';
-                  const rawMChange = m.ticker?.priceChange24h;
-                  const mChange =
-                    rawMChange !== null && rawMChange !== undefined ? parseFloat(rawMChange) : null;
-                  const mPos = mChange !== null && mChange >= 0;
+                  const mChangeDec = toDecimalOrNull(m.ticker?.priceChange24h);
+                  const mChange = mChangeDec ? mChangeDec.toNumber() : null;
+                  const mPos = mChangeDec !== null && mChangeDec.gte(0);
                   const isFav = favorites.includes(m.symbol);
 
                   return (

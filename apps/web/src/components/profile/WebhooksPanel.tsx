@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Webhook, Plus, Trash2, Send, Copy, CheckCircle2 } from 'lucide-react';
-import { Button, Badge, Input, Alert, Spinner } from '../ui';
+import { Webhook, Plus, Trash2, Send } from 'lucide-react';
+import { Alert, Badge, Button, CopyableSecretBanner, Input, Spinner } from '../ui';
 import {
   useCreateWebhook,
   useDeleteWebhook,
@@ -8,17 +8,12 @@ import {
   useUpdateWebhook,
   useWebhooks,
 } from '../../hooks/useApi';
+import { WEBHOOK_EVENT_TYPES } from '@hau-cex/shared-types';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { WebhookEventType, WebhookSubscription } from '../../types';
 
-const ALL_EVENTS: WebhookEventType[] = [
-  'ORDER_FILLED',
-  'ORDER_CANCELLED',
-  'DEPOSIT_CREDITED',
-  'WITHDRAWAL_COMPLETED',
-  'WITHDRAWAL_FAILED',
-];
+const ALL_EVENTS = WEBHOOK_EVENT_TYPES;
 
 export function WebhooksPanel() {
   const { t } = useI18n();
@@ -35,7 +30,6 @@ export function WebhooksPanel() {
     'WITHDRAWAL_COMPLETED',
   ]);
   const [newlyCreated, setNewlyCreated] = useState<WebhookSubscription | null>(null);
-  const [copiedSecret, setCopiedSecret] = useState(false);
   const [pingFeedback, setPingFeedback] = useState<{
     ok: boolean;
     message: string;
@@ -61,16 +55,6 @@ export function WebhooksPanel() {
         },
       },
     );
-  };
-
-  const handleCopy = async (val: string) => {
-    try {
-      await navigator.clipboard.writeText(val);
-      setCopiedSecret(true);
-      window.setTimeout(() => setCopiedSecret(false), 1800);
-    } catch {
-      // ignore
-    }
   };
 
   const handleTestPing = (id: string) => {
@@ -118,29 +102,10 @@ export function WebhooksPanel() {
       </div>
 
       {newlyCreated?.secret && (
-        <div className="p-3 bg-[#0ecb81]/10 border border-[#0ecb81]/30 rounded-lg space-y-1.5 text-xs">
-          <div className="font-semibold text-[#0ecb81]">
-            {t('profile.webhookSecretOnce')}
-          </div>
-          <div className="flex items-center justify-between gap-2 bg-[#0e1116] border border-[#232933] rounded px-2.5 py-1.5">
-            <span className="font-mono text-[#eaecef] break-all">
-              {newlyCreated.secret}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void handleCopy(newlyCreated.secret!);
-              }}
-              className="shrink-0 text-[#848e9c] hover:text-white cursor-pointer"
-            >
-              {copiedSecret ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-        </div>
+        <CopyableSecretBanner
+          notice={t('profile.webhookSecretOnce')}
+          secret={newlyCreated.secret}
+        />
       )}
 
       {pingFeedback && (

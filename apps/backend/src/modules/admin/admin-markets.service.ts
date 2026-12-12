@@ -8,12 +8,10 @@ import {
 import { Prisma, TradingPair, TradingPairStatus } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
-  ENGINE_COMMANDS_STREAM,
+  enqueueEngineCommandOutboxEvent,
+  enqueueOpenMarketCommand,
   formatDecimal,
-  nextCommandSequence,
-  PrismaTx,
 } from '../../common';
-import { OpenMarketPayload, SuspendMarketPayload } from '../engine/types';
 import { v7 as uuidv7 } from 'uuid';
 import { AdminAuditService } from './admin-audit.service';
 import { CreateMarketDto, UpdateMarketDto } from './dto/admin-market.dto';
@@ -50,40 +48,6 @@ export class AdminMarketsService {
     };
   }
 
-  private async enqueueOpenMarketCommand(
-    tx: PrismaTx,
-    pair: TradingPair,
-  ): Promise<void> {
-    const cmdSeq = await nextCommandSequence(tx, pair.id);
-    const payload: OpenMarketPayload = {
-      tradingPairId: pair.id,
-      market: pair.symbol,
-      baseAssetId: pair.baseAssetId,
-      quoteAssetId: pair.quoteAssetId,
-      pricePrecision: pair.pricePrecision,
-      quantityPrecision: pair.quantityPrecision,
-      tickSize: pair.tickSize.toFixed(18),
-      stepSize: pair.stepSize.toFixed(18),
-      minQuantity: pair.minQuantity.toFixed(18),
-      minNotional: pair.minNotional.toFixed(18),
-      openedAt: new Date().toISOString(),
-    };
-
-    await tx.outboxEvent.create({
-      data: {
-        messageId: uuidv7(),
-        version: 1,
-        correlationId: uuidv7(),
-        streamName: ENGINE_COMMANDS_STREAM,
-        messageType: 'OpenMarket',
-        partitionKey: pair.id,
-        commandSequence: cmdSeq,
-        occurredAt: new Date(),
-        payload: payload as unknown as Prisma.InputJsonValue,
-      },
-    });
-  }
-
   /** Liệt kê tất cả trading pairs kèm thông tin cấu hình */
   async listMarkets(): Promise<AdminMarketItem[]> {
     const pairs = await this.prisma.tradingPair.findMany({
@@ -95,6 +59,27 @@ export class AdminMarketsService {
     });
 
     return pairs.map((p) => this.toMarketItem(p));
+  }
+
+  private validateMarketFeeAndNotional(params: {
+    minNotional: Prisma.Decimal;
+    makerFeeRate: Prisma.Decimal;
+    takerFeeRate: Prisma.Decimal;
+  }): void {
+    const { minNotional, makerFeeRate, takerFeeRate } = params;
+    if (minNotional.lt(0)) {
+      throw new BadRequestException('minNotional must be non-negative');
+    }
+    if (
+      makerFeeRate.lt(0) ||
+      takerFeeRate.lt(0) ||
+      makerFeeRate.gt('0.1') ||
+      takerFeeRate.gt('0.1')
+    ) {
+      throw new BadRequestException(
+        'Fee rates must be between 0 and 10% (0.1)',
+      );
+    }
   }
 
   /** Niêm yết cặp giao dịch mới + tạo Postgres sequence + gửi OpenMarket tới Matching Engine */
@@ -122,9 +107,11 @@ export class AdminMarketsService {
         'tickSize, stepSize, and minQuantity must be greater than zero',
       );
     }
-    if (makerFeeRate.gt('0.1') || takerFeeRate.gt('0.1')) {
-      throw new BadRequestException('Fee rate cannot exceed 10% (0.1)');
-    }
+    this.validateMarketFeeAndNotional({
+      minNotional,
+      makerFeeRate,
+      takerFeeRate,
+    });
 
     const created = await this.prisma.$transaction(
       async (tx) => {
@@ -194,7 +181,7 @@ export class AdminMarketsService {
           data: { tradingPairId: pair.id, lastValue: 0n },
         });
 
-        await this.enqueueOpenMarketCommand(tx, pair);
+        await enqueueOpenMarketCommand(tx, pair);
 
         await this.audit?.record(tx, {
           adminUserId,
@@ -246,23 +233,28 @@ export class AdminMarketsService {
         }
         data.minQuantity = minQ;
       }
+      let nextMinNotional = existing.minNotional;
+      let nextMakerFee = existing.makerFeeRate;
+      let nextTakerFee = existing.takerFeeRate;
+
       if (dto.minNotional !== undefined) {
-        data.minNotional = new Prisma.Decimal(dto.minNotional);
+        nextMinNotional = new Prisma.Decimal(dto.minNotional);
+        data.minNotional = nextMinNotional;
       }
       if (dto.makerFeeRate !== undefined) {
-        const maker = new Prisma.Decimal(dto.makerFeeRate);
-        if (maker.gt('0.1')) {
-          throw new BadRequestException('makerFeeRate cannot exceed 10%');
-        }
-        data.makerFeeRate = maker;
+        nextMakerFee = new Prisma.Decimal(dto.makerFeeRate);
+        data.makerFeeRate = nextMakerFee;
       }
       if (dto.takerFeeRate !== undefined) {
-        const taker = new Prisma.Decimal(dto.takerFeeRate);
-        if (taker.gt('0.1')) {
-          throw new BadRequestException('takerFeeRate cannot exceed 10%');
-        }
-        data.takerFeeRate = taker;
+        nextTakerFee = new Prisma.Decimal(dto.takerFeeRate);
+        data.takerFeeRate = nextTakerFee;
       }
+
+      this.validateMarketFeeAndNotional({
+        minNotional: nextMinNotional,
+        makerFeeRate: nextMakerFee,
+        takerFeeRate: nextTakerFee,
+      });
 
       const saved = await tx.tradingPair.update({
         where: { id: marketId },
@@ -326,7 +318,12 @@ export class AdminMarketsService {
           );
         }
 
-        await this.enqueueOpenMarketCommand(tx, pair);
+        await tx.tradingPair.update({
+          where: { id: pair.id },
+          data: { status: TradingPairStatus.RECOVERING },
+        });
+
+        await enqueueOpenMarketCommand(tx, pair);
 
         await this.audit?.record(tx, {
           adminUserId,
@@ -334,13 +331,13 @@ export class AdminMarketsService {
           targetType: 'TRADING_PAIR',
           targetId: pair.id,
           before: { status: pair.status },
-          after: { status: 'OPENING' },
+          after: { status: TradingPairStatus.RECOVERING },
         });
       },
       { timeout: 10_000 },
     );
 
-    return { status: 'OPENING' };
+    return { status: TradingPairStatus.RECOVERING };
   }
 
   /** Set DB SUSPENDED và ghi outbox SuspendMarket trong cùng transaction */
@@ -369,26 +366,14 @@ export class AdminMarketsService {
           data: { status: TradingPairStatus.SUSPENDED },
         });
 
-        const cmdSeq = await nextCommandSequence(tx, pair.id);
-
-        const payload: SuspendMarketPayload = {
+        await enqueueEngineCommandOutboxEvent(tx, {
+          messageType: 'SuspendMarket',
           tradingPairId: pair.id,
-          market: pair.symbol,
-          reason: reason ?? 'Admin suspended',
-          suspendedAt: new Date().toISOString(),
-        };
-
-        await tx.outboxEvent.create({
-          data: {
-            messageId: uuidv7(),
-            version: 1,
-            correlationId: uuidv7(),
-            streamName: ENGINE_COMMANDS_STREAM,
-            messageType: 'SuspendMarket',
-            partitionKey: pair.id,
-            commandSequence: cmdSeq,
-            occurredAt: new Date(),
-            payload: payload as unknown as Prisma.InputJsonValue,
+          payload: {
+            tradingPairId: pair.id,
+            market: pair.symbol,
+            reason: reason ?? 'Admin suspended',
+            suspendedAt: new Date().toISOString(),
           },
         });
 

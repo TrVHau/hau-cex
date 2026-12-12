@@ -2,6 +2,7 @@ package orderbook
 
 import (
 	"container/heap"
+	"slices"
 
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
 )
@@ -66,4 +67,19 @@ func (sb *SideBook) RemoveOrder(orderID string, price fixed.Decimal) bool {
 
 func (sb *SideBook) Levels() map[string]*PriceLevel {
 	return sb.levels
+}
+
+// SortedLevels returns price levels ordered descending (best bid first) or ascending (best ask first).
+func (sb *SideBook) SortedLevels(descending bool) []*PriceLevel {
+	levels := make([]*PriceLevel, 0, len(sb.levels))
+	for _, level := range sb.levels {
+		levels = append(levels, level)
+	}
+	slices.SortFunc(levels, func(a, b *PriceLevel) int {
+		if descending {
+			return b.Price.Cmp(a.Price)
+		}
+		return a.Price.Cmp(b.Price)
+	})
+	return levels
 }

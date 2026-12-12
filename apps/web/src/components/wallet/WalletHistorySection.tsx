@@ -6,7 +6,14 @@ import {
   useTransfers,
 } from '../../hooks/useApi';
 import { Button, Badge, Spinner, Alert } from '../ui';
-import { formatDecimal, formatDateTime, getDepositStatusMeta, parseApiError } from '../../lib/utils';
+import {
+  formatDateTime,
+  formatDecimal,
+  getDepositStatusMeta,
+  getWithdrawalStatusVariant,
+  parseApiError,
+  truncateMiddle,
+} from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { DepositIntent } from '../../types';
 
@@ -81,22 +88,18 @@ export function WalletHistorySection({
                         {dep.amount ? formatDecimal(dep.amount, 6) : '—'}
                       </td>
                       <td className="py-2.5 px-4 font-sans">
-                        <span
-                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${meta.className}`}
-                        >
+                        <Badge variant={meta.variant} size="sm">
                           {meta.label}
                           {dep.confirmationCount !== undefined && dep.status === 'CONFIRMING'
                             ? ` (${dep.confirmationCount})`
                             : ''}
-                        </span>
+                        </Badge>
                       </td>
                       <td className="py-2.5 px-4 font-mono text-[#848e9c]">
-                        {dep.accountReference.slice(0, 10)}...{dep.accountReference.slice(-6)}
+                        {truncateMiddle(dep.accountReference)}
                       </td>
                       <td className="py-2.5 px-4 font-mono text-[#848e9c]">
-                        {dep.txHash
-                          ? `${dep.txHash.slice(0, 10)}...${dep.txHash.slice(-6)}`
-                          : '—'}
+                        {dep.txHash ? truncateMiddle(dep.txHash) : '—'}
                       </td>
                       <td className="py-2.5 px-4 text-right text-[#848e9c] font-sans">
                         {formatDateTime(dep.expiresAt)}
@@ -165,20 +168,7 @@ export function WalletHistorySection({
                         {formatDecimal(w.amount, 6)}
                       </td>
                       <td className="py-2 px-3 font-sans">
-                        <Badge
-                          variant={
-                            w.status === 'COMPLETED'
-                              ? 'green'
-                              : w.status === 'PENDING'
-                                ? 'yellow'
-                                : w.status === 'PROCESSING'
-                                  ? 'blue'
-                                  : w.status === 'FAILED'
-                                    ? 'red'
-                                    : 'gray'
-                          }
-                          size="sm"
-                        >
+                        <Badge variant={getWithdrawalStatusVariant(w.status)} size="sm">
                           {w.status}
                         </Badge>
                       </td>
@@ -201,7 +191,7 @@ export function WalletHistorySection({
                           </button>
                         ) : (
                           <span className="text-[#5e6673] font-mono text-[10px]">
-                            {w.txHash ? `${w.txHash.slice(0, 8)}...` : '—'}
+                            {w.txHash ? truncateMiddle(w.txHash, 8, 0) : '—'}
                           </span>
                         )}
                       </td>

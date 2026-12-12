@@ -14,7 +14,7 @@ import {
   useRevokeAllOtherSessions,
 } from '../../hooks/useAuth';
 import type { UserPreferences } from '../../types';
-import { Button, Badge } from '../ui';
+import { Button, Badge, PreferenceToggleRow } from '../ui';
 import { useI18n } from '../../lib/i18nContext';
 
 interface SecurityTabProps {
@@ -83,20 +83,13 @@ export function SecurityTab({
           </Button>
         </div>
 
-        <div className="flex items-center justify-between p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-          <div>
-            <div className="text-xs font-semibold text-white">{t('profile.loginAlertsTitle')}</div>
-            <div className="text-[10px] text-[#848e9c]">
-              {t('profile.loginAlertsDesc')}
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={notifLogin}
-            onChange={(e) => onSavePref({ notifLogin: e.target.checked })}
-            className="accent-[#f5b642] w-4 h-4 cursor-pointer"
-          />
-        </div>
+        <PreferenceToggleRow
+          title={t('profile.loginAlertsTitle')}
+          description={t('profile.loginAlertsDesc')}
+          checked={notifLogin}
+          onChange={(checked) => onSavePref({ notifLogin: checked })}
+          compact
+        />
       </div>
 
       {/* 2. Two-Factor Authentication Card */}

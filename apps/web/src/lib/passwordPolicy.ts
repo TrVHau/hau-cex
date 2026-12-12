@@ -1,3 +1,5 @@
+import { authEn, authVi } from './i18n/auth';
+
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 100;
 
@@ -36,19 +38,6 @@ export function getPasswordErrorKey(password: string): PasswordErrorKey | null {
   return null;
 }
 
-const DEFAULT_PWD_ERRORS: Record<'en' | 'vi', Record<PasswordErrorKey, string>> = {
-  en: {
-    'auth.pwdErrLength': 'Password must be 8 to 100 characters.',
-    'auth.pwdErrSpaces': 'Password must not contain whitespace.',
-    'auth.pwdErrComplexity': 'Password must include uppercase, lowercase, number, and special character.',
-  },
-  vi: {
-    'auth.pwdErrLength': 'Mật khẩu phải từ 8 đến 100 ký tự.',
-    'auth.pwdErrSpaces': 'Mật khẩu không được chứa khoảng trắng.',
-    'auth.pwdErrComplexity': 'Mật khẩu phải bao gồm chữ hoa, chữ thường, chữ số và ký tự đặc biệt.',
-  },
-};
-
 export function validateStrongPassword(
   password: string,
   tFn?: (key: PasswordErrorKey) => string,
@@ -60,5 +49,5 @@ export function validateStrongPassword(
     typeof localStorage !== 'undefined' && localStorage.getItem('hau_cex_lang') === 'en'
       ? 'en'
       : 'vi';
-  return DEFAULT_PWD_ERRORS[lang][key];
+  return lang === 'en' ? authEn[key] : authVi[key];
 }

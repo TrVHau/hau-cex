@@ -24,14 +24,13 @@ import {
   buildOrderUpdatedPayload,
   buildWalletUpdatedPayload,
   closeBlockingStreamClient,
-  ensureStreamConsumerGroup,
   getBlockingStreamClient,
-  isNoGroupError,
+  parseStreamFieldArray,
+  runRedisStreamConsumer,
   ENGINE_EVENTS_STREAM,
   MARKET_EVENTS_STREAM,
   ENGINE_EVENTS_CONSUMER_GROUP,
   ORDERBOOK_CACHE_PREFIX,
-  reclaimStaleStreamMessages,
 } from '../../common';
 
 const CONSUMER_GROUP = ENGINE_EVENTS_CONSUMER_GROUP;
@@ -72,145 +71,30 @@ export class EngineEventConsumerService
   }
 
   private async consumeLoop(): Promise<void> {
-    try {
-      await ensureStreamConsumerGroup(
-        this.redis,
-        ENGINE_EVENTS_STREAM,
-        CONSUMER_GROUP,
-        '0',
-      );
-    } catch (error) {
-      this.logger.error('Failed to create consumer group', error);
-      return;
-    }
-
-    // Drain any unacknowledged events in PEL before listening for new events
-    try {
-      await this.drainPending();
-    } catch (error) {
-      this.logger.error('Failed to drain pending engine events', error);
-    }
-
-    let ticks = 0;
-    while (this.running) {
-      try {
-        await this.processBatch();
-        ticks += 1;
-        if (ticks >= 50) {
-          ticks = 0;
-          await this.drainPending();
-        }
-      } catch (error) {
-        if (!this.running) break;
-        if (isNoGroupError(error)) {
-          this.logger.warn(
-            'Engine events stream/group missing; recreating consumer group',
-          );
-          await ensureStreamConsumerGroup(
-            this.redis,
-            ENGINE_EVENTS_STREAM,
-            CONSUMER_GROUP,
-            '0',
-          ).catch(() => undefined);
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          continue;
-        }
-        this.logger.error('Engine event consumer error', error);
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-
-  private async drainPending(): Promise<void> {
-    const claimed = await reclaimStaleStreamMessages(
-      this.redis,
-      ENGINE_EVENTS_STREAM,
-      CONSUMER_GROUP,
-      CONSUMER_NAME,
-    );
-    for (const [msgId, fieldArray] of claimed) {
-      try {
-        await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
-      } catch (err) {
-        this.logger.error(
-          `Error processing reclaimed engine event ${msgId}`,
-          err,
-        );
-      }
-    }
-
-    while (this.running) {
-      const result = (await this.getStreamReader().xreadgroup(
-        'GROUP',
-        CONSUMER_GROUP,
-        CONSUMER_NAME,
-        'COUNT',
-        '10',
-        'STREAMS',
-        ENGINE_EVENTS_STREAM,
-        '0',
-      )) as [string, [string, string[]][]][] | null;
-
-      if (
-        !result ||
-        result.length === 0 ||
-        !result[0][1] ||
-        result[0][1].length === 0
-      ) {
-        break;
-      }
-
-      let processedInPass = 0;
-      for (const [, messages] of result) {
-        for (const [msgId, fieldArray] of messages) {
+    await runRedisStreamConsumer({
+      baseRedis: this.redis,
+      getStreamReader: () => this.getStreamReader(),
+      stream: ENGINE_EVENTS_STREAM,
+      group: CONSUMER_GROUP,
+      consumer: CONSUMER_NAME,
+      logger: this.logger,
+      isRunning: () => this.running,
+      pendingCount: 10,
+      batchCount: 10,
+      blockMs: 200,
+      idleTickDelayMs: 50,
+      reclaimEveryTicks: 50,
+      drainFullPelOnReclaim: true,
+      onBatch: async (entries) => {
+        for (const [msgId, fieldArray] of entries) {
           try {
-            await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
-            processedInPass += 1;
+            await this.handleMessage(msgId, parseStreamFieldArray(fieldArray));
           } catch (err) {
-            this.logger.error(`Failed pending engine event ${msgId}`, err);
+            this.logger.error(`Error handling engine event ${msgId}`, err);
           }
         }
-      }
-      if (processedInPass === 0) break;
-    }
-  }
-
-  private async processBatch(): Promise<void> {
-    const result = (await this.getStreamReader().xreadgroup(
-      'GROUP',
-      CONSUMER_GROUP,
-      CONSUMER_NAME,
-      'COUNT',
-      '10',
-      'BLOCK',
-      '200',
-      'STREAMS',
-      ENGINE_EVENTS_STREAM,
-      '>',
-    )) as [string, [string, string[]][]][] | null;
-
-    if (!result) return;
-
-    for (const [, messages] of result) {
-      for (const [msgId, fieldArray] of messages) {
-        try {
-          await this.handleMessage(msgId, this.parseFieldArray(fieldArray));
-        } catch (err) {
-          this.logger.error(`Error handling engine event ${msgId}`, err);
-        }
-      }
-    }
-  }
-
-  private parseFieldArray(fieldArray: string[]): Record<string, string> {
-    const fields: Record<string, string> = {};
-    if (fieldArray) {
-      for (let i = 0; i < fieldArray.length; i += 2) {
-        fields[fieldArray[i]] = fieldArray[i + 1] ?? '';
-      }
-    }
-    return fields;
+      },
+    });
   }
 
   private async handleMessage(
@@ -361,6 +245,17 @@ export class EngineEventConsumerService
           'payload',
           jsonStr,
         );
+      }
+
+      if (
+        (messageType === 'OrderAmended' ||
+          messageType === 'AmendOrderRejected' ||
+          messageType === 'OrderCancelled' ||
+          messageType === 'OrderRejected') &&
+        typeof payload.orderId === 'string' &&
+        payload.orderId.length > 0
+      ) {
+        await this.redis.del(`amend:inflight:${payload.orderId}`);
       }
 
       await this.publishPrivateEngineUpdates(messageType, payload);

@@ -6,6 +6,7 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import { POSITIVE_DECIMAL_REGEX, TOTP_CODE_REGEX } from '../../../common';
 
 export class CreateTransferDto {
   @IsString()
@@ -16,7 +17,7 @@ export class CreateTransferDto {
   recipientEmail!: string;
 
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'amount must be a positive decimal string',
   })
   amount!: string;
@@ -28,6 +29,6 @@ export class CreateTransferDto {
 
   @IsOptional()
   @IsString()
-  @Matches(/^\d{6}$/, { message: 'totpCode must be exactly 6 digits' })
+  @Matches(TOTP_CODE_REGEX, { message: 'totpCode must be exactly 6 digits' })
   totpCode?: string;
 }

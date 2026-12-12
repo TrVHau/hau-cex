@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { PaginatedResponseDto } from '../dto/paginated-response.dto';
+import { UUID_REGEX } from './idempotency.helper';
 
 export interface CursorPayload {
   id: string;
@@ -14,9 +15,6 @@ export function encodeCursor(item: { id: string; createdAt: Date }): string {
     }),
   ).toString('base64url');
 }
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function decodeCursor(cursor: string): CursorPayload {
   try {
@@ -41,33 +39,35 @@ export function decodeCursor(cursor: string): CursorPayload {
 }
 
 /**
- * Builds Prisma OR filter for cursor-based pagination (descending order by createdAt, then id)
+ * Builds Prisma OR filter for cursor-based pagination (descending order by dateField, then id)
  */
-export function buildCursorWhere(cursor?: string) {
+export function buildCursorWhere<TField extends string = 'createdAt'>(
+  cursor?: string,
+  dateField: TField = 'createdAt' as TField,
+) {
   if (!cursor) return undefined;
   const decoded = decodeCursor(cursor);
   const cursorDate = new Date(decoded.createdAt);
   return {
     OR: [
-      { createdAt: { lt: cursorDate } },
+      { [dateField]: { lt: cursorDate } },
       {
-        createdAt: cursorDate,
+        [dateField]: cursorDate,
         id: { lt: decoded.id },
       },
     ],
-  };
+  } as { OR: Array<Record<string, unknown>> };
 }
 
 /**
  * Formats fetched rows (where query used limit + 1) into a standard PaginatedResponseDto
  */
-export function buildPaginatedResult<
-  TRow extends { id: string; createdAt: Date },
-  TDto,
->(
+export function buildPaginatedResult<TRow extends { id: string }, TDto>(
   rows: TRow[],
   limit: number,
   mapper: (row: TRow) => TDto,
+  getCursorDate: (row: TRow) => Date = (row) =>
+    (row as unknown as { createdAt: Date }).createdAt,
 ): PaginatedResponseDto<TDto> {
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
@@ -75,7 +75,10 @@ export function buildPaginatedResult<
 
   return {
     items: items.map(mapper),
-    nextCursor: hasMore && lastItem ? encodeCursor(lastItem) : null,
+    nextCursor:
+      hasMore && lastItem
+        ? encodeCursor({ id: lastItem.id, createdAt: getCursorDate(lastItem) })
+        : null,
     hasMore,
   };
 }

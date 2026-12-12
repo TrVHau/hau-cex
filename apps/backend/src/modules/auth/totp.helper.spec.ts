@@ -5,7 +5,6 @@ import {
   decryptTotpSecret,
   encryptTotpSecret,
   generateBase32Secret,
-  verifyTotpCode,
   verifyTotpCodeWithStep,
 } from './totp.helper';
 
@@ -45,14 +44,26 @@ describe('totp.helper', () => {
     const validPrev = computeTotpForStep(secret, currentStep - 1);
     const invalidFar = computeTotpForStep(secret, currentStep + 5);
 
-    expect(verifyTotpCode(secret, validNow)).toBe(true);
-    expect(verifyTotpCode(secret, validPrev)).toBe(true);
-    expect(verifyTotpCode(secret, invalidFar)).toBe(false);
-    expect(verifyTotpCode(secret, 'abc123')).toBe(false);
-    expect(verifyTotpCode(secret, '12345')).toBe(false);
-
-    const stepResult = verifyTotpCodeWithStep(secret, validNow);
-    expect(stepResult).toEqual({ valid: true, matchedStep: currentStep });
+    expect(verifyTotpCodeWithStep(secret, validNow)).toEqual({
+      valid: true,
+      matchedStep: currentStep,
+    });
+    expect(verifyTotpCodeWithStep(secret, validPrev)).toEqual({
+      valid: true,
+      matchedStep: currentStep - 1,
+    });
+    expect(verifyTotpCodeWithStep(secret, invalidFar)).toEqual({
+      valid: false,
+      matchedStep: null,
+    });
+    expect(verifyTotpCodeWithStep(secret, 'abc123')).toEqual({
+      valid: false,
+      matchedStep: null,
+    });
+    expect(verifyTotpCodeWithStep(secret, '12345')).toEqual({
+      valid: false,
+      matchedStep: null,
+    });
   });
 
   it('encrypts and decrypts TOTP secrets with AES-256-GCM and supports legacy plaintext fallback', () => {

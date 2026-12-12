@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import Decimal from 'decimal.js';
 import {
   applyOrderUpdatedEvent,
+  buildOrderSubmissionPayload,
   computeBuyOcoRefPrice,
   estimateBuyTotal,
   estimateSellTotal,
+  floorToStep,
   parseOrderBookUpdateTimestamp,
 } from '../src/lib/realtimeOrderHelpers.ts';
 import type { Order, WsOrderUpdated } from '../src/types/index.ts';
@@ -143,5 +145,56 @@ describe('realtimeOrderHelpers (Batch 3 Web regression suite)', () => {
       }),
       null,
     );
+  });
+
+  it('quantizes steps with floorToStep and builds unified BUY/SELL order payloads', () => {
+    assert.equal(floorToStep(new Decimal('1.23456'), '0.001').toFixed(), '1.234');
+    assert.equal(floorToStep(new Decimal('0.99999'), '0').toFixed(), '0.99999');
+
+    const buyTrailing = buildOrderSubmissionPayload({
+      symbol: 'BTC_USDT',
+      baseAsset: 'BTC',
+      quoteAsset: 'USDT',
+      side: 'BUY',
+      orderType: 'TRAILING_STOP',
+      timeInForce: 'GTC',
+      marketBuyMode: 'QUOTE',
+      price: '',
+      stopPrice: '',
+      ocoStopLimitPrice: '',
+      callbackRate: '2.5',
+      activationPrice: '65000',
+      quantity: '',
+      quoteAmount: '500',
+    });
+    assert.deepEqual(buyTrailing, {
+      payload: {
+        kind: 'SINGLE',
+        symbol: 'BTC_USDT',
+        side: 'BUY',
+        type: 'TRAILING_STOP',
+        callbackRate: '2.5',
+        activationPrice: '65000',
+        quoteAmount: '500',
+      },
+    });
+
+    const sellInvalid = buildOrderSubmissionPayload({
+      symbol: 'BTC_USDT',
+      baseAsset: 'BTC',
+      quoteAsset: 'USDT',
+      side: 'SELL',
+      orderType: 'MARKET',
+      timeInForce: 'GTC',
+      marketBuyMode: 'QUOTE',
+      price: '',
+      stopPrice: '',
+      ocoStopLimitPrice: '',
+      callbackRate: '',
+      activationPrice: '',
+      quantity: '0',
+      quoteAmount: '',
+    });
+    assert.deepEqual(sellInvalid, { error: 'Please enter BTC quantity.' });
   });
 });

@@ -4,26 +4,24 @@ import {
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import {
-  LedgerEntryType,
-  NotificationType,
-  Prisma,
-  WithdrawalStatus,
-} from '../../generated/prisma';
+import { WithdrawalStatus } from '../../generated/prisma';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
   buildCursorWhere,
   buildPaginatedResult,
   buildWithdrawalUpdatedPayload,
   enqueuePrivateOutboxEvent,
-  enqueueWalletSnapshotById,
   formatDecimal,
   PaginatedResponseDto,
-  ReferenceType,
-  WalletNotFoundException,
 } from '../../common';
 import { WalletBalanceService } from '../wallets/wallet-balance.service';
 import { WithdrawalRelayerService } from '../wallets/withdrawal-relayer.service';
+import {
+  completeWithdrawalTx,
+  formatWithdrawalBase,
+  refundAndCloseWithdrawalTx,
+  type WithdrawalWithUserAndAsset,
+} from '../wallets/wallet-withdrawal.helper';
 import { v7 as uuidv7 } from 'uuid';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminWithdrawalItem } from './types';
@@ -32,13 +30,6 @@ import {
   CompleteWithdrawalDto,
   RejectWithdrawalDto,
 } from './dto/process-withdrawal.dto';
-
-type WithdrawalWithRelations = Prisma.WithdrawalGetPayload<{
-  include: {
-    user: { select: { email: true } };
-    asset: { select: { symbol: true; contractAddress: true } };
-  };
-}>;
 
 @Injectable()
 export class AdminWithdrawalsService {
@@ -142,33 +133,13 @@ export class AdminWithdrawalsService {
         return { mode: 'ONCHAIN' as const, saved };
       }
 
-      const saved = await tx.withdrawal.update({
-        where: { id: withdrawalId },
-        data: {
-          status: WithdrawalStatus.COMPLETED,
-          txHash: manualTxHash,
-          approvedAt: new Date(),
-          processedAt: new Date(),
-        },
-        include: {
-          user: { select: { email: true } },
-          asset: { select: { symbol: true, contractAddress: true } },
-        },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId: row.userId,
-          type: NotificationType.WALLET,
-          title: `Rút ${formatDecimal(saved.amount)} ${saved.asset.symbol} hoàn tất`,
-          message: `Lệnh rút ${formatDecimal(saved.amount)} ${saved.asset.symbol} đã được duyệt và hoàn thành.`,
-        },
-      });
-      await enqueuePrivateOutboxEvent(tx, {
-        messageType: 'WithdrawalUpdated',
-        userId: saved.userId,
-        correlationId: saved.id,
-        payload: buildWithdrawalUpdatedPayload(saved),
+      const saved = await completeWithdrawalTx(tx, this.walletBalanceService, {
+        withdrawalId,
+        userId: row.userId,
+        txHash: manualTxHash,
+        approvedAt: new Date(),
+        notificationMessage: (w) =>
+          `Lệnh rút ${formatDecimal(w.amount)} ${w.asset.symbol} đã được duyệt và hoàn thành.`,
       });
       await this.audit?.record(tx, {
         adminUserId,
@@ -239,53 +210,22 @@ export class AdminWithdrawalsService {
         );
       }
 
-      const wallet = await tx.wallet.findUnique({
-        where: { userId_assetId: { userId: row.userId, assetId: row.assetId } },
-      });
-      if (!wallet) {
-        throw new WalletNotFoundException(
-          `user ${row.userId} and asset ${row.assetId}`,
-        );
-      }
-
-      const refundAmount = new Prisma.Decimal(row.amount);
-      await this.walletBalanceService.creditAvailable(tx, {
-        walletId: wallet.id,
-        amount: refundAmount,
-        entryType: LedgerEntryType.WITHDRAWAL,
-        referenceType: ReferenceType.WITHDRAWAL,
-        referenceId: row.id,
-        operationId,
-      });
-
-      const saved = await tx.withdrawal.update({
-        where: { id: withdrawalId },
-        data: {
-          status: WithdrawalStatus.FAILED,
-          failureReason: reason,
-          processedAt: new Date(),
-        },
-        include: {
-          user: { select: { email: true } },
-          asset: { select: { symbol: true, contractAddress: true } },
-        },
-      });
-
-      await tx.notification.create({
-        data: {
+      const saved = await refundAndCloseWithdrawalTx(
+        tx,
+        this.walletBalanceService,
+        {
+          withdrawalId: row.id,
           userId: row.userId,
-          type: NotificationType.WALLET,
-          title: `Lệnh rút ${saved.asset.symbol} bị từ chối`,
-          message: `Lệnh rút ${formatDecimal(refundAmount)} ${saved.asset.symbol} đã bị từ chối (${reason}) và hoàn lại số dư.`,
+          assetId: row.assetId,
+          amount: row.amount,
+          operationId,
+          nextStatus: WithdrawalStatus.FAILED,
+          failureReason: reason,
+          notificationTitle: (symbol) => `Lệnh rút ${symbol} bị từ chối`,
+          notificationMessage: (symbol, refundAmount) =>
+            `Lệnh rút ${formatDecimal(refundAmount)} ${symbol} đã bị từ chối (${reason}) và hoàn lại số dư.`,
         },
-      });
-      await enqueuePrivateOutboxEvent(tx, {
-        messageType: 'WithdrawalUpdated',
-        userId: saved.userId,
-        correlationId: saved.id,
-        payload: buildWithdrawalUpdatedPayload(saved),
-      });
-      await enqueueWalletSnapshotById(tx, wallet.id);
+      );
       await this.audit?.record(tx, {
         adminUserId,
         action: 'WITHDRAWAL_REJECTED',
@@ -302,22 +242,12 @@ export class AdminWithdrawalsService {
     return this.toItem(updated);
   }
 
-  private toItem(w: WithdrawalWithRelations): AdminWithdrawalItem {
+  private toItem(w: WithdrawalWithUserAndAsset): AdminWithdrawalItem {
     return {
-      id: w.id,
+      ...formatWithdrawalBase(w),
       userId: w.userId,
       userEmail: w.user.email,
-      assetSymbol: w.asset.symbol,
-      toAddress: w.toAddress,
-      amount: formatDecimal(w.amount),
-      fee: formatDecimal(w.fee),
-      netAmount: formatDecimal(w.amount.minus(w.fee)),
-      status: w.status,
-      txHash: w.txHash,
-      failureReason: w.failureReason,
       approvedAt: w.approvedAt?.toISOString() ?? null,
-      processedAt: w.processedAt?.toISOString() ?? null,
-      createdAt: w.createdAt.toISOString(),
     };
   }
 }

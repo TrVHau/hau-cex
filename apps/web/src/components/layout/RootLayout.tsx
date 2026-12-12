@@ -11,7 +11,7 @@ export function RootLayout() {
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const { data: user } = useCurrentUser();
-  useUserSocket(user?.userId);
+  useUserSocket(user?.userId || user?.id);
 
   if (AUTH_ROUTES.has(location.pathname)) {
     return (

@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { Card, Badge, Button, Spinner, CoinIcon, Input } from '../ui';
+import { useCursorInfiniteQuery } from '../../hooks/useApi';
+import { Card, Badge, Button, Spinner, CoinIcon, Input, LoadMoreFooter, Modal } from '../ui';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { AdminAsset } from '../../types';
@@ -52,12 +53,9 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
     hasNextPage: hasNextAssets,
     isFetchingNextPage: fetchingNextAssets,
     fetchNextPage: fetchNextAssets,
-  } = useInfiniteQuery({
+  } = useCursorInfiniteQuery({
     queryKey: ['admin', 'assets'],
-    queryFn: ({ pageParam }) => adminApi.getAssets({ cursor: pageParam, limit: 20 }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
+    queryFn: (cursor) => adminApi.getAssets({ cursor, limit: 20 }),
   });
 
   const refreshAssets = () => {
@@ -279,33 +277,28 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
               </table>
             </div>
 
-            {hasNextAssets && (
-              <div className="p-3 border-t border-[#232933] flex justify-center">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void fetchNextAssets()}
-                  isLoading={fetchingNextAssets}
-                >
-                  {t('admin.astLoadMore')}
-                </Button>
-              </div>
-            )}
+            <LoadMoreFooter
+              hasNextPage={hasNextAssets}
+              isFetchingNextPage={fetchingNextAssets}
+              onLoadMore={() => { void fetchNextAssets(); }}
+              label={t('admin.astLoadMore')}
+            />
           </>
         )}
       </Card>
 
       {formState && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={handleSubmit}
-            className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-3 shadow-2xl"
-          >
-            <div className="text-sm font-bold text-white">
-              {formState.mode === 'create'
-                ? t('admin.astModalCreateTitle')
-                : t('admin.astModalEditTitle', { symbol: formState.symbol })}
-            </div>
+        <Modal
+          onClose={() => setFormState(null)}
+          title={
+            formState.mode === 'create'
+              ? t('admin.astModalCreateTitle')
+              : t('admin.astModalEditTitle', { symbol: formState.symbol })
+          }
+          maxWidthClassName="max-w-md"
+          panelClassName="bg-[#14171d] border border-[#2b3240] rounded-xl"
+        >
+          <form onSubmit={handleSubmit} className="space-y-3">
 
             <div className="grid grid-cols-2 gap-3">
               <Input
@@ -410,7 +403,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
               </Button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </>
   );

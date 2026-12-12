@@ -10,43 +10,31 @@ import {
   useCancelAllOrders,
   useAmendOrder,
 } from '../../hooks/useApi';
-import { Button, Badge, Spinner, CoinIcon, Input } from '../ui';
+import {
+  Button,
+  Badge,
+  Spinner,
+  CoinIcon,
+  Input,
+  LoadMoreFooter,
+  Modal,
+} from '../ui';
 import {
   formatPrice,
-  formatQty,
   formatDecimal,
   formatDateTime,
   formatTime,
+  getOrderStatusVariant,
   parseApiError,
 } from '../../lib/utils';
+import { computeOrderMetrics, getMarketPrecision } from '../../lib/portfolio';
 import { useI18n } from '../../lib/i18nContext';
-import type { Order, OrderStatus, OrderTrade, WalletBalance } from '../../types';
-import Decimal from 'decimal.js';
+import type { Order, OrderTrade, WalletBalance } from '../../types';
 
 interface Props {
   currentSymbol?: string;
   tickSize: string;
   basePrecision: number;
-}
-
-function getOrderStatusVariant(status: OrderStatus): 'green' | 'blue' | 'yellow' | 'red' | 'purple' | 'gray' {
-  switch (status) {
-    case 'FILLED':
-      return 'green';
-    case 'TRIGGER_PENDING':
-      return 'purple';
-    case 'OPEN':
-    case 'PARTIALLY_FILLED':
-      return 'blue';
-    case 'PENDING':
-    case 'CANCEL_PENDING':
-      return 'yellow';
-    case 'CANCELLED':
-    case 'REJECTED':
-      return 'red';
-    default:
-      return 'gray';
-  }
 }
 
 export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Props) {
@@ -83,14 +71,8 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
   const cancelAllOrders = useCancelAllOrders();
   const amendOrder = useAmendOrder();
 
-  const getPairPrecision = (sym?: string) => {
-    const matched = markets.find((m) => m.symbol === sym);
-    return {
-      tickSize: matched?.tickSize ?? tickSize,
-      basePrec: matched?.basePrecision ?? basePrecision,
-      quotePrec: matched?.quotePrecision ?? 2,
-    };
-  };
+  const getPairPrecision = (sym?: string) =>
+    getMarketPrecision(markets, sym, { tickSize, basePrec: basePrecision });
 
   const allOrders = historyPages?.pages.flatMap((p) => p.items) ?? [];
   const myTrades = tradesPages?.pages.flatMap((p) => p.items) ?? [];
@@ -180,32 +162,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           const isBuy = o.side === 'BUY';
           const orderKey = o.id || (o as unknown as { orderId?: string }).orderId || `order-${idx}`;
           const prec = getPairPrecision(o.symbol);
-          const canCancel =
-            o.status === 'PENDING' ||
-            o.status === 'TRIGGER_PENDING' ||
-            o.status === 'OPEN' ||
-            o.status === 'PARTIALLY_FILLED';
-          const canAmend =
-            o.type === 'LIMIT' &&
-            !o.ocoGroupId &&
-            (o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED');
-          let total = '—';
-          let filledPct = '0%';
-          try {
-            if (o.price) {
-              total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(prec.quotePrec);
-            } else if (o.quoteBudget) {
-              total = formatDecimal(o.quoteBudget, prec.quotePrec);
-            }
-            if (new Decimal(o.quantity).gt(0)) {
-              filledPct = new Decimal(o.filledQty)
-                .div(new Decimal(o.quantity))
-                .mul(100)
-                .toFixed(0) + '%';
-            }
-          } catch {
-            // ignore
-          }
+          const { total, filledPct, canCancel, canAmend } = computeOrderMetrics(o, prec.quotePrec);
 
           return (
             <tr key={orderKey} className="hover:bg-[#1a1e26] transition-colors">
@@ -250,7 +207,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                 )}
               </td>
               <td className="py-2 px-1.5 text-right text-white whitespace-nowrap">
-                {formatQty(o.quantity, prec.basePrec)}
+                {formatDecimal(o.quantity, prec.basePrec)}
               </td>
               <td className="py-2 px-1.5 text-right text-[#848e9c] whitespace-nowrap">
                 <div className="flex items-center justify-end gap-1">
@@ -409,18 +366,14 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
           ) : (
             <>
               {renderOrderRows(filteredHistoryOrders, true)}
-              {hasNextHistory && (
-                <div className="p-3 border-t border-[#1c212a] flex justify-center">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    isLoading={fetchingNextHistory}
-                    onClick={() => { void fetchNextHistory(); }}
-                  >
-                    {t('common.loadMore')}
-                  </Button>
-                </div>
-              )}
+              <LoadMoreFooter
+                hasNextPage={hasNextHistory}
+                isFetchingNextPage={fetchingNextHistory}
+                onLoadMore={() => { void fetchNextHistory(); }}
+                label={t('common.loadMore')}
+                size="xs"
+                borderClassName="border-[#1c212a]"
+              />
             </>
           )
         )}
@@ -470,7 +423,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                           <Badge variant={tr.role === 'MAKER' ? 'blue' : 'yellow'} size="sm">{tr.role}</Badge>
                         </td>
                         <td className="py-2.5 px-2.5 text-right text-white">{formatPrice(tr.price, prec.tickSize)}</td>
-                        <td className="py-2.5 px-2.5 text-right text-white">{formatQty(tr.quantity, prec.basePrec)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-white">{formatDecimal(tr.quantity, prec.basePrec)}</td>
                         <td className="py-2.5 px-2.5 text-right text-[#848e9c]">{formatDecimal(tr.fee, 6)}</td>
                         <td className="py-2.5 px-2.5 text-right font-medium text-white">{formatDecimal(tr.quoteAmount, prec.quotePrec)}</td>
                       </tr>
@@ -478,18 +431,14 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
                   })}
                 </tbody>
               </table>
-              {hasNextTrades && (
-                <div className="p-3 border-t border-[#1c212a] flex justify-center">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    isLoading={fetchingNextTrades}
-                    onClick={() => { void fetchNextTrades(); }}
-                  >
-                    {t('common.loadMore')}
-                  </Button>
-                </div>
-              )}
+              <LoadMoreFooter
+                hasNextPage={hasNextTrades}
+                isFetchingNextPage={fetchingNextTrades}
+                onLoadMore={() => { void fetchNextTrades(); }}
+                label={t('common.loadMore')}
+                size="xs"
+                borderClassName="border-[#1c212a]"
+              />
             </>
           )
         )}
@@ -536,11 +485,14 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
       </div>
 
       {amendTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={(e) => { void handleAmendSubmit(e); }}
-            className="w-full max-w-xs max-h-[90vh] overflow-y-auto bg-[#14171d] border border-[#2b3240] rounded-xl p-4 space-y-3 shadow-2xl"
-          >
+        <Modal
+          onClose={() => setAmendTarget(null)}
+          maxWidthClassName="max-w-xs"
+          panelClassName="bg-[#14171d] border border-[#2b3240] rounded-xl"
+          backdropClassName="bg-black/70"
+          bodyClassName="p-4"
+        >
+          <form onSubmit={(e) => { void handleAmendSubmit(e); }} className="space-y-3">
             <div className="text-sm font-bold text-white">
               {t('order.amendTitle', {
                 symbol: amendTarget.order.symbol,
@@ -577,7 +529,7 @@ export function ActiveOrdersPanel({ currentSymbol, tickSize, basePrecision }: Pr
               </Button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

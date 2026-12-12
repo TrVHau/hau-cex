@@ -59,6 +59,32 @@ export class AdminAssetsService {
     return buildPaginatedResult(rows, limit, (a) => this.toAssetItem(a));
   }
 
+  private validateAssetFeesAndLimits(params: {
+    withdrawalFee: Prisma.Decimal;
+    minWithdrawal: Prisma.Decimal;
+    dailyWithdrawalLimit: Prisma.Decimal | null;
+  }): void {
+    const { withdrawalFee, minWithdrawal, dailyWithdrawalLimit } = params;
+    if (
+      withdrawalFee.lt(0) ||
+      minWithdrawal.lt(0) ||
+      dailyWithdrawalLimit?.lt(0)
+    ) {
+      throw new BadRequestException(
+        'Fee and limit amounts must be non-negative',
+      );
+    }
+    if (
+      dailyWithdrawalLimit &&
+      dailyWithdrawalLimit.gt(0) &&
+      dailyWithdrawalLimit.lt(minWithdrawal)
+    ) {
+      throw new BadRequestException(
+        'dailyWithdrawalLimit must be greater than or equal to minWithdrawal',
+      );
+    }
+  }
+
   /** Thêm mới một Asset */
   async createAsset(
     dto: CreateAssetDto,
@@ -77,11 +103,11 @@ export class AdminAssetsService {
       dto.dailyWithdrawalLimit !== null
         ? new Prisma.Decimal(dto.dailyWithdrawalLimit)
         : null;
-    if (withdrawalFee.lt(0) || minWithdrawal.lt(0) || dailyLimit?.lt(0)) {
-      throw new BadRequestException(
-        'Fee and limit amounts must be non-negative',
-      );
-    }
+    this.validateAssetFeesAndLimits({
+      withdrawalFee,
+      minWithdrawal,
+      dailyWithdrawalLimit: dailyLimit,
+    });
 
     const created = await this.prisma.$transaction(async (tx) => {
       const row = await tx.asset.create({
@@ -138,17 +164,30 @@ export class AdminAssetsService {
       if (dto.withdrawalEnabled !== undefined) {
         data.withdrawalEnabled = dto.withdrawalEnabled;
       }
+      let nextWithdrawalFee = existing.withdrawalFee;
+      let nextMinWithdrawal = existing.minWithdrawal;
+      let nextDailyLimit = existing.dailyWithdrawalLimit;
+
       if (dto.withdrawalFee !== undefined) {
-        data.withdrawalFee = new Prisma.Decimal(dto.withdrawalFee);
+        nextWithdrawalFee = new Prisma.Decimal(dto.withdrawalFee);
+        data.withdrawalFee = nextWithdrawalFee;
       }
       if (dto.minWithdrawal !== undefined) {
-        data.minWithdrawal = new Prisma.Decimal(dto.minWithdrawal);
+        nextMinWithdrawal = new Prisma.Decimal(dto.minWithdrawal);
+        data.minWithdrawal = nextMinWithdrawal;
       }
       if (dto.dailyWithdrawalLimit !== undefined) {
-        data.dailyWithdrawalLimit = dto.dailyWithdrawalLimit
+        nextDailyLimit = dto.dailyWithdrawalLimit
           ? new Prisma.Decimal(dto.dailyWithdrawalLimit)
           : null;
+        data.dailyWithdrawalLimit = nextDailyLimit;
       }
+
+      this.validateAssetFeesAndLimits({
+        withdrawalFee: nextWithdrawalFee,
+        minWithdrawal: nextMinWithdrawal,
+        dailyWithdrawalLimit: nextDailyLimit,
+      });
 
       const saved = await tx.asset.update({
         where: { id: assetId },

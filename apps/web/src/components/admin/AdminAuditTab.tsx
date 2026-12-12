@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
 import { adminApi } from '../../api/admin';
-import { Card, Badge, Button, Spinner } from '../ui';
-import { formatDateTime } from '../../lib/utils';
+import { useCursorInfiniteQuery } from '../../hooks/useApi';
+import { Card, Badge, Spinner, LoadMoreFooter } from '../ui';
+import { formatDateTime, truncateMiddle } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 
 function getActionVariant(action: string): 'green' | 'red' | 'yellow' | 'blue' | 'purple' | 'gray' {
@@ -28,17 +28,14 @@ export function AdminAuditTab() {
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
-  } = useInfiniteQuery({
+  } = useCursorInfiniteQuery({
     queryKey: ['admin', 'audit-logs', targetTypeFilter || 'ALL'],
-    queryFn: ({ pageParam }) =>
+    queryFn: (cursor) =>
       adminApi.getAuditLogs({
         targetType: targetTypeFilter || undefined,
-        cursor: pageParam,
+        cursor,
         limit: 25,
       }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? (lastPage.nextCursor ?? undefined) : undefined,
   });
 
   const logs = pages?.pages.flatMap((p) => p.items) ?? [];
@@ -107,7 +104,7 @@ export function AdminAuditTab() {
                       <td className="py-3 px-4 text-[#eaecef]">
                         <div className="font-semibold">{log.targetType}</div>
                         <div className="text-[10px] font-mono text-[#848e9c]">
-                          {log.targetId.slice(0, 12)}...
+                          {truncateMiddle(log.targetId, 12, 0)}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-[11px] font-mono text-[#b7bdc6] max-w-md break-words">
@@ -134,18 +131,12 @@ export function AdminAuditTab() {
             </table>
           </div>
 
-          {hasNextPage && (
-            <div className="p-3 border-t border-[#232933] flex justify-center">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void fetchNextPage()}
-                isLoading={isFetchingNextPage}
-              >
-                {t('admin.audLoadMore')}
-              </Button>
-            </div>
-          )}
+          <LoadMoreFooter
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => { void fetchNextPage(); }}
+            label={t('admin.audLoadMore')}
+          />
         </>
       )}
     </Card>

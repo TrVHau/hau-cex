@@ -1,8 +1,9 @@
 import { IsNotEmpty, IsString, Matches } from 'class-validator';
+import { TOTP_CODE_REGEX } from '../../../common';
 
 export class Verify2faDto {
   @IsString()
-  @Matches(/^\d{6}$/, { message: 'TOTP code must be exactly 6 digits' })
+  @Matches(TOTP_CODE_REGEX, { message: 'TOTP code must be exactly 6 digits' })
   code!: string;
 }
 
@@ -12,6 +13,6 @@ export class Disable2faDto {
   password!: string;
 
   @IsString()
-  @Matches(/^\d{6}$/, { message: 'TOTP code must be exactly 6 digits' })
+  @Matches(TOTP_CODE_REGEX, { message: 'TOTP code must be exactly 6 digits' })
   code!: string;
 }

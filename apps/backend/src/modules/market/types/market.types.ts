@@ -1,4 +1,10 @@
-import { TradingPairStatus } from '../../../generated/prisma';
+import type {
+  KlineCandleDto,
+  MarketDetailDto,
+  MarketTickerDto,
+  OrderBookSnapshotDto,
+  RecentTradeDto,
+} from '@hau-cex/shared-types';
 
 export interface CachedOrderBook {
   symbol: string;
@@ -14,70 +20,11 @@ export interface BestBidAsk {
   bestAsk: string | null;
 }
 
-export interface MarketDetailResult {
-  id: string;
-  symbol: string;
-  baseAsset: string;
-  quoteAsset: string;
-  pricePrecision: number;
-  quantityPrecision: number;
-  tickSize: string;
-  stepSize: string;
-  minQuantity: string;
-  minNotional: string;
-  makerFeeRate: string;
-  takerFeeRate: string;
-  status: TradingPairStatus;
-  lastPrice: string | null;
-  bestBid: string | null;
-  bestAsk: string | null;
-  ticker?: {
-    volume24h: string;
-    quoteVolume24h: string;
-    priceChange24h: string;
-    high24h: string;
-    low24h: string;
-  };
-}
-
-export interface MarketTickerResult {
-  symbol?: string;
-  lastPrice: string | null;
-  bestBid: string | null;
-  bestAsk: string | null;
-  baseVolume24h: string;
-  volume24h?: string;
-  high24h?: string | null;
-  low24h?: string | null;
-  priceChange24h?: string | null;
-  quoteVolume24h?: string | null;
-}
-
-export interface KlineItem {
-  time: number;
-  open: string;
-  high: string;
-  low: string;
-  close: string;
-  volume: string;
-}
-
-export interface OrderBookResult {
-  symbol: string;
-  bookSequence: string;
-  bids: [string, string][];
-  asks: [string, string][];
-  updatedAt: string | null;
-}
-
-export interface RecentTradeItem {
-  id: string;
-  price: string;
-  quantity: string;
-  quoteAmount: string;
-  takerSide: string;
-  matchedAt: string;
-}
+export type MarketDetailResult = MarketDetailDto;
+export type MarketTickerResult = MarketTickerDto;
+export type KlineItem = KlineCandleDto;
+export type OrderBookResult = OrderBookSnapshotDto;
+export type RecentTradeItem = RecentTradeDto;
 
 export interface MarketSubscribePayload {
   symbol?: string;

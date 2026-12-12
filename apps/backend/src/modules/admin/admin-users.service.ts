@@ -11,6 +11,7 @@ import {
   buildCursorWhere,
   buildPaginatedResult,
   PaginatedResponseDto,
+  type PrismaTx,
 } from '../../common';
 import { SessionSecurityService } from '../auth/session-security.service';
 import { AdminAuditService } from './admin-audit.service';
@@ -65,6 +66,14 @@ export class AdminUsersService {
     }));
   }
 
+  private async findUserOrThrow(tx: PrismaTx, userId: string) {
+    const user = await tx.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException(`User ${userId} not found`);
+    }
+    return user;
+  }
+
   /** Lock user và revoke toàn bộ session đang hoạt động trong cùng transaction + Redis */
   async lockUser(
     userId: string,
@@ -72,11 +81,7 @@ export class AdminUsersService {
     adminUserId?: string,
   ): Promise<void> {
     const revokedIds = await this.prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({ where: { id: userId } });
-
-      if (!user) {
-        throw new NotFoundException(`User ${userId} not found`);
-      }
+      const user = await this.findUserOrThrow(tx, userId);
       if (user.role !== UserRole.USER) {
         throw new ForbiddenException(
           'Only accounts with role USER can be locked',
@@ -124,11 +129,7 @@ export class AdminUsersService {
   /** Unlock tài khoản user đang bị khóa */
   async unlockUser(userId: string, adminUserId?: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({ where: { id: userId } });
-
-      if (!user) {
-        throw new NotFoundException(`User ${userId} not found`);
-      }
+      const user = await this.findUserOrThrow(tx, userId);
       if (user.status !== UserStatus.LOCKED) {
         throw new ConflictException('User is not locked');
       }

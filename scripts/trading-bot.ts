@@ -23,24 +23,28 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { Decimal } from 'decimal.js';
+import type {
+  ApiResponseDto,
+  MarketDetailDto,
+  OrderResponseDto,
+  OrderSide,
+  TimeInForce,
+  WalletResponseDto,
+} from '../packages/shared-types/src/index.js';
+import {
+  cancelAllOrdersForSymbol,
+  HttpError,
+  loginAccount,
+  sleep,
+  unwrapApiResponse,
+} from './lib/api-client';
+import { formatStepValue, quantizeToStep } from './lib/decimals';
+import { getApiBaseUrl, loadRootEnv, readEnvInt } from './lib/env';
 
-const rootEnvPath = resolve(__dirname, '../.env');
-if (existsSync(rootEnvPath)) {
-  process.loadEnvFile(rootEnvPath);
-}
+loadRootEnv();
 
-function readEnvInt(name: string, fallback: number, min: number, max: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(Math.max(parsed, min), max);
-}
-
-const API_BASE_URL = process.env.API_URL || 'http://localhost:3000/api/v1';
+const API_BASE_URL = getApiBaseUrl();
 const SYMBOL = (process.env.BOT_SYMBOL || 'BTC_USDT').trim().toUpperCase();
 
 const MM_EMAIL = process.env.BOT_MM_EMAIL || 'mm-bot@haucex.com';
@@ -62,46 +66,6 @@ const EXT_PRICE_POLL_MS = 4000;
 const MARKET_POLL_MS = 6000;
 const BALANCE_POLL_MS = 5000;
 
-interface LoginResponse {
-  accessToken: string;
-  refreshToken: string;
-  user: {
-    id: string;
-    email: string;
-    role: string;
-  };
-}
-
-interface ActiveOrder {
-  orderId: string;
-  symbol: string;
-  side: 'BUY' | 'SELL';
-  price: string;
-  quantity: string;
-  remainingQuantity: string;
-  status: string;
-}
-
-interface MarketInfo {
-  id: string;
-  symbol: string;
-  baseAsset: string;
-  quoteAsset: string;
-  status: string;
-  tickSize: string;
-  stepSize: string;
-  minQuantity: string;
-  minNotional: string;
-  lastPrice?: string | null;
-  bestBid?: string | null;
-  bestAsk?: string | null;
-  ticker?: {
-    lastPrice?: string | null;
-    bestBid?: string | null;
-    bestAsk?: string | null;
-  } | null;
-}
-
 interface OrderBookLevel {
   price: Decimal;
   quantity: Decimal;
@@ -118,51 +82,6 @@ interface WalletBalance {
   locked: Decimal;
 }
 
-type OrderSide = 'BUY' | 'SELL';
-type TimeInForce = 'GTC' | 'IOC' | 'FOK' | 'POST_ONLY';
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function decimalsFromStep(step: Decimal): number {
-  const s = step.toFixed();
-  const dot = s.indexOf('.');
-  if (dot === -1) return 0;
-  const trimmed = s.slice(dot + 1).replace(/0+$/, '');
-  return trimmed.length;
-}
-
-function quantizeToStep(
-  value: Decimal,
-  step: Decimal,
-  mode: 'floor' | 'ceil' | 'round' = 'round',
-): Decimal {
-  if (step.lte(0)) return value;
-  const ratio = value.div(step);
-  const rounded =
-    mode === 'floor'
-      ? ratio.floor()
-      : mode === 'ceil'
-        ? ratio.ceil()
-        : ratio.round();
-  return rounded.mul(step);
-}
-
-function formatStepValue(value: Decimal, step: Decimal): string {
-  const decimals = decimalsFromStep(step);
-  return quantizeToStep(value, step, 'round').toFixed(decimals);
-}
-
-class HttpError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 class BotClient {
   private token: string | null = null;
   private loginPromise: Promise<void> | null = null;
@@ -177,19 +96,7 @@ class BotClient {
   async login(): Promise<void> {
     if (this.loginPromise) return this.loginPromise;
     this.loginPromise = (async () => {
-      const res = await fetch(`${API_BASE_URL}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: this.email, password: this.password }),
-      });
-
-      if (!res.ok) {
-        const errText = await res.text();
-        throw new HttpError(res.status, `Login failed (${res.status}): ${errText}`);
-      }
-
-      const json = (await res.json()) as { data?: LoginResponse } & LoginResponse;
-      const data = json.data ?? json;
+      const data = await loginAccount(API_BASE_URL, this.email, this.password);
       this.token = data.accessToken;
       console.log(`[${this.name}] Logged in (${this.email})`);
     })();
@@ -241,12 +148,12 @@ class BotClient {
       throw new HttpError(res.status, `HTTP ${res.status} on ${path}: ${errText}`);
     }
 
-    const json = (await res.json()) as { data?: T } & T;
-    return (json.data ?? json) as T;
+    const json = (await res.json()) as ApiResponseDto<T> | T;
+    return unwrapApiResponse(json);
   }
 
-  async getActiveOrders(symbol: string): Promise<ActiveOrder[]> {
-    const data = await this.authedFetch<ActiveOrder[]>(
+  async getActiveOrders(symbol: string): Promise<OrderResponseDto[]> {
+    const data = await this.authedFetch<OrderResponseDto[]>(
       `/orders/active?symbol=${encodeURIComponent(symbol)}`,
     );
     return Array.isArray(data) ? data : [];
@@ -254,24 +161,23 @@ class BotClient {
 
   async getBalances(): Promise<Map<string, WalletBalance>> {
     const raw = await this.authedFetch<
-      Array<{
-        asset?: string;
-        assetSymbol?: string;
-        available?: string;
-        availableBalance?: string;
-        locked?: string;
-        lockedBalance?: string;
-      }>
+      Array<
+        Partial<WalletResponseDto> & {
+          asset?: string;
+          available?: string;
+          locked?: string;
+        }
+      >
     >('/wallets');
 
     const map = new Map<string, WalletBalance>();
     for (const item of Array.isArray(raw) ? raw : []) {
-      const symbol = (item.asset || item.assetSymbol || '').toUpperCase();
+      const symbol = (item.assetSymbol || item.asset || '').toUpperCase();
       if (!symbol) continue;
       map.set(symbol, {
         asset: symbol,
-        available: new Decimal(item.available ?? item.availableBalance ?? '0'),
-        locked: new Decimal(item.locked ?? item.lockedBalance ?? '0'),
+        available: new Decimal(item.availableBalance ?? item.available ?? '0'),
+        locked: new Decimal(item.lockedBalance ?? item.locked ?? '0'),
       });
     }
     return map;
@@ -297,18 +203,8 @@ class BotClient {
   }
 
   async cancelAllOrders(symbol: string): Promise<number> {
-    try {
-      const res = await this.authedFetch<{ cancelledCount?: number }>(
-        `/orders?symbol=${encodeURIComponent(symbol)}`,
-        { method: 'DELETE' },
-      );
-      return res?.cancelledCount ?? 0;
-    } catch (err) {
-      if (err instanceof HttpError && err.status === 404) {
-        return 0;
-      }
-      throw err;
-    }
+    await this.ensureAuth();
+    return cancelAllOrdersForSymbol(API_BASE_URL, this.token!, symbol);
   }
 }
 
@@ -322,15 +218,15 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 2500): Promise<T
   }
 }
 
-async function fetchMarketInfo(symbol: string): Promise<MarketInfo> {
+async function fetchMarketInfo(symbol: string): Promise<MarketDetailDto> {
   const res = await fetch(`${API_BASE_URL}/markets/${encodeURIComponent(symbol)}`, {
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) {
     throw new HttpError(res.status, `Failed to fetch market ${symbol} (${res.status})`);
   }
-  const json = (await res.json()) as { data?: MarketInfo } & MarketInfo;
-  return json.data ?? json;
+  const json = (await res.json()) as ApiResponseDto<MarketDetailDto> | MarketDetailDto;
+  return unwrapApiResponse(json);
 }
 
 function normalizeBookLevels(raw: unknown): OrderBookLevel[] {
@@ -512,7 +408,7 @@ async function main() {
     marketInfo.baseAsset,
     marketInfo.quoteAsset,
   );
-  const tickerFallback = parseFloat(marketInfo.ticker?.lastPrice ?? '');
+  const tickerFallback = parseFloat(marketInfo.lastPrice ?? '');
   let currentRefPrice =
     initialExternal?.price ??
     (Number.isFinite(tickerFallback) && tickerFallback > 0 ? tickerFallback : 60000);
@@ -776,10 +672,18 @@ async function main() {
 
           const existingBidPrices = needsFullRebalance
             ? new Set<string>()
-            : new Set(bids.map((b) => formatStepValue(new Decimal(b.price), tickSize)));
+            : new Set(
+                bids
+                  .filter((b) => b.price !== null)
+                  .map((b) => formatStepValue(new Decimal(b.price!), tickSize)),
+              );
           const existingAskPrices = needsFullRebalance
             ? new Set<string>()
-            : new Set(asks.map((a) => formatStepValue(new Decimal(a.price), tickSize)));
+            : new Set(
+                asks
+                  .filter((a) => a.price !== null)
+                  .map((a) => formatStepValue(new Decimal(a.price!), tickSize)),
+              );
 
           const bidNeedCount = needsFullRebalance ? MM_LEVELS_PER_SIDE : missingBids;
           const askNeedCount = needsFullRebalance ? MM_LEVELS_PER_SIDE : missingAsks;

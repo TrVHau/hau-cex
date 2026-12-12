@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	EngineCommandsStream = "stream:engine:commands"
-	CommandGroup         = "matching-engine-v1"
-	CustomerName         = "engine-1"
+	EngineCommandsStream    = "stream:engine:commands"
+	EngineCommandsDLQStream = "stream:engine:commands:dlq"
+	CommandGroup            = "matching-engine-v1"
+	CustomerName            = "engine-1"
 )
 
 type Customer struct {
@@ -29,14 +30,17 @@ type Customer struct {
 	lastSnapshotStreamID  string
 	lastAckedStreamID     string
 	commandsSinceSnapshot int
-	hasUnackedState       bool
+	unackedMsgs           map[string]string                // stream msg ID -> pair ID
+	unackedGapEvents      map[string][]message.EventEnvelope // cached gap + rejection batch until DLQ+ACK
 }
 
 func New(redisClient *redis.Client, pub *publisher.Publisher) *Customer {
 	return &Customer{
-		redis:     redisClient,
-		publisher: pub,
-		engines:   make(map[string]*pair.PairEngine),
+		redis:            redisClient,
+		publisher:        pub,
+		engines:          make(map[string]*pair.PairEngine),
+		unackedMsgs:      make(map[string]string),
+		unackedGapEvents: make(map[string][]message.EventEnvelope),
 	}
 }
 
@@ -44,7 +48,7 @@ func New(redisClient *redis.Client, pub *publisher.Publisher) *Customer {
 // publishes events, then ACKs. Blocks until ctx is cancelled.
 func (c *Customer) Run(ctx context.Context) error {
 	err := c.redis.XGroupCreateMkStream(ctx, EngineCommandsStream, CommandGroup, "0").Err()
-	if err != nil && err.Error() != "BUSYGROUP Consumer Group name already exists" {
+	if err != nil && !redis.HasErrorPrefix(err, "BUSYGROUP") {
 		return fmt.Errorf("create consumer group: %w", err)
 	}
 
@@ -74,7 +78,7 @@ func (c *Customer) Run(ctx context.Context) error {
 		if err != nil {
 			// Context cancelled — persist snapshot before exit only when no unpublished command mutation exists
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				if !c.hasUnackedState {
+				if !c.hasAnyUnackedState() {
 					c.saveSnapshot(ctx)
 				}
 				return nil
@@ -90,21 +94,29 @@ func (c *Customer) Run(ctx context.Context) error {
 			batchFailed := false
 			for _, msg := range stream.Messages {
 				if err := c.dispatch(ctx, msg); err != nil {
-					// Keep failed command in PEL and stop advancing the stream batch; retry drainPending first.
+					// Keep failed command in PEL and stop advancing the stream batch; retry drainPending until clear.
 					log.Printf("failed to process msg %s: %v", msg.ID, err)
 					batchFailed = true
 					break
 				}
 			}
 			if batchFailed {
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-time.After(200 * time.Millisecond):
+				for backoff := 200 * time.Millisecond; ; backoff = min(backoff*2, 2*time.Second) {
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-time.After(backoff):
+					}
+					if err := c.drainPending(ctx); err != nil {
+						log.Printf("drainPending retry failed: %v", err)
+						continue
+					}
+					if ctx.Err() != nil {
+						return nil
+					}
+					break
 				}
-				if err := c.drainPending(ctx); err != nil {
-					log.Printf("drainPending retry failed: %v", err)
-				}
+				break
 			}
 		}
 	}
@@ -290,6 +302,19 @@ func filterReplayMessages(msgs []redis.XMessage, pendingIDs map[string]struct{})
 	return out
 }
 
+func unmarshalAndHandle[T any](
+	payload string,
+	cmdName string,
+	handler func(T, uint64) []message.EventEnvelope,
+	cmdSeq uint64,
+) ([]message.EventEnvelope, error) {
+	var command T
+	if err := json.Unmarshal([]byte(payload), &command); err != nil {
+		return nil, fmt.Errorf("unmarshal %s: %w", cmdName, err)
+	}
+	return handler(command, cmdSeq), nil
+}
+
 func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, error) {
 	// 1. Extract fields from Redis message
 	messageType, ok := msg.Values["messageType"].(string)
@@ -332,56 +357,22 @@ func (c *Customer) executeCommand(msg redis.XMessage) ([]message.EventEnvelope, 
 	}
 
 	// 5. Dispatch to the correct handler
-	var events []message.EventEnvelope
-
 	switch messageType {
 	case "OpenMarket":
-		var command message.OpenMarketCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal OpenMarket: %w", err)
-		}
-		events = engine.HandleOpenMarket(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleOpenMarket, commandSeq)
 	case "PlaceOrder":
-		var command message.PlaceOrderCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal PlaceOrder: %w", err)
-		}
-		events = engine.HandlePlaceOrder(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandlePlaceOrder, commandSeq)
 	case "PlaceOco":
-		var command message.PlaceOcoCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal PlaceOco: %w", err)
-		}
-		events = engine.HandlePlaceOco(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandlePlaceOco, commandSeq)
 	case "CancelOrder":
-		var command message.CancelOrderCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal CancelOrder: %w", err)
-		}
-		events = engine.HandleCancelOrder(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleCancelOrder, commandSeq)
 	case "AmendOrder":
-		var command message.AmendOrderCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal AmendOrder: %w", err)
-		}
-		events = engine.HandleAmendOrder(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleAmendOrder, commandSeq)
 	case "SuspendMarket":
-		var command message.SuspendMarketCommand
-		if err := json.Unmarshal([]byte(payload), &command); err != nil {
-			return nil, fmt.Errorf("unmarshal SuspendMarket: %w", err)
-		}
-		events = engine.HandleSuspendMarket(command, commandSeq)
-
+		return unmarshalAndHandle(payload, messageType, engine.HandleSuspendMarket, commandSeq)
 	default:
 		return nil, fmt.Errorf("unknown message type: %s", messageType)
 	}
-
-	return events, nil
 }
 
 func (c *Customer) findInFlightEvents(msg redis.XMessage) []message.EventEnvelope {
@@ -398,22 +389,120 @@ func (c *Customer) findInFlightEvents(msg redis.XMessage) []message.EventEnvelop
 	return eng.InFlight.Events
 }
 
+func (c *Customer) markUnacked(msgID, pairID string) {
+	if msgID == "" {
+		return
+	}
+	if c.unackedMsgs == nil {
+		c.unackedMsgs = make(map[string]string)
+	}
+	c.unackedMsgs[msgID] = pairID
+}
+
+func (c *Customer) clearUnacked(msgID string) {
+	delete(c.unackedMsgs, msgID)
+}
+
+func (c *Customer) hasAnyUnackedState() bool {
+	return len(c.unackedMsgs) > 0
+}
+
+func (c *Customer) clearInFlightIfMatching(msg redis.XMessage) {
+	pairID, _ := msg.Values["partitionKey"].(string)
+	cmdSeqStr, _ := msg.Values["commandSeq"].(string)
+	cmdSeq, err := strconv.ParseUint(cmdSeqStr, 10, 64)
+	if err != nil || pairID == "" {
+		return
+	}
+	eng, ok := c.engines[pairID]
+	if ok && eng.InFlight != nil && eng.InFlight.CommandSequence == cmdSeq {
+		eng.InFlight = nil
+	}
+}
+
+func extractSequenceGapFailure(events []message.EventEnvelope) (string, string, bool) {
+	for _, ev := range events {
+		if ev.MessageType != "EngineFailed" {
+			continue
+		}
+		if p, ok := ev.Payload.(pair.EngineFailedPayload); ok && p.FailureCode == "COMMAND_SEQUENCE_GAP" {
+			return p.FailureCode, p.FailureMessage, true
+		}
+	}
+	return "", "", false
+}
+
+func (c *Customer) prepareEventsForDispatch(
+	msg redis.XMessage,
+	events []message.EventEnvelope,
+) ([]message.EventEnvelope, bool, string, string) {
+	failureCode, failureMsg, isSeqGap := extractSequenceGapFailure(events)
+	if !isSeqGap {
+		return events, false, "", ""
+	}
+	if cached, ok := c.unackedGapEvents[msg.ID]; ok && len(cached) > 0 {
+		return cached, true, failureCode, failureMsg
+	}
+
+	pairID, _ := msg.Values["partitionKey"].(string)
+	msgType, _ := msg.Values["messageType"].(string)
+	payloadStr, _ := msg.Values["payload"].(string)
+	cmdSeqStr, _ := msg.Values["commandSeq"].(string)
+	cmdSeq, _ := strconv.ParseUint(cmdSeqStr, 10, 64)
+
+	eng := c.engines[pairID]
+	compEvents, err := pair.BuildSequenceGapRejectionEvents(eng, msgType, []byte(payloadStr), cmdSeq)
+	if err != nil {
+		log.Printf("warning: failed to build sequence-gap compensation for msg %s (%s): %v", msg.ID, msgType, err)
+	}
+	combined := append(events, compEvents...)
+	if c.unackedGapEvents == nil {
+		c.unackedGapEvents = make(map[string][]message.EventEnvelope)
+	}
+	c.unackedGapEvents[msg.ID] = combined
+	return combined, true, failureCode, failureMsg
+}
+
+func (c *Customer) quarantineGapCommand(
+	ctx context.Context,
+	msg redis.XMessage,
+	failureCode string,
+	failureMessage string,
+) error {
+	return c.redis.XAdd(ctx, &redis.XAddArgs{
+		Stream: EngineCommandsDLQStream,
+		Values: map[string]any{
+			"streamMsgId":    msg.ID,
+			"messageType":    msg.Values["messageType"],
+			"partitionKey":   msg.Values["partitionKey"],
+			"commandSeq":     msg.Values["commandSeq"],
+			"payload":        msg.Values["payload"],
+			"failureCode":    failureCode,
+			"failureMessage": failureMessage,
+			"quarantinedAt":  time.Now().UTC().Format(time.RFC3339Nano),
+		},
+	}).Err()
+}
+
 func (c *Customer) dispatch(
 	ctx context.Context,
 	msg redis.XMessage,
 ) error {
+	pairID, _ := msg.Values["partitionKey"].(string)
 	cmdStart := time.Now()
 	events, err := c.executeCommand(msg)
 	if err != nil {
 		return err
 	}
+	var isSeqGap bool
+	var gapCode, gapMsg string
 	if len(events) > 0 {
-		c.hasUnackedState = true
-	} else if c.hasUnackedState {
+		events, isSeqGap, gapCode, gapMsg = c.prepareEventsForDispatch(msg, events)
+		c.markUnacked(msg.ID, pairID)
+	} else if cached := c.findInFlightEvents(msg); len(cached) > 0 {
 		// Retry of an in-memory committed command whose prior PublishBatch/ACK did not complete
-		if cached := c.findInFlightEvents(msg); len(cached) > 0 {
-			events = cached
-		}
+		events = cached
+		c.markUnacked(msg.ID, pairID)
 	}
 	metrics.Global.ObserveCommandDuration(time.Since(cmdStart))
 
@@ -426,19 +515,34 @@ func (c *Customer) dispatch(
 		if err := c.ack(ioCtx, msg.ID); err != nil {
 			return err
 		}
-		c.hasUnackedState = false
+		c.clearUnacked(msg.ID)
 		return nil
 	}
 
-	// Publish events — ACK only after successful publish
+	// Publish events (including gap compensation rejections) before quarantining/ACKing
 	if err := c.publisher.PublishBatch(ioCtx, events); err != nil {
 		return fmt.Errorf("publish events: %w", err)
+	}
+
+	if isSeqGap {
+		if err := c.quarantineGapCommand(ioCtx, msg, gapCode, gapMsg); err != nil {
+			return fmt.Errorf("quarantine gap command: %w", err)
+		}
+		log.Printf(
+			"quarantined msg %s (pair=%s) to %s after emitting %s and lock compensation",
+			msg.ID,
+			pairID,
+			EngineCommandsDLQStream,
+			gapCode,
+		)
 	}
 
 	if err := c.ack(ioCtx, msg.ID); err != nil {
 		return err
 	}
-	c.hasUnackedState = false
+	delete(c.unackedGapEvents, msg.ID)
+	c.clearUnacked(msg.ID)
+	c.clearInFlightIfMatching(msg)
 
 	metrics.Global.CommandsTotal.Add(1)
 	for _, ev := range events {
@@ -451,9 +555,11 @@ func (c *Customer) dispatch(
 	}
 	c.updateGauges()
 
-	c.lastAckedStreamID = msg.ID
+	if !c.hasAnyUnackedState() {
+		c.lastAckedStreamID = msg.ID
+	}
 	c.commandsSinceSnapshot++
-	if c.commandsSinceSnapshot >= SnapshotCommandInterval {
+	if c.commandsSinceSnapshot >= SnapshotCommandInterval && !c.hasAnyUnackedState() {
 		c.saveSnapshot(ctx)
 		c.commandsSinceSnapshot = 0
 	}

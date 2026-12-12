@@ -10,14 +10,11 @@
  *   pnpm contracts:check-testnet --network bscTestnet
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { ethers } from 'ethers';
+import { cleanEnv, loadRootEnv } from './lib/env';
+import { loadDeploymentManifest, withJsonRpcProvider } from './lib/evm';
 
-const rootEnvPath = resolve(__dirname, '../.env');
-if (existsSync(rootEnvPath)) {
-  process.loadEnvFile(rootEnvPath);
-}
+loadRootEnv();
 
 type TargetNetwork = 'sepolia' | 'bscTestnet' | 'localhost';
 
@@ -56,10 +53,6 @@ const NETWORK_SPECS: Record<TargetNetwork, NetworkSpec> = {
     explorerBaseUrl: '',
   },
 };
-
-function cleanEnv(raw?: string): string {
-  return (raw ?? '').trim().replace(/^["']|["']$/g, '');
-}
 
 function maskRpcUrl(url: string): string {
   try {
@@ -105,11 +98,7 @@ async function main(): Promise<void> {
   console.log('═══════════════════════════════════════════════════════');
   console.log(`RPC Endpoint : ${maskRpcUrl(rpcUrl)}`);
 
-  const provider = new ethers.JsonRpcProvider(rpcUrl, undefined, {
-    staticNetwork: undefined,
-  });
-
-  try {
+  await withJsonRpcProvider(rpcUrl, async (provider) => {
     const [network, latestBlock] = await Promise.all([
       provider.getNetwork(),
       provider.getBlockNumber(),
@@ -141,19 +130,8 @@ async function main(): Promise<void> {
       }
     }
 
-    const deploymentPath = resolve(
-      __dirname,
-      `../contracts/deployments/${spec.name}.json`,
-    );
-    if (existsSync(deploymentPath)) {
-      const parsed = JSON.parse(readFileSync(deploymentPath, 'utf8')) as {
-        contracts?: {
-          ExchangeVault?: string;
-          TokenFaucet?: string;
-          tokens?: Record<string, string>;
-        };
-        startBlock?: number;
-      };
+    const parsed = loadDeploymentManifest(spec.name);
+    if (parsed) {
       const vaultAddr = parsed.contracts?.ExchangeVault;
       console.log(`Deployment   : found contracts/deployments/${spec.name}.json (startBlock=${parsed.startBlock ?? 'n/a'})`);
       if (vaultAddr) {
@@ -175,9 +153,7 @@ async function main(): Promise<void> {
         `Warning      : DOCKER_BLOCKCHAIN_RPC_URL="${dockerOverride}" overrides BLOCKCHAIN_RPC_URL inside Docker containers. Clear it in .env when pointing Docker worker to ${spec.name}.`,
       );
     }
-  } finally {
-    provider.destroy();
-  }
+  });
 }
 
 main().catch((err) => {

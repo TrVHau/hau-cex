@@ -19,31 +19,19 @@ import {
   useCancelOrder,
   useCancelAllOrders,
 } from '../hooks/useApi';
-import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
-import { formatPrice, formatQty, formatTime, parseApiError, downloadCsv } from '../lib/utils';
+import { Button, Badge, Spinner, CoinIcon, StatCard, LoadMoreFooter } from '../components/ui';
+import {
+  formatDecimal,
+  formatPrice,
+  formatTime,
+  getOrderStatusVariant,
+  parseApiError,
+  downloadCsv,
+} from '../lib/utils';
+import { computeOrderMetrics, getMarketPrecision } from '../lib/portfolio';
 import { useI18n } from '../lib/i18nContext';
-import type { Order, OrderStatus } from '../types';
+import type { Order } from '../types';
 import Decimal from 'decimal.js';
-
-function getStatusBadgeVariant(status: OrderStatus): 'green' | 'red' | 'yellow' | 'blue' | 'purple' | 'gray' {
-  switch (status) {
-    case 'FILLED':
-      return 'green';
-    case 'TRIGGER_PENDING':
-      return 'purple';
-    case 'CANCELLED':
-    case 'REJECTED':
-      return 'red';
-    case 'PENDING':
-    case 'CANCEL_PENDING':
-    case 'PARTIALLY_FILLED':
-      return 'yellow';
-    case 'OPEN':
-      return 'blue';
-    default:
-      return 'gray';
-  }
-}
 
 export function OrdersPage() {
   const { t } = useI18n();
@@ -103,15 +91,7 @@ export function OrdersPage() {
     return sym.toLowerCase().includes(q) || id.toLowerCase().includes(q);
   });
 
-  const getPairMeta = (sym: string) => {
-    const matched = markets.find((m) => m.symbol === sym);
-    return {
-      tickSize: matched?.tickSize ?? '0.01',
-      basePrec: matched?.basePrecision ?? 8,
-      quotePrec: matched?.quotePrecision ?? 2,
-      quoteAsset: matched?.quoteAsset ?? (sym.split('_')[1] || 'USDT'),
-    };
-  };
+  const getPairMeta = (sym: string) => getMarketPrecision(markets, sym);
 
   const executionRate =
     safeAll.length > 0 ? ((filledOrders.length / safeAll.length) * 100).toFixed(1) : '0.0';
@@ -222,47 +202,26 @@ export function OrdersPage() {
 
       {/* ─── Top 4 Stat Cards (Computed from real orders) ─── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#5e6673]" />
-              {t('orders.statActive')}
-            </span>
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">{safeActive.length}</div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span className="flex items-center gap-1.5">
-              <CheckCircle className="w-3.5 h-3.5 text-[#5e6673]" />
-              {t('orders.fillRatioCount', { filled: filledOrders.length, total: safeAll.length })}
-            </span>
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">{executionRate}%</div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span className="flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-[#5e6673]" />
-              {t('orders.cancelledRejected')}
-            </span>
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">{cancelledOrders.length}</div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span className="flex items-center gap-1.5">
-              <DollarSign className="w-3.5 h-3.5 text-[#5e6673]" />
-              {t('orders.statPendingVol')}
-            </span>
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">
-            ${pendingVolume.toFixed(2)}
-          </div>
-        </div>
+        <StatCard
+          title={t('orders.statActive')}
+          icon={<Clock className="w-3.5 h-3.5 text-[#5e6673]" />}
+          value={safeActive.length}
+        />
+        <StatCard
+          title={t('orders.fillRatioCount', { filled: filledOrders.length, total: safeAll.length })}
+          icon={<CheckCircle className="w-3.5 h-3.5 text-[#5e6673]" />}
+          value={`${executionRate}%`}
+        />
+        <StatCard
+          title={t('orders.cancelledRejected')}
+          icon={<Zap className="w-3.5 h-3.5 text-[#5e6673]" />}
+          value={cancelledOrders.length}
+        />
+        <StatCard
+          title={t('orders.statPendingVol')}
+          icon={<DollarSign className="w-3.5 h-3.5 text-[#5e6673]" />}
+          value={`$${pendingVolume.toFixed(2)}`}
+        />
       </div>
 
       {/* ─── Orders Table Card ─── */}
@@ -384,28 +343,7 @@ export function OrdersPage() {
                   filteredOrders.map((o: Order) => {
                     const isBuy = o.side === 'BUY';
                     const meta = getPairMeta(o.symbol);
-                    const canCancel =
-                      o.status === 'PENDING' ||
-                      o.status === 'TRIGGER_PENDING' ||
-                      o.status === 'OPEN' ||
-                      o.status === 'PARTIALLY_FILLED';
-                    let total = '—';
-                    let filledPct = '0%';
-                    try {
-                      if (o.price) {
-                        total = new Decimal(o.price).mul(new Decimal(o.quantity)).toFixed(meta.quotePrec);
-                      } else if (o.quoteBudget) {
-                        total = new Decimal(o.quoteBudget).toFixed(meta.quotePrec);
-                      }
-                      if (new Decimal(o.quantity).gt(0)) {
-                        filledPct = new Decimal(o.filledQty)
-                          .div(new Decimal(o.quantity))
-                          .mul(100)
-                          .toFixed(0) + '%';
-                      }
-                    } catch {
-                      // ignore
-                    }
+                    const { canCancel, total, filledPct } = computeOrderMetrics(o, meta.quotePrec);
 
                     return (
                       <tr key={o.id} className="hover:bg-[#1a1e26] transition-colors">
@@ -459,7 +397,7 @@ export function OrdersPage() {
                           )}
                         </td>
                         <td className="py-2 px-1 xl:px-2 text-right text-white whitespace-nowrap">
-                          {formatQty(o.quantity, meta.basePrec)}
+                          {formatDecimal(o.quantity, meta.basePrec)}
                         </td>
                         <td className="py-2 px-1 xl:px-2 text-right text-[#848e9c] whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1">
@@ -490,7 +428,7 @@ export function OrdersPage() {
                           )}
                         </td>
                         <td className="py-2 px-1 xl:px-2 text-right font-sans whitespace-nowrap">
-                          <Badge variant={getStatusBadgeVariant(o.status)} size="sm">
+                          <Badge variant={getOrderStatusVariant(o.status)} size="sm">
                             {o.status}
                           </Badge>
                         </td>
@@ -519,17 +457,14 @@ export function OrdersPage() {
             </table>
           </div>
         )}
-        {activeTab !== 'ACTIVE' && hasNextOrders && (
-          <div className="p-3 border-t border-[#1c212a] flex justify-center">
-            <Button
-              variant="secondary"
-              size="sm"
-              isLoading={fetchingNextOrders}
-              onClick={() => { void fetchNextOrders(); }}
-            >
-              {t('orders.loadMore')}
-            </Button>
-          </div>
+        {activeTab !== 'ACTIVE' && (
+          <LoadMoreFooter
+            hasNextPage={hasNextOrders}
+            isFetchingNextPage={fetchingNextOrders}
+            onLoadMore={() => { void fetchNextOrders(); }}
+            label={t('orders.loadMore')}
+            borderClassName="border-[#1c212a]"
+          />
         )}
       </div>
 

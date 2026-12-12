@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ApiKeyPermission, UserPreferences } from '../types';
+import type { ApiKeyPermission, StoredUser, UserPreferences, UserRole } from '../types';
 import {
   authApi,
   type LoginRequest,
@@ -9,6 +9,26 @@ import {
 } from '../api/auth';
 import { authStore, useIsLoggedIn } from '../store/authStore';
 import { resetSocketConnection, syncSocketAuth } from './useWebSocket';
+import { invalidateQueryKeys } from './useApi';
+
+function toStoredUser(rawUser: unknown): StoredUser {
+  const user = rawUser as {
+    id?: string;
+    userId?: string;
+    email: string;
+    role: UserRole;
+    fullName?: string | null;
+    twoFactorEnabled?: boolean;
+  };
+  return {
+    userId: user.userId || user.id || '',
+    id: user.id,
+    email: user.email,
+    role: user.role,
+    fullName: user.fullName,
+    twoFactorEnabled: user.twoFactorEnabled,
+  };
+}
 
 export function useLogin() {
   const queryClient = useQueryClient();
@@ -16,28 +36,9 @@ export function useLogin() {
     mutationFn: (data: LoginRequest) => authApi.login(data),
     onSuccess: (result) => {
       authStore.setTokens(result.accessToken, result.refreshToken);
-      const user = result.user as unknown as {
-        id?: string;
-        userId?: string;
-        email: string;
-        role: 'USER' | 'ADMIN' | 'SYSTEM';
-        fullName?: string | null;
-        twoFactorEnabled?: boolean;
-      };
-      authStore.setUser({
-        userId: user.userId || user.id || '',
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        fullName: user.fullName,
-        twoFactorEnabled: user.twoFactorEnabled,
-      });
+      authStore.setUser(toStoredUser(result.user));
       syncSocketAuth(result.accessToken);
-      void queryClient.invalidateQueries({ queryKey: ['me'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
-      void queryClient.invalidateQueries({ queryKey: ['orders'] });
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      void queryClient.invalidateQueries({ queryKey: ['preferences'] });
+      invalidateQueryKeys(queryClient, ['me'], ['wallets'], ['orders'], ['notifications'], ['preferences']);
     },
   });
 }
@@ -48,20 +49,9 @@ export function useRegister() {
     mutationFn: (data: RegisterRequest) => authApi.register(data),
     onSuccess: (result) => {
       authStore.setTokens(result.accessToken, result.refreshToken);
-      const user = result.user as unknown as { id?: string; userId?: string; email: string; role: 'USER' | 'ADMIN' | 'SYSTEM'; fullName?: string | null };
-      authStore.setUser({
-        userId: user.userId || user.id || '',
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        fullName: user.fullName,
-      });
+      authStore.setUser(toStoredUser(result.user));
       syncSocketAuth(result.accessToken);
-      void queryClient.invalidateQueries({ queryKey: ['me'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
-      void queryClient.invalidateQueries({ queryKey: ['orders'] });
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      void queryClient.invalidateQueries({ queryKey: ['preferences'] });
+      invalidateQueryKeys(queryClient, ['me'], ['wallets'], ['orders'], ['notifications'], ['preferences']);
     },
   });
 }

@@ -1,8 +1,6 @@
 package matching
 
 import (
-	"sort"
-
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/fixed"
 	"github.com/TrVHau/hau-cex/services/matching-engine/internal/orderbook"
 )
@@ -33,60 +31,110 @@ type MatchResult struct {
 	RejectCode         string // non-empty khi FOK / POST_ONLY bị reject trước khi mutate book
 }
 
-func WouldCrossOpposite(book *orderbook.OrderBook, incoming *orderbook.Order) bool {
-	isBuy := incoming.Side == orderbook.Buy
-	if isBuy {
-		bestAsk, hasAsk := book.Asks.BestPrice()
-		if !hasAsk {
-			return false
-		}
-		return incoming.Price.Cmp(bestAsk) >= 0
+func oppositeBook(book *orderbook.OrderBook, side orderbook.Side) *orderbook.SideBook {
+	if side == orderbook.Buy {
+		return &book.Asks
 	}
-	bestBid, hasBid := book.Bids.BestPrice()
-	if !hasBid {
+	return &book.Bids
+}
+
+func crossesLimitPrice(incoming *orderbook.Order, marketPrice fixed.Decimal) bool {
+	if incoming.Side == orderbook.Buy {
+		return incoming.Price.Cmp(marketPrice) >= 0
+	}
+	return incoming.Price.Cmp(marketPrice) <= 0
+}
+
+func WouldCrossOpposite(book *orderbook.OrderBook, incoming *orderbook.Order) bool {
+	bestPrice, hasBest := oppositeBook(book, incoming.Side).BestPrice()
+	if !hasBest {
 		return false
 	}
-	return incoming.Price.Cmp(bestBid) <= 0
+	return crossesLimitPrice(incoming, bestPrice)
+}
+
+func capQtyByBudget(candidate, remainingBudget, price, stepSize fixed.Decimal) fixed.Decimal {
+	affordable := remainingBudget.DivFloor(price)
+	if !stepSize.IsZero() {
+		affordable = affordable.QuantizeFloor(stepSize)
+	}
+	if affordable.IsZero() {
+		return fixed.Zero()
+	}
+	return fixed.Min(candidate, affordable)
 }
 
 func canFillCompletely(book *orderbook.OrderBook, incoming *orderbook.Order) bool {
-	isBuy := incoming.Side == orderbook.Buy
-	levelsMap := book.Asks.Levels()
-	if !isBuy {
-		levelsMap = book.Bids.Levels()
+	if incoming.RemainingQuantity.IsZero() {
+		return false
+	}
+	isMarket := incoming.IsMarket()
+	hasBudgetCap := isMarket && incoming.Side == orderbook.Buy && !incoming.MaxQuoteBudget.IsZero()
+	if incoming.QuoteBudgetMode && !hasBudgetCap {
+		return false
 	}
 
-	prices := make([]fixed.Decimal, 0, len(levelsMap))
-	for _, lvl := range levelsMap {
-		prices = append(prices, lvl.Price)
-	}
-	sort.Slice(prices, func(i, j int) bool {
-		if isBuy {
-			return prices[i].Cmp(prices[j]) < 0
-		}
-		return prices[i].Cmp(prices[j]) > 0
-	})
+	descendingBids := incoming.Side == orderbook.Sell
+	levels := oppositeBook(book, incoming.Side).SortedLevels(descendingBids)
 
-	accumulated := fixed.Zero()
-	for _, price := range prices {
-		if !incoming.IsMarket() {
-			if isBuy && incoming.Price.Cmp(price) < 0 {
-				break
-			}
-			if !isBuy && incoming.Price.Cmp(price) > 0 {
-				break
-			}
-		}
-		lvl := levelsMap[price.String()]
-		if lvl == nil {
-			continue
+	remainingNeed := incoming.RemainingQuantity
+	remainingBudget := incoming.MaxQuoteBudget
+	matchedAny := false
+
+	for _, lvl := range levels {
+		if !isMarket && !crossesLimitPrice(incoming, lvl.Price) {
+			break
 		}
 		for _, ord := range lvl.SnapshotOrders() {
+			if hasBudgetCap {
+				maxAffordable := capQtyByBudget(remainingNeed, remainingBudget, ord.Price, incoming.StepSize)
+				if maxAffordable.IsZero() {
+					if incoming.QuoteBudgetMode {
+						return matchedAny
+					}
+					return false
+				}
+			}
 			if incoming.UserID != "" && ord.UserID == incoming.UserID {
 				continue
 			}
-			accumulated = accumulated.Add(ord.RemainingQuantity)
-			if accumulated.Cmp(incoming.RemainingQuantity) >= 0 {
+
+			if incoming.QuoteBudgetMode && hasBudgetCap {
+				affordable := capQtyByBudget(remainingNeed, remainingBudget, ord.Price, incoming.StepSize)
+				if affordable.IsZero() {
+					return matchedAny
+				}
+				if affordable.Cmp(ord.RemainingQuantity) < 0 {
+					return affordable.Mul(ord.Price).Cmp(remainingBudget) <= 0
+				}
+				quoteCost := ord.RemainingQuantity.Mul(ord.Price)
+				if quoteCost.Cmp(remainingBudget) > 0 {
+					return matchedAny
+				}
+				remainingBudget = remainingBudget.Sub(quoteCost)
+				remainingNeed = remainingNeed.Sub(ord.RemainingQuantity)
+				matchedAny = true
+				if remainingNeed.IsZero() || remainingBudget.IsZero() {
+					return true
+				}
+				continue
+			}
+
+			fillQty := fixed.Min(remainingNeed, ord.RemainingQuantity)
+			if hasBudgetCap {
+				fillQty = capQtyByBudget(fillQty, remainingBudget, ord.Price, incoming.StepSize)
+				if fillQty.IsZero() {
+					return false
+				}
+				quoteCost := fillQty.Mul(ord.Price)
+				if quoteCost.Cmp(remainingBudget) > 0 {
+					return false
+				}
+				remainingBudget = remainingBudget.Sub(quoteCost)
+			}
+
+			remainingNeed = remainingNeed.Sub(fillQty)
+			if remainingNeed.IsZero() {
 				return true
 			}
 		}
@@ -117,41 +165,33 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 
 	hasBudgetCap := isMarket && isIncomingBuy && !incoming.MaxQuoteBudget.IsZero()
 	remainingQuoteBudget := incoming.MaxQuoteBudget
-	budgetExhausted := false
+	oppBook := oppositeBook(book, incoming.Side)
 
 	for !incoming.RemainingQuantity.IsZero() {
-		var bestPrice fixed.Decimal
-		var hasBest bool
-		var level *orderbook.PriceLevel
-
-		if isIncomingBuy {
-			bestPrice, hasBest = book.Asks.BestPrice()
-			if hasBest {
-				level = book.Asks.Levels()[bestPrice.String()]
-			}
-		} else {
-			bestPrice, hasBest = book.Bids.BestPrice()
-			if hasBest {
-				level = book.Bids.Levels()[bestPrice.String()]
-			}
+		bestPrice, hasBest := oppBook.BestPrice()
+		if !hasBest {
+			break
 		}
-
-		if !hasBest || level == nil {
+		level := oppBook.Levels()[bestPrice.String()]
+		if level == nil {
 			break
 		}
 
-		if !isMarket {
-			if isIncomingBuy && incoming.Price.Cmp(bestPrice) < 0 {
-				break
-			}
-			if !isIncomingBuy && incoming.Price.Cmp(bestPrice) > 0 {
-				break
-			}
+		if !isMarket && !crossesLimitPrice(incoming, bestPrice) {
+			break
 		}
 
 		resting := level.Front()
 		if resting == nil {
 			break
+		}
+
+		var candidateQty fixed.Decimal
+		if hasBudgetCap {
+			candidateQty = capQtyByBudget(incoming.RemainingQuantity, remainingQuoteBudget, resting.Price, incoming.StepSize)
+			if candidateQty.IsZero() {
+				break
+			}
 		}
 
 		// Self-Trade Prevention (STP): hủy lệnh resting của chính user (CANCEL_MAKER)
@@ -166,17 +206,10 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 			continue
 		}
 
-		candidateQty := fixed.Min(incoming.RemainingQuantity, resting.RemainingQuantity)
 		if hasBudgetCap {
-			affordableQty := remainingQuoteBudget.DivFloor(resting.Price)
-			if !incoming.StepSize.IsZero() {
-				affordableQty = affordableQty.QuantizeFloor(incoming.StepSize)
-			}
-			if affordableQty.IsZero() {
-				budgetExhausted = true
-				break
-			}
-			candidateQty = fixed.Min(candidateQty, affordableQty)
+			candidateQty = fixed.Min(candidateQty, resting.RemainingQuantity)
+		} else {
+			candidateQty = fixed.Min(incoming.RemainingQuantity, resting.RemainingQuantity)
 		}
 
 		if candidateQty.IsZero() {
@@ -189,7 +222,6 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 		if hasBudgetCap {
 			quoteCost := executedQuantity.Mul(executionPrice)
 			if quoteCost.Cmp(remainingQuoteBudget) > 0 {
-				budgetExhausted = true
 				break
 			}
 			remainingQuoteBudget = remainingQuoteBudget.Sub(quoteCost)
@@ -204,11 +236,7 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 			level.Dequeue()
 			delete(book.ActiveOrders, resting.OrderID)
 			if level.IsEmpty() {
-				if isIncomingBuy {
-					book.Asks.RemoveLevelIfEmpty(bestPrice)
-				} else {
-					book.Bids.RemoveLevelIfEmpty(bestPrice)
-				}
+				oppBook.RemoveLevelIfEmpty(bestPrice)
 			}
 		}
 
@@ -233,8 +261,6 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 		if isMarket {
 			if len(trades) == 0 {
 				incomingCancelCode = "MARKET_NO_LIQUIDITY"
-			} else if incoming.QuoteBudgetMode && budgetExhausted {
-				incomingCancelCode = "MARKET_BUDGET_SPENT"
 			} else if incoming.QuoteBudgetMode {
 				incomingCancelCode = "MARKET_BUDGET_SPENT"
 			} else {

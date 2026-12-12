@@ -1,5 +1,12 @@
 import type { OrderSide, TradingPairStatus } from './enums.js';
-import type { TradeSideLike } from './order.js';
+
+export interface MarketTickerSummaryDto {
+  volume24h: string;
+  quoteVolume24h: string;
+  priceChange24h: string;
+  high24h: string;
+  low24h: string;
+}
 
 export interface MarketDetailDto {
   id: string;
@@ -14,10 +21,11 @@ export interface MarketDetailDto {
   minNotional: string;
   makerFeeRate: string;
   takerFeeRate: string;
-  status: TradingPairStatus | string;
+  status: TradingPairStatus;
   lastPrice: string | null;
   bestBid: string | null;
   bestAsk: string | null;
+  ticker?: MarketTickerSummaryDto;
 }
 
 export interface MarketTickerDto {
@@ -49,10 +57,10 @@ export interface OrderBookLevelDto {
 
 export interface OrderBookSnapshotDto {
   symbol: string;
-  bookSequence?: string;
-  bids: [string, string][] | OrderBookLevelDto[];
-  asks: [string, string][] | OrderBookLevelDto[];
-  updatedAt?: string | null;
+  bookSequence: string;
+  bids: [string, string][];
+  asks: [string, string][];
+  updatedAt: string | null;
 }
 
 export interface RecentTradeDto {
@@ -60,7 +68,7 @@ export interface RecentTradeDto {
   price: string;
   quantity: string;
   quoteAmount: string;
-  takerSide: TradeSideLike | string;
+  takerSide: string;
   matchedAt: string;
 }
 
@@ -75,6 +83,7 @@ export interface WsOrderBookUpdateEvent {
 export interface WsTradeCreatedEvent {
   tradeId?: string;
   id?: string;
+  engineMatchId?: string;
   symbol: string;
   price: string;
   quantity: string;

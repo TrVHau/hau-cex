@@ -1,7 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { formatDecimal, MarketNotFoundException } from '../../common';
+import { formatDecimal } from '../../common';
+import { findPairBySymbolOrThrow } from './market.constants';
 import { KlineItem } from './types';
 
 const INTERVAL_SEC_MAP: Record<string, number> = {
@@ -44,15 +45,9 @@ export class MarketKlinesService {
     interval = '15m',
     limit = 50,
   ): Promise<KlineItem[]> {
-    const normalized = symbol.toUpperCase();
-    const pair = await this.prisma.tradingPair.findUnique({
-      where: { symbol: normalized },
+    const pair = await findPairBySymbolOrThrow(this.prisma, symbol, {
       select: { id: true, symbol: true },
     });
-
-    if (!pair) {
-      throw new MarketNotFoundException();
-    }
 
     const intervalSec = INTERVAL_SEC_MAP[interval] ?? 15 * 60;
     const safeLimit = Math.min(Math.max(10, Number(limit) || 50), 200);

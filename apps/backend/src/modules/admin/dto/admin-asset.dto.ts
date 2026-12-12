@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
+  IsEthereumAddress,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -10,9 +11,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-
-const DECIMAL_STR_REGEX = /^\d+(\.\d+)?$/;
-const EVM_ADDR_REGEX = /^0x[a-fA-F0-9]{40}$/;
+import { POSITIVE_DECIMAL_REGEX } from '../../../common';
 
 export class CreateAssetDto {
   @IsString()
@@ -35,7 +34,7 @@ export class CreateAssetDto {
 
   @IsOptional()
   @IsString()
-  @Matches(EVM_ADDR_REGEX, {
+  @IsEthereumAddress({
     message: 'contractAddress must be a valid 0x EVM address',
   })
   contractAddress?: string | null;
@@ -54,17 +53,21 @@ export class CreateAssetDto {
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'withdrawalFee must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'withdrawalFee must be >= 0 decimal',
+  })
   withdrawalFee?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'minWithdrawal must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'minWithdrawal must be >= 0 decimal',
+  })
   minWithdrawal?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'dailyWithdrawalLimit must be >= 0 decimal',
   })
   dailyWithdrawalLimit?: string | null;
@@ -80,7 +83,7 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
-  @Matches(EVM_ADDR_REGEX, {
+  @IsEthereumAddress({
     message: 'contractAddress must be a valid 0x EVM address',
   })
   contractAddress?: string | null;
@@ -99,17 +102,21 @@ export class UpdateAssetDto {
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'withdrawalFee must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'withdrawalFee must be >= 0 decimal',
+  })
   withdrawalFee?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, { message: 'minWithdrawal must be >= 0 decimal' })
+  @Matches(POSITIVE_DECIMAL_REGEX, {
+    message: 'minWithdrawal must be >= 0 decimal',
+  })
   minWithdrawal?: string;
 
   @IsOptional()
   @IsString()
-  @Matches(DECIMAL_STR_REGEX, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'dailyWithdrawalLimit must be >= 0 decimal',
   })
   dailyWithdrawalLimit?: string | null;

@@ -1,43 +1,73 @@
 import type {
-  OrderSide as SharedOrderSide,
-  OrderType as SharedOrderType,
-  TimeInForce as SharedTimeInForce,
-  OrderStatus as SharedOrderStatus,
-  DepositStatus as SharedDepositStatus,
-  WithdrawalStatus as SharedWithdrawalStatus,
-  NotificationType as SharedNotificationType,
+  AmendOrderRequestDto,
   ApiKeyPermission as SharedApiKeyPermission,
+  AssetStatus,
+  CreateOcoOrderRequestDto,
+  CreateOrderRequestDto,
+  CursorPaginatedDto,
+  DepositConfigDto,
+  DepositIntentDto,
+  DepositStatus as SharedDepositStatus,
+  KlineCandleDto,
+  LedgerBalanceType as SharedLedgerBalanceType,
+  LedgerEntryType as SharedLedgerEntryType,
+  MarketDetailDto,
+  MarketTickerDto,
+  NotificationType as SharedNotificationType,
+  OcoOrderResponseDto,
+  OrderBookLevelDto,
+  OrderResponseDto,
+  OrderSide as SharedOrderSide,
+  OrderStatus as SharedOrderStatus,
+  OrderTradeItemDto,
+  OrderType as SharedOrderType,
+  RecentTradeDto,
+  TimeInForce as SharedTimeInForce,
+  TradeRole,
+  TradingPairStatus,
+  UserRole,
+  UserStatus,
+  WalletResponseDto,
+  WebhookEventType as SharedWebhookEventType,
+  WithdrawalItemDto,
+  WithdrawalStatus as SharedWithdrawalStatus,
+  WsDepositUpdatedEvent,
+  WsOrderUpdatedEvent,
+  WsTradeCreatedEvent,
+  WsWalletUpdatedEvent,
+  WsWithdrawalUpdatedEvent,
 } from '@hau-cex/shared-types';
 
+export type {
+  AssetStatus,
+  MarketDetailDto,
+  OrderResponseDto,
+  TradeRole,
+  TradingPairStatus,
+  UserRole,
+  UserStatus,
+  WalletResponseDto,
+};
+
 // ─── Auth ──────────────────────────────────────────────────────────────────
-export interface AuthTokens {
-  accessToken: string;
-  refreshToken: string;
-}
-
-export interface User {
-  id?: string;
-  userId: string;
-  email: string;
-  fullName?: string | null;
-  role: 'USER' | 'ADMIN' | 'SYSTEM';
-  status?: 'ACTIVE' | 'LOCKED';
-  twoFactorEnabled?: boolean;
-  createdAt?: string;
-  lastLoginAt?: string | null;
-}
-
 export interface UserProfile {
   id: string;
   userId: string;
   email: string;
   fullName?: string | null;
-  role: 'USER' | 'ADMIN' | 'SYSTEM';
-  status: 'ACTIVE' | 'LOCKED';
+  role: UserRole;
+  status: UserStatus;
   twoFactorEnabled?: boolean;
   createdAt: string;
   lastLoginAt?: string | null;
 }
+
+export type StoredUser = Omit<UserProfile, 'id' | 'status' | 'createdAt'> & {
+  id?: string;
+  userId: string;
+  status?: UserStatus;
+  createdAt?: string;
+};
 
 export interface UserSession {
   id: string;
@@ -47,17 +77,16 @@ export interface UserSession {
 }
 
 // ─── Market ────────────────────────────────────────────────────────────────
-export type MarketStatus = 'READY' | 'SUSPENDED' | 'RECOVERING' | 'OPEN' | 'CLOSED';
-
-export interface Market {
-  id: string;
-  symbol: string;
-  baseAsset: string;
-  quoteAsset: string;
-  status: MarketStatus;
-  makerFeeRate: string;
-  takerFeeRate: string;
-  tickSize: string;
+export interface Market
+  extends Omit<
+    MarketDetailDto,
+    | 'ticker'
+    | 'stepSize'
+    | 'minQuantity'
+    | 'minNotional'
+    | 'pricePrecision'
+    | 'quantityPrecision'
+  > {
   stepSize?: string;
   minQuantity?: string;
   minNotional?: string;
@@ -66,76 +95,42 @@ export interface Market {
   quotePrecision: number;
   pricePrecision?: number;
   quantityPrecision?: number;
-  lastPrice: string | null;
-  bestBid: string | null;
-  bestAsk: string | null;
   ticker?: Ticker;
 }
 
-export interface Ticker {
+export interface Ticker extends Omit<MarketTickerDto, 'symbol' | 'baseVolume24h' | 'volume24h'> {
   symbol: string;
-  lastPrice: string | null;
-  bestBid: string | null;
-  bestAsk: string | null;
-  volume24h: string | null;
   baseVolume24h?: string | null;
-  high24h?: string | null;
-  low24h?: string | null;
+  volume24h: string | null;
   priceChange24h: string | null;
-  quoteVolume24h?: string | null;
 }
 
-export interface Kline {
-  time: number;
-  open: string;
-  high: string;
-  low: string;
-  close: string;
-  volume: string;
-}
+export type Kline = KlineCandleDto;
 
 // ─── Order Book ────────────────────────────────────────────────────────────
-export interface OrderBookLevel {
-  price: string;
-  quantity: string;
-}
+export type OrderBookLevel = OrderBookLevelDto;
 
 export interface OrderBook {
   symbol: string;
-  bids: OrderBookLevel[];
-  asks: OrderBookLevel[];
-  timestamp: number;
+  bids: Array<OrderBookLevel | [string, string]>;
+  asks: Array<OrderBookLevel | [string, string]>;
+  timestamp?: number;
+  updatedAt?: string | null;
+  bookSequence?: string;
 }
 
 // ─── Trade ─────────────────────────────────────────────────────────────────
-export type TradeSide = 'BUY' | 'SELL';
-
-export interface Trade {
-  id: string;
+export interface Trade extends Omit<RecentTradeDto, 'quoteAmount' | 'takerSide'> {
+  quoteAmount?: string;
   tradeId?: string;
   symbol?: string;
-  price: string;
-  quantity: string;
-  side?: TradeSide;
-  takerSide?: TradeSide;
+  side?: SharedOrderSide;
+  takerSide?: SharedOrderSide | string;
   createdAt?: string;
-  matchedAt?: string;
   time?: string;
 }
 
-export interface OrderTrade {
-  id: string;
-  orderId?: string;
-  symbol?: string;
-  side?: TradeSide;
-  price: string;
-  quantity: string;
-  quoteAmount: string;
-  fee: string;
-  role: 'MAKER' | 'TAKER';
-  takerSide: string;
-  matchedAt: string;
-}
+export type OrderTrade = OrderTradeItemDto;
 
 // ─── Order ─────────────────────────────────────────────────────────────────
 export type OrderSide = SharedOrderSide;
@@ -143,14 +138,25 @@ export type OrderType = SharedOrderType;
 export type TimeInForce = SharedTimeInForce;
 export type OrderStatus = SharedOrderStatus;
 
-export interface Order {
+export interface Order
+  extends Omit<
+    OrderResponseDto,
+    | 'orderId'
+    | 'timeInForce'
+    | 'stopPrice'
+    | 'quoteBudget'
+    | 'ocoGroupId'
+    | 'linkedOrderId'
+    | 'callbackRate'
+    | 'activationPrice'
+    | 'trailingExtremePrice'
+    | 'filledQuantity'
+    | 'remainingQuantity'
+    | 'lockedAmount'
+    | 'remainingLockedAmount'
+  > {
   id: string;
-  symbol: string;
-  side: OrderSide;
-  type: OrderType;
   timeInForce?: TimeInForce;
-  status: OrderStatus;
-  price: string | null;
   stopPrice?: string | null;
   quoteBudget?: string | null;
   ocoGroupId?: string | null;
@@ -158,49 +164,15 @@ export interface Order {
   callbackRate?: string | null;
   activationPrice?: string | null;
   trailingExtremePrice?: string | null;
-  quantity: string;
   filledQty: string;
   remainingQty: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
-export interface PlaceOrderRequest {
-  symbol: string;
-  side: OrderSide;
-  type: OrderType;
-  timeInForce?: TimeInForce;
-  price?: string;
-  stopPrice?: string;
-  quantity?: string;
-  quoteAmount?: string;
-  callbackRate?: string;
-  activationPrice?: string;
-}
+export type PlaceOrderRequest = CreateOrderRequestDto;
+export type PlaceOcoOrderRequest = CreateOcoOrderRequestDto;
+export type OcoOrderResponse = OcoOrderResponseDto;
 
-export interface PlaceOcoOrderRequest {
-  symbol: string;
-  side: OrderSide;
-  quantity: string;
-  limitPrice: string;
-  stopPrice: string;
-  stopLimitPrice: string;
-  timeInForce?: 'GTC' | 'POST_ONLY';
-}
-
-export interface OcoOrderResponse {
-  ocoGroupId: string;
-  limitOrderId: string;
-  stopOrderId: string;
-  status: OrderStatus;
-}
-
-export type WebhookEventType =
-  | 'ORDER_FILLED'
-  | 'ORDER_CANCELLED'
-  | 'DEPOSIT_CREDITED'
-  | 'WITHDRAWAL_COMPLETED'
-  | 'WITHDRAWAL_FAILED';
+export type WebhookEventType = SharedWebhookEventType;
 
 export interface WebhookDelivery {
   id: string;
@@ -223,10 +195,7 @@ export interface WebhookSubscription {
   recentDeliveries?: WebhookDelivery[];
 }
 
-export interface AmendOrderRequest {
-  price?: string;
-  quantity?: string;
-}
+export type AmendOrderRequest = AmendOrderRequestDto;
 
 // ─── Wallet & Ledger ───────────────────────────────────────────────────────
 export interface WalletBalance {
@@ -236,18 +205,8 @@ export interface WalletBalance {
   total: string;
 }
 
-export type LedgerEntryType =
-  | 'INITIAL_BALANCE'
-  | 'DEPOSIT'
-  | 'WITHDRAWAL'
-  | 'INTERNAL_TRANSFER_IN'
-  | 'INTERNAL_TRANSFER_OUT'
-  | 'ORDER_LOCK'
-  | 'ORDER_UNLOCK'
-  | 'TRADE_SETTLEMENT'
-  | 'TRADING_FEE';
-
-export type LedgerBalanceType = 'AVAILABLE' | 'LOCKED';
+export type LedgerEntryType = SharedLedgerEntryType;
+export type LedgerBalanceType = SharedLedgerBalanceType;
 
 export interface LedgerEntry {
   id: string;
@@ -265,35 +224,8 @@ export interface LedgerEntry {
 
 // ─── Deposit ───────────────────────────────────────────────────────────────
 export type DepositStatus = SharedDepositStatus;
-
-export interface DepositIntent {
-  depositId: string;
-  asset: string;
-  chainId: string;
-  tokenAddress: string;
-  vaultAddress: string;
-  faucetAddress?: string;
-  decimals?: number;
-  accountReference: string;
-  status: DepositStatus;
-  amount: string | null;
-  txHash?: string | null;
-  blockNumber?: string | null;
-  confirmationCount?: number;
-  expiresAt: string;
-  creditedAt?: string | null;
-  createdAt: string;
-}
-
-export interface DepositConfig {
-  asset: string;
-  chainId: string;
-  tokenAddress: string;
-  vaultAddress: string;
-  faucetAddress?: string;
-  decimals?: number;
-  requiredConfirmations: number;
-}
+export type DepositIntent = DepositIntentDto;
+export type DepositConfig = DepositConfigDto;
 
 export interface CreateDepositIntentRequest {
   asset: string;
@@ -302,20 +234,7 @@ export interface CreateDepositIntentRequest {
 
 // ─── Withdrawals, Transfers, Security & Preferences ────────────────────────
 export type WithdrawalStatus = SharedWithdrawalStatus;
-
-export interface WithdrawalItem {
-  id: string;
-  assetSymbol: string;
-  toAddress: string;
-  amount: string;
-  fee: string;
-  netAmount?: string;
-  status: WithdrawalStatus;
-  txHash?: string | null;
-  failureReason?: string | null;
-  processedAt?: string | null;
-  createdAt: string;
-}
+export type WithdrawalItem = WithdrawalItemDto;
 
 export interface CreateWithdrawalRequest {
   assetSymbol: string;
@@ -407,18 +326,14 @@ export interface AdminWithdrawalItem {
 }
 
 // ─── Admin ─────────────────────────────────────────────────────────────────
-export interface CursorPaginatedResponse<T> {
-  items: T[];
-  nextCursor: string | null;
-  hasMore: boolean;
-}
+export type CursorPaginatedResponse<T> = CursorPaginatedDto<T>;
 
 export interface AdminUser {
   id: string;
   email: string;
   fullName: string | null;
-  role: 'USER' | 'ADMIN' | 'SYSTEM';
-  status: 'ACTIVE' | 'LOCKED';
+  role: UserRole;
+  status: UserStatus;
   lockedAt: string | null;
   lockedReason: string | null;
   lastLoginAt: string | null;
@@ -431,7 +346,7 @@ export interface AdminAsset {
   name: string;
   decimals: number;
   contractAddress: string | null;
-  status: 'ACTIVE' | 'INACTIVE';
+  status: AssetStatus;
   depositEnabled: boolean;
   tradingEnabled: boolean;
   withdrawalEnabled?: boolean;
@@ -513,7 +428,7 @@ export interface AdminMarket {
   minNotional: string;
   makerFeeRate: string;
   takerFeeRate: string;
-  status: 'RECOVERING' | 'READY' | 'SUSPENDED';
+  status: TradingPairStatus;
   createdAt: string;
 }
 
@@ -563,89 +478,22 @@ export interface AdminTreasuryLedgerItem {
   createdAt: string;
 }
 
-// ─── API Response ──────────────────────────────────────────────────────────
-export interface ApiResponse<T> {
-  data: T;
-  requestId: string;
-}
-
-export interface PaginatedResponse<T> {
-  items: T[];
-  total: number;
-  page: number;
-  limit: number;
-}
-
 // ─── WebSocket Events ──────────────────────────────────────────────────────
 export interface WsOrderBookUpdate {
   symbol: string;
-  bids: OrderBookLevel[];
-  asks: OrderBookLevel[];
+  bids: Array<OrderBookLevel | [string, string]>;
+  asks: Array<OrderBookLevel | [string, string]>;
   changedAt?: string;
   timestamp?: number;
+  bookSequence?: string;
 }
 
-export interface WsTradeCreated {
-  id?: string;
-  tradeId?: string;
-  engineMatchId?: string;
-  symbol: string;
-  price: string;
-  quantity: string;
-  side?: TradeSide;
-  takerSide?: TradeSide;
+export type WsTradeCreated = WsTradeCreatedEvent & {
+  side?: OrderSide;
   createdAt?: string;
-  matchedAt?: string;
-}
+};
 
-export interface WsDepositUpdated {
-  depositId: string;
-  assetSymbol?: string | null;
-  status: DepositStatus;
-  amount: string | null;
-  txHash: string | null;
-}
-
-export interface WsOrderUpdated {
-  orderId: string;
-  userId: string;
-  symbol: string;
-  side: OrderSide;
-  type: OrderType;
-  timeInForce: TimeInForce;
-  status: OrderStatus;
-  price: string | null;
-  stopPrice?: string | null;
-  ocoGroupId?: string | null;
-  linkedOrderId?: string | null;
-  callbackRate?: string | null;
-  activationPrice?: string | null;
-  trailingExtremePrice?: string | null;
-  quantity: string;
-  filledQuantity: string;
-  remainingQuantity: string;
-  updatedAt: string;
-}
-
-export interface WsWalletUpdated {
-  userId: string;
-  assetId: string;
-  assetSymbol: string;
-  availableBalance: string;
-  lockedBalance: string;
-  totalBalance: string;
-  updatedAt: string;
-}
-
-export interface WsWithdrawalUpdated {
-  withdrawalId: string;
-  userId: string;
-  assetId: string;
-  assetSymbol: string;
-  amount: string;
-  netAmount: string;
-  status: string;
-  txHash: string | null;
-  failureReason: string | null;
-  updatedAt: string;
-}
+export type WsDepositUpdated = WsDepositUpdatedEvent;
+export type WsOrderUpdated = WsOrderUpdatedEvent;
+export type WsWalletUpdated = WsWalletUpdatedEvent;
+export type WsWithdrawalUpdated = WsWithdrawalUpdatedEvent;

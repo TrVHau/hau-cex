@@ -1,7 +1,8 @@
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useCallback } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { authStore } from '../store/authStore';
+import { WS_URL } from '../lib/env';
 import {
   applyOrderUpdatedEvent,
   parseOrderBookUpdateTimestamp,
@@ -19,12 +20,16 @@ import type {
   WalletBalance,
 } from '../types';
 
-const rawUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
-const WS_URL = rawUrl.replace(/\/api\/v1\/?$/, '');
-
 let sharedSocket: Socket | null = null;
 let sharedSocketToken: string | null = null;
 let socketRefCount = 0;
+
+function releaseSocketRef(): void {
+  socketRefCount--;
+  if (socketRefCount <= 0) {
+    resetSocketConnection();
+  }
+}
 
 export function syncSocketAuth(token: string | null = authStore.getAccessToken()): void {
   if (!sharedSocket) {
@@ -74,7 +79,6 @@ function getSocket(): Socket {
  */
 export function useMarketSocket(symbol: string | undefined) {
   const queryClient = useQueryClient();
-  const socketRef = useRef<Socket | null>(null);
   const normalizedSymbol = symbol?.trim().toUpperCase();
 
   useEffect(() => {
@@ -82,7 +86,6 @@ export function useMarketSocket(symbol: string | undefined) {
 
     socketRefCount++;
     const socket = getSocket();
-    socketRef.current = socket;
 
     const subscribe = () => {
       socket.emit('market.subscribe', { symbol: normalizedSymbol });
@@ -108,7 +111,8 @@ export function useMarketSocket(symbol: string | undefined) {
     const handleTrade = (data: WsTradeCreated) => {
       if (data.symbol?.toUpperCase() !== normalizedSymbol) return;
       const tradeId = data.tradeId ?? data.id ?? `${normalizedSymbol}-${Date.now()}`;
-      const side = data.takerSide ?? data.side ?? 'BUY';
+      const rawSide = data.takerSide ?? data.side;
+      const side = rawSide === 'SELL' ? 'SELL' : 'BUY';
       const matchedTime = data.matchedAt ?? data.createdAt ?? new Date().toISOString();
 
       // Prepend trade mới vào cache, giữ tối đa 100 (tránh trùng ID)
@@ -140,17 +144,9 @@ export function useMarketSocket(symbol: string | undefined) {
       socket.off('connect', subscribe);
       socket.off('orderbook.update', handleOrderBook);
       socket.off('trade.created', handleTrade);
-      socketRefCount--;
-      if (socketRefCount <= 0) {
-        sharedSocket?.disconnect();
-        sharedSocket = null;
-        sharedSocketToken = null;
-        socketRefCount = 0;
-      }
+      releaseSocketRef();
     };
   }, [normalizedSymbol, queryClient]);
-
-  return socketRef;
 }
 
 /**
@@ -241,13 +237,7 @@ export function useUserSocket(userId: string | undefined) {
       socket.off('order.updated', handleOrderUpdated);
       socket.off('wallet.updated', handleWalletUpdated);
       socket.off('withdrawal.updated', handleWithdrawalUpdated);
-      socketRefCount--;
-      if (socketRefCount <= 0) {
-        sharedSocket?.disconnect();
-        sharedSocket = null;
-        sharedSocketToken = null;
-        socketRefCount = 0;
-      }
+      releaseSocketRef();
     };
   }, [
     userId,

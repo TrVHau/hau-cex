@@ -1,5 +1,6 @@
 import { Bell, Settings } from 'lucide-react';
 import { useI18n } from '../../lib/i18nContext';
+import { PreferenceToggleRow } from '../ui';
 import type { UserPreferences } from '../../types';
 
 interface PreferenceTabProps {
@@ -28,50 +29,24 @@ export function NotificationsTab({ preferences, savedMsg, onSavePref }: Preferen
       </p>
 
       <div className="space-y-3">
-        <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-          <div>
-            <div className="text-xs font-semibold text-white">{t('profile.notifOrdersTitle')}</div>
-            <div className="text-[11px] text-[#848e9c]">
-              {t('profile.notifOrdersDesc')}
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={notifOrders}
-            onChange={(e) => onSavePref({ notifOrders: e.target.checked })}
-            className="accent-[#f5b642] w-4 h-4 cursor-pointer"
-          />
-        </div>
-
-        <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-          <div>
-            <div className="text-xs font-semibold text-white">{t('profile.notifSecurityTitle')}</div>
-            <div className="text-[11px] text-[#848e9c]">
-              {t('profile.notifSecurityDesc')}
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={notifSecurity}
-            onChange={(e) => onSavePref({ notifSecurity: e.target.checked })}
-            className="accent-[#f5b642] w-4 h-4 cursor-pointer"
-          />
-        </div>
-
-        <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-          <div>
-            <div className="text-xs font-semibold text-white">{t('profile.notifSystemTitle')}</div>
-            <div className="text-[11px] text-[#848e9c]">
-              {t('profile.notifSystemDesc')}
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={notifNewsletter}
-            onChange={(e) => onSavePref({ notifNewsletter: e.target.checked })}
-            className="accent-[#f5b642] w-4 h-4 cursor-pointer"
-          />
-        </div>
+        <PreferenceToggleRow
+          title={t('profile.notifOrdersTitle')}
+          description={t('profile.notifOrdersDesc')}
+          checked={notifOrders}
+          onChange={(checked) => onSavePref({ notifOrders: checked })}
+        />
+        <PreferenceToggleRow
+          title={t('profile.notifSecurityTitle')}
+          description={t('profile.notifSecurityDesc')}
+          checked={notifSecurity}
+          onChange={(checked) => onSavePref({ notifSecurity: checked })}
+        />
+        <PreferenceToggleRow
+          title={t('profile.notifSystemTitle')}
+          description={t('profile.notifSystemDesc')}
+          checked={notifNewsletter}
+          onChange={(checked) => onSavePref({ notifNewsletter: checked })}
+        />
       </div>
     </div>
   );
@@ -133,20 +108,12 @@ export function SystemPreferencesTab({
           <p className="text-[11px] text-[#5e6673] mt-1">{t('profile.languageHint')}</p>
         </div>
 
-        <div className="flex items-center justify-between p-3.5 bg-[#1b2028] rounded-lg border border-[#282f3c]">
-          <div>
-            <div className="text-xs font-semibold text-white">{t('profile.confirmOrderPrefTitle')}</div>
-            <div className="text-[11px] text-[#848e9c]">
-              {t('profile.confirmOrderPrefDesc')}
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={prefConfirmOrder}
-            onChange={(e) => onSavePref({ confirmOrder: e.target.checked })}
-            className="accent-[#f5b642] w-4 h-4 cursor-pointer"
-          />
-        </div>
+        <PreferenceToggleRow
+          title={t('profile.confirmOrderPrefTitle')}
+          description={t('profile.confirmOrderPrefDesc')}
+          checked={prefConfirmOrder}
+          onChange={(checked) => onSavePref({ confirmOrder: checked })}
+        />
       </div>
     </div>
   );

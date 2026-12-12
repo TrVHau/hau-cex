@@ -12,6 +12,7 @@ import { useCurrentUser, usePreferences } from '../hooks/useAuth';
 import { useWallets, useMarkets, useActiveOrders } from '../hooks/useApi';
 import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
 import { formatDecimal, formatDisplayCurrency, formatPrice } from '../lib/utils';
+import { computePortfolioValuation } from '../lib/portfolio';
 import { useI18n } from '../lib/i18nContext';
 import Decimal from 'decimal.js';
 
@@ -28,63 +29,13 @@ export function DashboardPage() {
 
   const baseCurrency = preferences?.baseCurrency ?? 'USDT';
 
-  // Tính tổng giá trị tài sản thật (USD/USDT) & phân bổ theo từng coin
-  let totalUsd = new Decimal(0);
-  let lockedUsd = new Decimal(0);
-
-  const allocationItems: Array<{
-    asset: string;
-    usdValue: Decimal;
-    pct: number;
-    color: string;
-  }> = [];
-
-  balances.forEach((b, idx) => {
-    try {
-      let price = new Decimal(0);
-      if (b.asset === 'USDT' || b.asset === 'USDC') {
-        price = new Decimal(1);
-      } else {
-        const m = markets.find((item) => item.baseAsset === b.asset && item.quoteAsset === 'USDT');
-        const rawPrice = m?.lastPrice ?? m?.ticker?.lastPrice;
-        if (rawPrice) price = new Decimal(rawPrice);
-      }
-
-      const usdVal = new Decimal(b.total).mul(price);
-      const lockedVal = new Decimal(b.locked).mul(price);
-      totalUsd = totalUsd.add(usdVal);
-      lockedUsd = lockedUsd.add(lockedVal);
-
-      if (usdVal.gt(0)) {
-        allocationItems.push({
-          asset: b.asset,
-          usdValue: usdVal,
-          pct: 0,
-          color: ALLOC_COLORS[idx % ALLOC_COLORS.length],
-        });
-      }
-    } catch {
-      // ignore invalid decimal
-    }
-  });
-
-  if (totalUsd.gt(0)) {
-    allocationItems.forEach((item) => {
-      item.pct = item.usdValue.div(totalUsd).mul(100).toNumber();
-    });
-    allocationItems.sort((a, b) => b.pct - a.pct);
-  }
-
+  const valuation = computePortfolioValuation(balances, markets, 8);
+  const { totalUsd, lockedUsd, totalBtc, btcPrice } = valuation;
   const btcMarket = markets.find((m) => m.symbol === 'BTC_USDT');
-  const btcPrice = btcMarket?.lastPrice ?? btcMarket?.ticker?.lastPrice ?? null;
-  let totalBtc = '0.00000000';
-  try {
-    if (btcPrice && new Decimal(btcPrice).gt(0)) {
-      totalBtc = totalUsd.div(new Decimal(btcPrice)).toFixed(8);
-    }
-  } catch {
-    // ignore
-  }
+  const allocationItems = valuation.allocations.map((item) => ({
+    ...item,
+    color: ALLOC_COLORS[item.index % ALLOC_COLORS.length],
+  }));
 
   // Real HAU-CEX exchange metrics across all markets
   let exchangeVol24hUsd = new Decimal(0);
@@ -204,7 +155,7 @@ export function DashboardPage() {
             <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">
               <div className="text-[#848e9c] text-[10px]">{t('dashboard.btcLast')}</div>
               <div className="text-white font-bold font-numeric text-sm mt-1">
-                {btcPrice ? `$${formatPrice(btcPrice, btcMarket?.tickSize)}` : t('dashboard.noTradesShort')}
+                {btcPrice ? `$${formatPrice(btcPrice.toFixed(), btcMarket?.tickSize)}` : t('dashboard.noTradesShort')}
               </div>
             </div>
             <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c]">

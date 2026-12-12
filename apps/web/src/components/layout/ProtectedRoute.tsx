@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { authStore } from '../../store/authStore';
-import { LoadingPage } from '../ui';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -22,5 +21,3 @@ export function ProtectedRoute({ children, adminOnly = false }: ProtectedRoutePr
 
   return <>{children}</>;
 }
-
-export { LoadingPage };

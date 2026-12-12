@@ -68,6 +68,7 @@ jobs:
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile --filter @hau-cex/web...
       - run: pnpm --filter @hau-cex/shared-types build
+      - run: pnpm --filter @hau-cex/web test
       - run: pnpm --filter @hau-cex/web build
       - run: pnpm --filter @hau-cex/web lint
 
@@ -75,6 +76,16 @@ jobs:
     name: Backend E2E (Postgres + Redis + Engine + Worker)
     needs: [matching-engine, backend]
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+      ENGINE_METRICS_PORT: '9100'
+      JWT_ACCESS_SECRET: ci-e2e-access-secret-key-32-chars-minimum
+      JWT_REFRESH_SECRET: ci-e2e-refresh-secret-key-32-chars-minimum
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
+      TOTP_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      BCRYPT_SALT_ROUNDS: '10'
     services:
       postgres:
         image: postgres:17-alpine
@@ -113,9 +124,6 @@ jobs:
         working-directory: services/matching-engine
         run: go build -o /tmp/hau-cex-engine ./cmd/engine
       - name: Install, Migrate, Seed & Build Backend
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
-          REDIS_URL: redis://127.0.0.1:6379
         run: |
           pnpm install --frozen-lockfile --filter @hau-cex/backend...
           pnpm --filter @hau-cex/shared-types build
@@ -124,8 +132,6 @@ jobs:
           pnpm --filter @hau-cex/backend db:seed
           pnpm --filter @hau-cex/backend build
       - name: Resolve TREASURY_USER_ID from seeded DB
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
         run: |
           TREASURY_ID=$(node -e '
             const path = require("node:path");
@@ -142,20 +148,32 @@ jobs:
       - name: Start Matching Engine & Backend Worker
         env:
           NODE_ENV: test
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
-          REDIS_URL: redis://127.0.0.1:6379
-          ENGINE_METRICS_PORT: '9100'
-          JWT_ACCESS_SECRET: ci-e2e-access-secret-key-32-chars-minimum
-          JWT_REFRESH_SECRET: ci-e2e-refresh-secret-key-32-chars-minimum
-          TOTP_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         run: |
-          /tmp/hau-cex-engine > /tmp/engine.log 2>&1 &
-          echo "ENGINE_PID=$!" >> "$GITHUB_ENV"
-          node apps/backend/dist/worker/main-worker.js > /tmp/worker.log 2>&1 &
-          echo "WORKER_PID=$!" >> "$GITHUB_ENV"
+          /tmp/hau-cex-engine </dev/null > /tmp/engine.log 2>&1 &
+          ENGINE_PID=$!
+          echo "ENGINE_PID=$ENGINE_PID" >> "$GITHUB_ENV"
+          node apps/backend/dist/worker/main-worker.js </dev/null > /tmp/worker.log 2>&1 &
+          WORKER_PID=$!
+          echo "WORKER_PID=$WORKER_PID" >> "$GITHUB_ENV"
           for i in $(seq 1 30); do
+            if ! kill -0 "$ENGINE_PID" 2>/dev/null || ! kill -0 "$WORKER_PID" 2>/dev/null; then
+              echo "Background service exited prematurely"
+              cat /tmp/engine.log /tmp/worker.log
+              exit 1
+            fi
             if curl -sf http://127.0.0.1:9100/metrics >/dev/null && grep -q "BackendWorker" /tmp/worker.log; then
-              exit 0
+              READY=$(node -e '
+                const path = require("node:path");
+                const pg = require(path.resolve("apps/backend/node_modules/pg"));
+                const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+                pool.query("SELECT status FROM trading_pairs WHERE symbol = '\''BTC_USDT'\'' LIMIT 1")
+                  .then((res) => process.stdout.write(res.rows[0]?.status ?? ""))
+                  .catch(() => "")
+                  .finally(() => pool.end());
+              ')
+              if [ "$READY" = "READY" ]; then
+                exit 0
+              fi
             fi
             sleep 1
           done
@@ -164,14 +182,6 @@ jobs:
       - name: Run Backend E2E Tests
         env:
           NODE_ENV: test
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hau_cex?schema=public
-          REDIS_URL: redis://127.0.0.1:6379
-          JWT_ACCESS_SECRET: ci-e2e-access-secret-key-32-chars-minimum
-          JWT_REFRESH_SECRET: ci-e2e-refresh-secret-key-32-chars-minimum
-          JWT_ACCESS_EXPIRES_IN: 15m
-          JWT_REFRESH_EXPIRES_IN: 7d
-          TOTP_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-          BCRYPT_SALT_ROUNDS: '10'
         run: |
           pnpm --filter @hau-cex/backend exec jest --config ./test/jest-e2e.json --runInBand --verbose
           cd apps/backend && NODE_PATH="$PWD/node_modules" ./node_modules/.bin/tsx ../../scripts/reconcile.ts --skip-chain

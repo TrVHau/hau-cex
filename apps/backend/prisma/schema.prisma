@@ -96,6 +96,7 @@ enum LedgerEntryType {
   ORDER_UNLOCK
   TRADE_SETTLEMENT
   TRADING_FEE
+  WITHDRAWAL_FEE
 
   @@map("ledger_entry_type")
 }

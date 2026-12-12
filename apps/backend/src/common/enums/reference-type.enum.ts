@@ -4,6 +4,5 @@ export enum ReferenceType {
   DEPOSIT = 'DEPOSIT',
   WITHDRAWAL = 'WITHDRAWAL',
   TRANSFER = 'TRANSFER',
-  SECURITY = 'SECURITY',
   SYSTEM = 'SYSTEM',
 }

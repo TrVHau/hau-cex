@@ -6,8 +6,8 @@ import {
   Matches,
   ValidateIf,
 } from 'class-validator';
-import { OrderSide, TimeInForce } from '../../../generated/prisma';
-import { OrderType } from '../../../common';
+import { OrderSide, OrderType, TimeInForce } from '../../../generated/prisma';
+import { POSITIVE_DECIMAL_REGEX } from '../../../common';
 
 export class CreateOrderDto {
   @IsString()
@@ -32,7 +32,7 @@ export class CreateOrderDto {
   )
   @IsOptional()
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Price must be a valid positive decimal string',
   })
   price?: string;
@@ -43,7 +43,7 @@ export class CreateOrderDto {
       (o.stopPrice !== undefined && o.stopPrice !== ''),
   )
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Stop price must be a valid positive decimal string',
   })
   stopPrice?: string;
@@ -58,7 +58,7 @@ export class CreateOrderDto {
       (o.quantity !== undefined && o.quantity !== ''),
   )
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Quantity must be a valid positive decimal string',
   })
   quantity?: string;
@@ -68,7 +68,7 @@ export class CreateOrderDto {
   )
   @IsOptional()
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Quote amount must be a valid positive decimal string',
   })
   quoteAmount?: string;
@@ -90,7 +90,7 @@ export class CreateOrderDto {
   )
   @IsOptional()
   @IsString()
-  @Matches(/^\d+(\.\d+)?$/, {
+  @Matches(POSITIVE_DECIMAL_REGEX, {
     message: 'Activation price must be a valid positive decimal string',
   })
   activationPrice?: string;

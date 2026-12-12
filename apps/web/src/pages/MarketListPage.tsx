@@ -11,12 +11,11 @@ import {
   Filter,
   ShieldCheck,
   CheckCircle2,
-  X,
 } from 'lucide-react';
 import { useMarkets, useFavoriteMarkets } from '../hooks/useApi';
-import { Button, Badge, Spinner, PairIcon } from '../components/ui';
+import { Button, Badge, Spinner, PairIcon, Modal } from '../components/ui';
 import { useI18n } from '../lib/i18nContext';
-import { formatPrice } from '../lib/utils';
+import { formatDecimal, formatPrice, toDecimalOrNull } from '../lib/utils';
 
 export function MarketListPage() {
   const navigate = useNavigate();
@@ -29,12 +28,12 @@ export function MarketListPage() {
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const { favorites, toggleFavorite } = useFavoriteMarkets();
 
-  const readyMarketsCount = markets.filter((m) => m.status === 'READY' || m.status === 'OPEN').length;
+  const readyMarketsCount = markets.filter((m) => m.status === 'READY').length;
   const quotedMarketsCount = markets.filter((m) => Boolean(m.lastPrice ?? m.ticker?.lastPrice)).length;
   const pausedMarketsCount = markets.length - readyMarketsCount;
   let total24hVolUsdt = new Decimal(0);
   markets.forEach((m) => {
-    const v = m.ticker?.quoteVolume24h ?? m.ticker?.volume24h;
+    const v = m.ticker?.quoteVolume24h;
     if (v && m.quoteAsset === 'USDT') {
       try {
         total24hVolUsdt = total24hVolUsdt.add(new Decimal(v));
@@ -45,7 +44,7 @@ export function MarketListPage() {
   });
 
   const filteredMarkets = markets.filter((m) => {
-    if (onlyReady && m.status !== 'READY' && m.status !== 'OPEN') return false;
+    if (onlyReady && m.status !== 'READY') return false;
     const matchesSearch =
       m.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
       m.baseAsset.toLowerCase().includes(searchQuery.toLowerCase());
@@ -158,7 +157,16 @@ export function MarketListPage() {
                     : 'text-[#848e9c] hover:text-[#eaecef]'
                 }`}
               >
-                {tab === 'ALL' ? t('markets.tabAll') : tab === 'FAVORITES' ? `⭐ ${t('markets.tabFavorites')}` : tab}
+                {tab === 'ALL' ? (
+                  t('markets.tabAll')
+                ) : tab === 'FAVORITES' ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Star className="w-3.5 h-3.5 fill-current text-[#f5b642]" />
+                    {t('markets.tabFavorites')}
+                  </span>
+                ) : (
+                  tab
+                )}
               </button>
             ))}
           </div>
@@ -229,10 +237,11 @@ export function MarketListPage() {
                     const lastPrice = m.lastPrice ?? ticker?.lastPrice;
                     const bestBid = m.bestBid ?? ticker?.bestBid;
                     const bestAsk = m.bestAsk ?? ticker?.bestAsk;
-                    const rawChange = ticker?.priceChange24h;
-                    const change =
-                      rawChange !== null && rawChange !== undefined ? parseFloat(rawChange) : null;
-                    const isPositive = change !== null && change >= 0;
+                    const changeDec = toDecimalOrNull(ticker?.priceChange24h);
+                    const quoteVolumeDec = toDecimalOrNull(ticker?.quoteVolume24h);
+                    const quoteVolPrecision =
+                      m.quoteAsset === 'USDT' || m.quoteAsset === 'USDC' ? 2 : m.quotePrecision;
+                    const isPositive = changeDec !== null && changeDec.gte(0);
                     const isFav = favorites.includes(m.symbol);
 
                     return (
@@ -264,12 +273,12 @@ export function MarketListPage() {
                           {lastPrice ? formatPrice(lastPrice, m.tickSize) : '—'}
                         </td>
                         <td className="py-3.5 px-4 text-right font-numeric font-semibold">
-                          {change === null || Number.isNaN(change) ? (
+                          {changeDec === null ? (
                             <span className="text-[#848e9c]">—</span>
                           ) : (
                             <span className={isPositive ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
                               {isPositive ? '+' : ''}
-                              {change.toFixed(2)}%
+                              {changeDec.toFixed(2)}%
                             </span>
                           )}
                         </td>
@@ -280,12 +289,12 @@ export function MarketListPage() {
                           {bestAsk ? formatPrice(bestAsk, m.tickSize) : '—'}
                         </td>
                         <td className="py-3.5 px-4 text-right font-numeric text-[#848e9c] hidden md:table-cell">
-                          {ticker?.volume24h && !Number.isNaN(parseFloat(ticker.volume24h))
-                            ? `${parseFloat(ticker.volume24h).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${m.quoteAsset}`
+                          {quoteVolumeDec
+                            ? `${formatDecimal(quoteVolumeDec.toFixed(), quoteVolPrecision)} ${m.quoteAsset}`
                             : '—'}
                         </td>
                         <td className="py-3.5 px-4 text-right hidden lg:table-cell">
-                          {m.status === 'READY' || m.status === 'OPEN' ? (
+                          {m.status === 'READY' ? (
                             <Badge variant="green" size="sm">READY</Badge>
                           ) : m.status === 'RECOVERING' ? (
                             <Badge variant="yellow" size="sm">RECOVERING</Badge>
@@ -336,7 +345,7 @@ export function MarketListPage() {
                   <div className="flex items-center justify-between">
                     <span className="font-sans font-bold text-white">{m.baseAsset}/{m.quoteAsset}</span>
                     <span className="text-[#0ecb81] font-semibold">
-                      Maker {(Number(m.makerFeeRate || 0) * 100).toFixed(2)}% / Taker {(Number(m.takerFeeRate || 0) * 100).toFixed(2)}%
+                      Maker {formatDecimal(new Decimal(m.makerFeeRate || 0).mul(100).toFixed(), 2)}% / Taker {formatDecimal(new Decimal(m.takerFeeRate || 0).mul(100).toFixed(), 2)}%
                     </span>
                   </div>
                   <div className="text-[11px] text-[#848e9c] flex justify-between">
@@ -389,17 +398,13 @@ export function MarketListPage() {
 
       {/* Global Data Modal */}
       {showGlobalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="bg-[#14171d] border border-[#232933] rounded-xl w-full max-w-md p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#232933] pb-3">
-              <div className="text-sm font-bold text-white flex items-center gap-2">
-                <Globe className="w-4 h-4 text-[#f5b642]" />
-                {t('markets.globalOverviewTitle')}
-              </div>
-              <button type="button" onClick={() => setShowGlobalModal(false)} className="text-[#848e9c] hover:text-white cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        <Modal
+          onClose={() => setShowGlobalModal(false)}
+          title={t('markets.globalOverviewTitle')}
+          icon={<Globe className="w-4 h-4" />}
+          maxWidthClassName="max-w-md"
+        >
+          <div className="space-y-4">
             <div className="space-y-2.5 text-xs font-numeric">
               <div className="flex justify-between p-2.5 bg-[#1b2028] rounded-lg">
                 <span className="text-[#848e9c] font-sans">{t('markets.globalListed')}</span>
@@ -422,22 +427,18 @@ export function MarketListPage() {
               <Button variant="primary" size="sm" onClick={() => setShowGlobalModal(false)}>{t('common.close')}</Button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Trading Policy Modal */}
       {showPolicyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="bg-[#14171d] border border-[#232933] rounded-xl w-full max-w-lg p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#232933] pb-3">
-              <div className="text-sm font-bold text-white flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#f5b642]" />
-                {t('markets.policyTitle')}
-              </div>
-              <button type="button" onClick={() => setShowPolicyModal(false)} className="text-[#848e9c] hover:text-white cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        <Modal
+          onClose={() => setShowPolicyModal(false)}
+          title={t('markets.policyTitle')}
+          icon={<ShieldCheck className="w-4 h-4" />}
+          maxWidthClassName="max-w-lg"
+        >
+          <div className="space-y-4">
             <ul className="text-xs text-[#848e9c] space-y-2 leading-relaxed">
               <li>• {t('markets.policy1')}</li>
               <li>• {t('markets.policy2')}</li>
@@ -448,7 +449,7 @@ export function MarketListPage() {
               <Button variant="primary" size="sm" onClick={() => setShowPolicyModal(false)}>{t('markets.gotIt')}</Button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

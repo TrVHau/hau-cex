@@ -1,32 +1,35 @@
 import { expect } from "chai";
-import { getSigners, getFactory, increaseTime, assertReverts, assertEmitted } from "./helpers/contract.js";
+import { parseUnits, ZeroAddress } from "ethers";
+import {
+  assertEmitted,
+  assertReverts,
+  deployMockERC20Fixture,
+  getFactory,
+  getSigners,
+  increaseTime,
+} from "./helpers/contract.js";
 
-const CLAIM_AMOUNT = 1_000n * 10n ** 6n; // 1,000 USDT (6 decimals)
-const ONE_DAY      = 86_400n;            // 86400 giây
+const CLAIM_AMOUNT = parseUnits("1000", 6); // 1,000 USDT (6 decimals)
+const ONE_DAY      = 86_400n;             // 86400 giây
 
 describe("TokenFaucet", () => {
   // ─── Deploy helper ──────────────────────────────────────────────────────────
   async function deploy() {
     const [admin, user1, user2, attacker] = await getSigners();
 
-    const USDT    = await getFactory("MockERC20");
-    const Faucet  = await getFactory("TokenFaucet");
-
-    const usdt   = await USDT.deploy("Mock USDT", "USDT", 6, admin.address);
-    await usdt.waitForDeployment();
-
+    const Faucet = await getFactory("TokenFaucet");
     const faucet = await Faucet.deploy(admin.address);
     await faucet.waitForDeployment();
+    const faucetAddr = await faucet.getAddress();
 
-    // Grant MINTER_ROLE cho Faucet để nó mint khi claim
-    const MINTER_ROLE = await usdt.MINTER_ROLE();
-    await (await usdt.connect(admin).grantRole(MINTER_ROLE, await faucet.getAddress())).wait();
+    const { token: usdt, tokenAddress: usdtAddr } = await deployMockERC20Fixture({
+      admin,
+      extraMinters: [faucetAddr],
+    });
 
     // Cấu hình: usdt supported, 1000 USDT/ngày
     await (
-      await faucet.connect(admin).setTokenConfig(
-        await usdt.getAddress(), true, CLAIM_AMOUNT, ONE_DAY,
-      )
+      await faucet.connect(admin).setTokenConfig(usdtAddr, true, CLAIM_AMOUNT, ONE_DAY)
     ).wait();
 
     return { faucet, usdt, admin, user1, user2, attacker };
@@ -129,11 +132,10 @@ describe("TokenFaucet", () => {
 
     it("ZeroAddress guards trên constructor & setTokenConfig", async () => {
       const { faucet, admin } = await deploy();
-      const zero = "0x0000000000000000000000000000000000000000";
       const Faucet = await getFactory("TokenFaucet");
-      await assertReverts(Faucet.deploy(zero), "ZeroAddress");
+      await assertReverts(Faucet.deploy(ZeroAddress), "ZeroAddress");
       await assertReverts(
-        faucet.connect(admin).setTokenConfig(zero, true, 100n, 100n),
+        faucet.connect(admin).setTokenConfig(ZeroAddress, true, 100n, 100n),
         "ZeroAddress",
       );
     });

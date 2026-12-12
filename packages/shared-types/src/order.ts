@@ -3,6 +3,7 @@ import type {
   OrderStatus,
   OrderType,
   TimeInForce,
+  TradeRole,
 } from './enums.js';
 
 export type TradeSideLike = OrderSide;
@@ -34,7 +35,7 @@ export interface OcoOrderResponseDto {
   ocoGroupId: string;
   limitOrderId: string;
   stopOrderId: string;
-  status: string;
+  status: OrderStatus;
 }
 
 export interface AmendOrderRequestDto {
@@ -44,20 +45,19 @@ export interface AmendOrderRequestDto {
 
 export interface OrderResponseDto {
   orderId: string;
-  id?: string;
   symbol: string;
   side: OrderSide;
   type: OrderType;
   timeInForce: TimeInForce;
   status: OrderStatus;
   price: string | null;
-  stopPrice?: string | null;
-  quoteBudget?: string | null;
-  ocoGroupId?: string | null;
-  linkedOrderId?: string | null;
-  callbackRate?: string | null;
-  activationPrice?: string | null;
-  trailingExtremePrice?: string | null;
+  stopPrice: string | null;
+  quoteBudget: string | null;
+  ocoGroupId: string | null;
+  linkedOrderId: string | null;
+  callbackRate: string | null;
+  activationPrice: string | null;
+  trailingExtremePrice: string | null;
   quantity: string;
   filledQuantity: string;
   remainingQuantity: string;
@@ -76,7 +76,7 @@ export interface OrderTradeItemDto {
   quantity: string;
   quoteAmount: string;
   fee: string;
-  role: 'MAKER' | 'TAKER';
+  role: TradeRole;
   takerSide: string;
   matchedAt: string;
 }
@@ -89,4 +89,27 @@ export interface CancelAllOrdersResponseDto {
 export interface CursorPaginatedDto<T> {
   items: T[];
   nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export interface WsOrderUpdatedEvent {
+  orderId: string;
+  userId: string;
+  symbol: string;
+  side: OrderSide;
+  type: OrderType;
+  timeInForce: TimeInForce;
+  status: OrderStatus;
+  price: string | null;
+  stopPrice?: string | null;
+  quoteBudget?: string | null;
+  ocoGroupId?: string | null;
+  linkedOrderId?: string | null;
+  callbackRate?: string | null;
+  activationPrice?: string | null;
+  trailingExtremePrice?: string | null;
+  quantity: string;
+  filledQuantity: string;
+  remainingQuantity: string;
+  updatedAt: string;
 }

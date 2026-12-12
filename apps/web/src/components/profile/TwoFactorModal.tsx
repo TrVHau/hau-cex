@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { X, ShieldCheck, Copy, CheckCircle2, KeyRound } from 'lucide-react';
-import { Button, Input, Alert, Spinner } from '../ui';
+import { ShieldCheck, Copy, CheckCircle2, KeyRound } from 'lucide-react';
+import { Alert, Button, Input, Modal } from '../ui';
 import { useSetup2fa, useVerify2fa, useDisable2fa } from '../../hooks/useAuth';
+import { useCopyToClipboard } from '../../hooks/useUiHelpers';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { TwoFactorSetupResponse } from '../../types';
@@ -16,11 +17,11 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
   const setup2fa = useSetup2fa();
   const verify2fa = useVerify2fa();
   const disable2fa = useDisable2fa();
+  const { isCopied, copy } = useCopyToClipboard();
 
   const [setupData, setSetupData] = useState<TwoFactorSetupResponse | null>(null);
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
-  const [copiedSecret, setCopiedSecret] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const handleInitSetup = () => {
@@ -29,16 +30,6 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
         setSetupData(res);
       },
     });
-  };
-
-  const handleCopySecret = async (val: string) => {
-    try {
-      await navigator.clipboard.writeText(val);
-      setCopiedSecret(true);
-      window.setTimeout(() => setCopiedSecret(false), 1800);
-    } catch {
-      // ignore
-    }
   };
 
   const handleVerify = (e: FormEvent) => {
@@ -65,31 +56,18 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="bg-[#14171d] border border-[#2b3240] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#232933]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#f5b642]/15 text-[#f5b642] flex items-center justify-center">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-white">
-                {enabled ? t('profile.twoFaManageTitle') : t('profile.twoFaSetupTitle')}
-              </h3>
-              <p className="text-[11px] text-[#848e9c]">{t('profile.twoFaRfcSub')}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-[#848e9c] hover:text-white p-1 rounded-lg hover:bg-[#1e232d] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-4">
-          {successMsg && <Alert type="success" message={successMsg} />}
+    <Modal
+      onClose={onClose}
+      title={enabled ? t('profile.twoFaManageTitle') : t('profile.twoFaSetupTitle')}
+      subtitle={t('profile.twoFaRfcSub')}
+      icon={<ShieldCheck className="w-5 h-5" />}
+      iconClassName="w-9 h-9 rounded-xl bg-[#f5b642]/15 text-[#f5b642]"
+      maxWidthClassName="max-w-md"
+      panelClassName="bg-[#14171d] border border-[#2b3240] rounded-2xl"
+      backdropClassName="bg-black/75 backdrop-blur-sm"
+      bodyClassName="p-5 space-y-4"
+    >
+      {successMsg && <Alert type="success" message={successMsg} />}
 
           {!enabled ? (
             <>
@@ -126,10 +104,10 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                       </span>
                       <button
                         type="button"
-                        onClick={() => { void handleCopySecret(setupData.secret); }}
+                        onClick={() => { void copy(setupData.secret, 'secret'); }}
                         className="shrink-0 text-xs text-[#848e9c] hover:text-white inline-flex items-center gap-1 cursor-pointer"
                       >
-                        {copiedSecret ? (
+                        {isCopied('secret') ? (
                           <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81]" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
@@ -211,13 +189,11 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                   isLoading={disable2fa.isPending}
                   disabled={!password || code.length !== 6}
                 >
-                  {disable2fa.isPending ? <Spinner className="w-4 h-4" /> : t('profile.disable2faBtn')}
+                  {t('profile.disable2faBtn')}
                 </Button>
               </div>
             </form>
           )}
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -6,19 +6,13 @@
  *   npx tsx ../../scripts/update-asset-contracts.ts --from-deployment localhost
  *   npx tsx ../../scripts/update-asset-contracts.ts --usdt 0x... --usdc 0x...
  */
-import { config } from 'dotenv';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { loadRootEnv } from './lib/env';
+loadRootEnv();
 
-config({ path: resolve(__dirname, '../.env') });
-config({ path: resolve(__dirname, '../../.env') });
+import { createScriptPrisma } from './lib/prisma';
+import { getDeploymentPath, loadDeploymentManifest } from './lib/evm';
 
-import { PrismaClient } from '../apps/backend/src/generated/prisma';
-import { PrismaPg } from '@prisma/adapter-pg';
-import pg from 'pg';
-
-const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
-const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+const { prisma, disconnect } = createScriptPrisma();
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -27,14 +21,9 @@ async function main(): Promise<void> {
   const fromIdx = args.indexOf('--from-deployment');
   if (fromIdx >= 0 || args.length === 0) {
     const network = (fromIdx >= 0 ? args[fromIdx + 1] : null) ?? 'localhost';
-    const deploymentPath = resolve(
-      __dirname,
-      `../contracts/deployments/${network}.json`,
-    );
-    if (existsSync(deploymentPath)) {
-      const parsed = JSON.parse(readFileSync(deploymentPath, 'utf8')) as {
-        contracts?: { tokens?: Record<string, string> };
-      };
+    const deploymentPath = getDeploymentPath(network);
+    const parsed = loadDeploymentManifest(network);
+    if (parsed) {
       const tokens = parsed.contracts?.tokens ?? {};
       for (const [symbol, address] of Object.entries(tokens)) {
         updates.push({
@@ -91,7 +80,4 @@ main()
     console.error(err);
     process.exit(1);
   })
-  .finally(async () => {
-    await prisma.$disconnect();
-    await pool.end();
-  });
+  .finally(() => disconnect());

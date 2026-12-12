@@ -1,22 +1,21 @@
 import { useState, type FormEvent } from 'react';
 import Decimal from 'decimal.js';
 import { ShieldCheck } from 'lucide-react';
-import type {
-  Market,
-  PlaceOcoOrderRequest,
-  PlaceOrderRequest,
-  TimeInForce,
-  WalletBalance,
-} from '../../types';
-import { Button, Input } from '../ui';
+import type { Market, TimeInForce, WalletBalance } from '../../types';
+import { Button, Modal } from '../ui';
+import { OrderSideForm } from './OrderSideForm';
 import { usePlaceOcoOrder, usePlaceOrder } from '../../hooks/useApi';
 import { usePreferences, useUpdatePreferences } from '../../hooks/useAuth';
 import { useI18n } from '../../lib/i18nContext';
-import { formatDecimal, formatPrice, parseApiError } from '../../lib/utils';
+import { parseApiError } from '../../lib/utils';
 import {
+  buildOrderSubmissionPayload,
   computeBuyOcoRefPrice,
   estimateBuyTotal,
   estimateSellTotal,
+  floorToStep,
+  type OrderFormOrderType,
+  type OrderSubmissionPayload,
 } from '../../lib/realtimeOrderHelpers';
 
 interface Props {
@@ -30,16 +29,6 @@ function getAvail(balances: WalletBalance[], asset: string): string {
   return b?.available ?? '0';
 }
 
-function floorStep(val: Decimal, step: string): Decimal {
-  try {
-    const s = new Decimal(step || '0.0001');
-    if (s.lte(0)) return val;
-    return val.div(s).floor().mul(s);
-  } catch {
-    return val;
-  }
-}
-
 export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const { t } = useI18n();
   const { data: preferences } = usePreferences();
@@ -47,9 +36,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const placeOrder = usePlaceOrder();
   const placeOcoOrder = usePlaceOcoOrder();
 
-  const [orderType, setOrderType] = useState<
-    'LIMIT' | 'MARKET' | 'STOP_LIMIT' | 'TRAILING_STOP' | 'OCO'
-  >('LIMIT');
+  const [orderType, setOrderType] = useState<OrderFormOrderType>('LIMIT');
   const [timeInForce, setTimeInForce] = useState<TimeInForce>('GTC');
   const [marketBuyMode, setMarketBuyMode] = useState<'QUOTE' | 'BASE'>('QUOTE');
 
@@ -82,11 +69,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Confirm modal state (UserPreference.confirmOrder)
-  const [pendingOrder, setPendingOrder] = useState<
-    | ({ kind: 'SINGLE' } & PlaceOrderRequest)
-    | ({ kind: 'OCO' } & PlaceOcoOrderRequest)
-    | null
-  >(null);
+  const [pendingOrder, setPendingOrder] = useState<OrderSubmissionPayload | null>(null);
   const [dontAskAgain, setDontAskAgain] = useState(false);
 
   const confirmRequired = preferences?.confirmOrder ?? true;
@@ -117,12 +100,21 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
   const availQuote = getAvail(balances, market.quoteAsset);
   const availBase = getAvail(balances, market.baseAsset);
+  const qtyStep = market.stepSize ?? market.minOrderQty;
 
-  const handleBuyPercent = (pct: number) => {
+  const handleSidePercent = (side: 'BUY' | 'SELL', pct: number) => {
     try {
+      const ratio = new Decimal(pct).div(100);
+      if (side === 'SELL') {
+        const avail = new Decimal(availBase);
+        if (avail.lte(0)) return;
+        const stepped = floorToStep(avail.mul(ratio), qtyStep);
+        setSellQty(stepped.toFixed(market.basePrecision));
+        return;
+      }
+
       const avail = new Decimal(availQuote);
       if (avail.lte(0)) return;
-      const ratio = new Decimal(pct).div(100);
       if (
         orderType === 'TRAILING_STOP' ||
         (orderType === 'MARKET' && marketBuyMode === 'QUOTE')
@@ -131,42 +123,23 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         setBuyQuoteAmount(quoteDec.toFixed());
         return;
       }
-      let refPrice: Decimal;
-      if (orderType === 'OCO') {
-        refPrice = computeBuyOcoRefPrice(buyPrice || market.lastPrice || '0', buyOcoStopLimitPrice);
-      } else {
-        refPrice = new Decimal(
-          orderType !== 'MARKET'
-            ? buyPrice || market.lastPrice || '0'
-            : market.bestAsk || market.lastPrice || '0',
-        );
-      }
+      const refPrice =
+        orderType === 'OCO'
+          ? computeBuyOcoRefPrice(buyPrice || market.lastPrice || '0', buyOcoStopLimitPrice)
+          : new Decimal(
+              orderType !== 'MARKET'
+                ? buyPrice || market.lastPrice || '0'
+                : market.bestAsk || market.lastPrice || '0',
+            );
       if (refPrice.lte(0)) return;
-      const rawQty = avail.mul(ratio).div(refPrice);
-      const stepped = floorStep(rawQty, market.stepSize ?? market.minOrderQty);
+      const stepped = floorToStep(avail.mul(ratio).div(refPrice), qtyStep);
       setBuyQty(stepped.toFixed(market.basePrecision));
     } catch {
       // ignore
     }
   };
 
-  const handleSellPercent = (pct: number) => {
-    try {
-      const avail = new Decimal(availBase);
-      if (avail.lte(0)) return;
-      const rawQty = avail.mul(pct).div(100);
-      const stepped = floorStep(rawQty, market.stepSize ?? market.minOrderQty);
-      setSellQty(stepped.toFixed(market.basePrecision));
-    } catch {
-      // ignore
-    }
-  };
-
-  const executeOrder = async (
-    payload:
-      | ({ kind: 'SINGLE' } & PlaceOrderRequest)
-      | ({ kind: 'OCO' } & PlaceOcoOrderRequest),
-  ) => {
+  const executeOrder = async (payload: OrderSubmissionPayload) => {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
@@ -200,194 +173,39 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
     }
   };
 
-  const submitOrConfirm = async (
-    payload:
-      | ({ kind: 'SINGLE' } & PlaceOrderRequest)
-      | ({ kind: 'OCO' } & PlaceOcoOrderRequest),
-  ) => {
+  const handleSideSubmit = async (side: 'BUY' | 'SELL', e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const res = buildOrderSubmissionPayload({
+      symbol: market.symbol,
+      baseAsset: market.baseAsset,
+      quoteAsset: market.quoteAsset,
+      side,
+      orderType,
+      timeInForce,
+      marketBuyMode,
+      price: side === 'BUY' ? buyPrice : sellPrice,
+      stopPrice: side === 'BUY' ? buyStopPrice : sellStopPrice,
+      ocoStopLimitPrice: side === 'BUY' ? buyOcoStopLimitPrice : sellOcoStopLimitPrice,
+      callbackRate: side === 'BUY' ? buyCallbackRate : sellCallbackRate,
+      activationPrice: side === 'BUY' ? buyActivationPrice : sellActivationPrice,
+      quantity: side === 'BUY' ? buyQty : sellQty,
+      quoteAmount: buyQuoteAmount,
+    });
+
+    if ('error' in res) {
+      setErrorMsg(res.error);
+      return;
+    }
+
     if (confirmRequired) {
       setDontAskAgain(false);
-      setPendingOrder(payload);
+      setPendingOrder(res.payload);
       return;
     }
-    await executeOrder(payload);
-  };
-
-  const handleBuySubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    if (orderType === 'OCO') {
-      if (!buyPrice || !buyStopPrice || !buyOcoStopLimitPrice || !buyQty) {
-        setErrorMsg(
-          'Please enter limit price, stop price, stop-limit price, and quantity.',
-        );
-        return;
-      }
-      await submitOrConfirm({
-        kind: 'OCO',
-        symbol: market.symbol,
-        side: 'BUY',
-        quantity: buyQty.trim(),
-        limitPrice: buyPrice.trim(),
-        stopPrice: buyStopPrice.trim(),
-        stopLimitPrice: buyOcoStopLimitPrice.trim(),
-        timeInForce: timeInForce === 'POST_ONLY' ? 'POST_ONLY' : 'GTC',
-      });
-      return;
-    }
-
-    if (orderType === 'TRAILING_STOP') {
-      if (!buyCallbackRate || !buyQuoteAmount || Number(buyQuoteAmount) <= 0) {
-        setErrorMsg(
-          `Please enter callback rate (%) and ${market.quoteAsset} budget.`,
-        );
-        return;
-      }
-      await submitOrConfirm({
-        kind: 'SINGLE',
-        symbol: market.symbol,
-        side: 'BUY',
-        type: 'TRAILING_STOP',
-        callbackRate: buyCallbackRate.trim(),
-        ...(buyActivationPrice.trim()
-          ? { activationPrice: buyActivationPrice.trim() }
-          : {}),
-        quoteAmount: buyQuoteAmount.trim(),
-      });
-      return;
-    }
-
-    if (orderType === 'LIMIT' || orderType === 'STOP_LIMIT') {
-      if (!buyPrice || !buyQty || (orderType === 'STOP_LIMIT' && !buyStopPrice)) {
-        setErrorMsg(
-          orderType === 'STOP_LIMIT'
-            ? 'Please enter stop price, limit price, and quantity.'
-            : 'Please enter price and quantity.',
-        );
-        return;
-      }
-      await submitOrConfirm({
-        kind: 'SINGLE',
-        symbol: market.symbol,
-        side: 'BUY',
-        type: orderType,
-        timeInForce,
-        price: buyPrice.trim(),
-        ...(orderType === 'STOP_LIMIT' ? { stopPrice: buyStopPrice.trim() } : {}),
-        quantity: buyQty.trim(),
-      });
-      return;
-    }
-
-    if (marketBuyMode === 'QUOTE') {
-      if (!buyQuoteAmount || Number(buyQuoteAmount) <= 0) {
-        setErrorMsg(`Please enter total ${market.quoteAsset} budget.`);
-        return;
-      }
-      await submitOrConfirm({
-        kind: 'SINGLE',
-        symbol: market.symbol,
-        side: 'BUY',
-        type: 'MARKET',
-        quoteAmount: buyQuoteAmount.trim(),
-      });
-      return;
-    }
-
-    if (!buyQty || Number(buyQty) <= 0) {
-      setErrorMsg(`Please enter ${market.baseAsset} quantity.`);
-      return;
-    }
-    await submitOrConfirm({
-      kind: 'SINGLE',
-      symbol: market.symbol,
-      side: 'BUY',
-      type: 'MARKET',
-      quantity: buyQty.trim(),
-    });
-  };
-
-  const handleSellSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    if (orderType === 'OCO') {
-      if (!sellPrice || !sellStopPrice || !sellOcoStopLimitPrice || !sellQty) {
-        setErrorMsg(
-          'Please enter limit price, stop price, stop-limit price, and quantity.',
-        );
-        return;
-      }
-      await submitOrConfirm({
-        kind: 'OCO',
-        symbol: market.symbol,
-        side: 'SELL',
-        quantity: sellQty.trim(),
-        limitPrice: sellPrice.trim(),
-        stopPrice: sellStopPrice.trim(),
-        stopLimitPrice: sellOcoStopLimitPrice.trim(),
-        timeInForce: timeInForce === 'POST_ONLY' ? 'POST_ONLY' : 'GTC',
-      });
-      return;
-    }
-
-    if (orderType === 'TRAILING_STOP') {
-      if (!sellCallbackRate || !sellQty || Number(sellQty) <= 0) {
-        setErrorMsg(
-          `Please enter callback rate (%) and ${market.baseAsset} quantity.`,
-        );
-        return;
-      }
-      await submitOrConfirm({
-        kind: 'SINGLE',
-        symbol: market.symbol,
-        side: 'SELL',
-        type: 'TRAILING_STOP',
-        callbackRate: sellCallbackRate.trim(),
-        ...(sellActivationPrice.trim()
-          ? { activationPrice: sellActivationPrice.trim() }
-          : {}),
-        quantity: sellQty.trim(),
-      });
-      return;
-    }
-
-    if (orderType === 'LIMIT' || orderType === 'STOP_LIMIT') {
-      if (!sellPrice || !sellQty || (orderType === 'STOP_LIMIT' && !sellStopPrice)) {
-        setErrorMsg(
-          orderType === 'STOP_LIMIT'
-            ? 'Please enter stop price, limit price, and quantity.'
-            : 'Please enter price and quantity.',
-        );
-        return;
-      }
-      await submitOrConfirm({
-        kind: 'SINGLE',
-        symbol: market.symbol,
-        side: 'SELL',
-        type: orderType,
-        timeInForce,
-        price: sellPrice.trim(),
-        ...(orderType === 'STOP_LIMIT' ? { stopPrice: sellStopPrice.trim() } : {}),
-        quantity: sellQty.trim(),
-      });
-      return;
-    }
-
-    if (!sellQty || Number(sellQty) <= 0) {
-      setErrorMsg(`Please enter ${market.baseAsset} quantity.`);
-      return;
-    }
-    await submitOrConfirm({
-      kind: 'SINGLE',
-      symbol: market.symbol,
-      side: 'SELL',
-      type: 'MARKET',
-      quantity: sellQty.trim(),
-    });
+    await executeOrder(res.payload);
   };
 
   const handleConfirmPending = async () => {
@@ -507,331 +325,71 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
       {/* Side-by-Side BUY / SELL forms */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {/* BUY COLUMN */}
-        <form onSubmit={(e) => { void handleBuySubmit(e); }} className="space-y-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[#848e9c]">{t('order.available')}</span>
-            <span className="text-[#eaecef] font-numeric font-medium">
-              {formatDecimal(availQuote, market.quotePrecision)} {market.quoteAsset}
-            </span>
-          </div>
+        <OrderSideForm
+          side="BUY"
+          market={market}
+          orderType={orderType}
+          marketBuyMode={marketBuyMode}
+          onChangeMarketBuyMode={setMarketBuyMode}
+          availableBalance={availQuote}
+          price={buyPrice}
+          onChangePrice={setBuyPrice}
+          stopPrice={buyStopPrice}
+          onChangeStopPrice={setBuyStopPrice}
+          ocoStopLimitPrice={buyOcoStopLimitPrice}
+          onChangeOcoStopLimitPrice={setBuyOcoStopLimitPrice}
+          callbackRate={buyCallbackRate}
+          onChangeCallbackRate={setBuyCallbackRate}
+          activationPrice={buyActivationPrice}
+          onChangeActivationPrice={setBuyActivationPrice}
+          quantity={buyQty}
+          onChangeQuantity={setBuyQty}
+          quoteAmount={buyQuoteAmount}
+          onChangeQuoteAmount={setBuyQuoteAmount}
+          estimatedTotal={buyLimitTotal}
+          isSubmitting={placeOrder.isPending || placeOcoOrder.isPending}
+          onSelectPercent={(pct) => handleSidePercent('BUY', pct)}
+          onSubmit={(e) => { void handleSideSubmit('BUY', e); }}
+        />
 
-          {orderType === 'TRAILING_STOP' ? (
-            <div className="space-y-3">
-              <Input
-                label={t('order.callbackRateLabel')}
-                type="number"
-                step="0.1"
-                min="0.1"
-                max="20"
-                value={buyCallbackRate}
-                onChange={(e) => setBuyCallbackRate(e.target.value)}
-                suffix="%"
-              />
-              <Input
-                label={t('order.activationPriceLabel')}
-                type="number"
-                step="any"
-                min="0"
-                placeholder={t('order.immediatePlaceholder')}
-                value={buyActivationPrice}
-                onChange={(e) => setBuyActivationPrice(e.target.value)}
-                suffix={market.quoteAsset}
-              />
-            </div>
-          ) : orderType === 'OCO' ? (
-            <div className="space-y-3">
-              <Input
-                label={t('order.limitPriceLabel')}
-                type="number"
-                step="any"
-                min="0"
-                value={buyPrice}
-                onChange={(e) => setBuyPrice(e.target.value)}
-                suffix={market.quoteAsset}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <Input
-                  label={t('order.stopTriggerLabel')}
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={buyStopPrice}
-                  onChange={(e) => setBuyStopPrice(e.target.value)}
-                  suffix={market.quoteAsset}
-                />
-                <Input
-                  label={t('order.stopLimitPriceLabel')}
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={buyOcoStopLimitPrice}
-                  onChange={(e) => setBuyOcoStopLimitPrice(e.target.value)}
-                  suffix={market.quoteAsset}
-                />
-              </div>
-            </div>
-          ) : orderType !== 'MARKET' ? (
-            <div className="space-y-3">
-              {orderType === 'STOP_LIMIT' && (
-                <Input
-                  label={t('order.stopPriceLabel')}
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={buyStopPrice}
-                  onChange={(e) => setBuyStopPrice(e.target.value)}
-                  suffix={market.quoteAsset}
-                />
-              )}
-              <Input
-                label={orderType === 'STOP_LIMIT' ? t('order.limitPriceLabel') : t('order.priceLabel')}
-                type="number"
-                step="any"
-                min="0"
-                value={buyPrice}
-                onChange={(e) => setBuyPrice(e.target.value)}
-                suffix={market.quoteAsset}
-              />
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between gap-2">
-                <span>{t('order.priceLabel')}</span>
-                <span className="text-[#eaecef] font-medium font-numeric text-right truncate">
-                  {t('order.marketBest')} ({market.bestAsk ? `${formatPrice(market.bestAsk, market.tickSize)} ${market.quoteAsset}` : t('order.market')})
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[11px] bg-[#0b0e11] p-1 rounded border border-[#232933]">
-                <button
-                  type="button"
-                  onClick={() => setMarketBuyMode('QUOTE')}
-                  className={`flex-1 py-1 rounded font-semibold cursor-pointer ${
-                    marketBuyMode === 'QUOTE' ? 'bg-[#1e232d] text-[#f5b642]' : 'text-[#848e9c]'
-                  }`}
-                >
-                  {t('order.totalTab', { asset: market.quoteAsset })}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMarketBuyMode('BASE')}
-                  className={`flex-1 py-1 rounded font-semibold cursor-pointer ${
-                    marketBuyMode === 'BASE' ? 'bg-[#1e232d] text-[#f5b642]' : 'text-[#848e9c]'
-                  }`}
-                >
-                  {t('order.amountTab', { asset: market.baseAsset })}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {orderType === 'TRAILING_STOP' ||
-          (orderType === 'MARKET' && marketBuyMode === 'QUOTE') ? (
-            <Input
-              label={t('order.budgetLabel', { asset: market.quoteAsset })}
-              type="number"
-              step="any"
-              min="0"
-              value={buyQuoteAmount}
-              onChange={(e) => setBuyQuoteAmount(e.target.value)}
-              suffix={market.quoteAsset}
-            />
-          ) : (
-            <Input
-              label={t('order.amountLabel')}
-              type="number"
-              step="any"
-              min="0"
-              value={buyQty}
-              onChange={(e) => setBuyQty(e.target.value)}
-              suffix={market.baseAsset}
-            />
-          )}
-
-          {buyLimitTotal && (
-            <div className="flex items-center justify-between text-[11px] text-[#848e9c]">
-              <span>{t('order.estTotal')}</span>
-              <span className="font-numeric text-[#eaecef]">
-                ~{buyLimitTotal} {market.quoteAsset}
-              </span>
-            </div>
-          )}
-
-          {/* 25% 50% 75% 100% buttons */}
-          <div className="grid grid-cols-4 gap-1.5 pt-1">
-            {[25, 50, 75, 100].map((pct) => (
-              <button
-                key={pct}
-                type="button"
-                onClick={() => handleBuyPercent(pct)}
-                className="py-1 text-[11px] font-medium bg-[#1e232d] hover:bg-[#282f3c] text-[#848e9c] hover:text-white rounded border border-[#2b3240] transition-colors cursor-pointer"
-              >
-                {pct}%
-              </button>
-            ))}
-          </div>
-
-          <Button
-            type="submit"
-            variant="buy"
-            size="md"
-            isLoading={placeOrder.isPending || placeOcoOrder.isPending}
-            className="w-full mt-2 font-bold tracking-wide"
-          >
-            {t('order.buyBtn', { asset: market.baseAsset })}
-          </Button>
-        </form>
-
-        {/* SELL COLUMN */}
-        <form onSubmit={(e) => { void handleSellSubmit(e); }} className="space-y-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[#848e9c]">{t('order.available')}</span>
-            <span className="text-[#eaecef] font-numeric font-medium">
-              {formatDecimal(availBase, market.basePrecision)} {market.baseAsset}
-            </span>
-          </div>
-
-          {orderType === 'TRAILING_STOP' ? (
-            <div className="space-y-3">
-              <Input
-                label={t('order.callbackRateLabel')}
-                type="number"
-                step="0.1"
-                min="0.1"
-                max="20"
-                value={sellCallbackRate}
-                onChange={(e) => setSellCallbackRate(e.target.value)}
-                suffix="%"
-              />
-              <Input
-                label={t('order.activationPriceLabel')}
-                type="number"
-                step="any"
-                min="0"
-                placeholder={t('order.immediatePlaceholder')}
-                value={sellActivationPrice}
-                onChange={(e) => setSellActivationPrice(e.target.value)}
-                suffix={market.quoteAsset}
-              />
-            </div>
-          ) : orderType === 'OCO' ? (
-            <div className="space-y-3">
-              <Input
-                label={t('order.limitPriceLabel')}
-                type="number"
-                step="any"
-                min="0"
-                value={sellPrice}
-                onChange={(e) => setSellPrice(e.target.value)}
-                suffix={market.quoteAsset}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <Input
-                  label={t('order.stopTriggerLabel')}
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={sellStopPrice}
-                  onChange={(e) => setSellStopPrice(e.target.value)}
-                  suffix={market.quoteAsset}
-                />
-                <Input
-                  label={t('order.stopLimitPriceLabel')}
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={sellOcoStopLimitPrice}
-                  onChange={(e) => setSellOcoStopLimitPrice(e.target.value)}
-                  suffix={market.quoteAsset}
-                />
-              </div>
-            </div>
-          ) : orderType !== 'MARKET' ? (
-            <div className="space-y-3">
-              {orderType === 'STOP_LIMIT' && (
-                <Input
-                  label={t('order.stopPriceLabel')}
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={sellStopPrice}
-                  onChange={(e) => setSellStopPrice(e.target.value)}
-                  suffix={market.quoteAsset}
-                />
-              )}
-              <Input
-                label={orderType === 'STOP_LIMIT' ? t('order.limitPriceLabel') : t('order.priceLabel')}
-                type="number"
-                step="any"
-                min="0"
-                value={sellPrice}
-                onChange={(e) => setSellPrice(e.target.value)}
-                suffix={market.quoteAsset}
-              />
-            </div>
-          ) : (
-            <div className="px-3 py-2 rounded-lg bg-[#0e1116] border border-[#232933] text-xs text-[#848e9c] flex items-center justify-between gap-2">
-              <span>{t('order.priceLabel')}</span>
-              <span className="text-[#eaecef] font-medium font-numeric text-right truncate">
-                {t('order.marketBest')} ({market.bestBid ? `${formatPrice(market.bestBid, market.tickSize)} ${market.quoteAsset}` : t('order.market')})
-              </span>
-            </div>
-          )}
-
-          <Input
-            label={t('order.amountLabel')}
-            type="number"
-            step="any"
-            min="0"
-            value={sellQty}
-            onChange={(e) => setSellQty(e.target.value)}
-            suffix={market.baseAsset}
-          />
-
-          {sellEstimatedTotal && (
-            <div className="flex items-center justify-between text-[11px] text-[#848e9c]">
-              <span>{t('order.estTotal')}</span>
-              <span className="font-numeric text-[#eaecef]">
-                ~{sellEstimatedTotal} {market.quoteAsset}
-              </span>
-            </div>
-          )}
-
-          {/* 25% 50% 75% 100% buttons */}
-          <div className="grid grid-cols-4 gap-1.5 pt-1">
-            {[25, 50, 75, 100].map((pct) => (
-              <button
-                key={pct}
-                type="button"
-                onClick={() => handleSellPercent(pct)}
-                className="py-1 text-[11px] font-medium bg-[#1e232d] hover:bg-[#282f3c] text-[#848e9c] hover:text-white rounded border border-[#2b3240] transition-colors cursor-pointer"
-              >
-                {pct}%
-              </button>
-            ))}
-          </div>
-
-          <Button
-            type="submit"
-            variant="sell"
-            size="md"
-            isLoading={placeOrder.isPending || placeOcoOrder.isPending}
-            className="w-full mt-2 font-bold tracking-wide"
-          >
-            {t('order.sellBtn', { asset: market.baseAsset })}
-          </Button>
-        </form>
+        <OrderSideForm
+          side="SELL"
+          market={market}
+          orderType={orderType}
+          marketBuyMode={marketBuyMode}
+          availableBalance={availBase}
+          price={sellPrice}
+          onChangePrice={setSellPrice}
+          stopPrice={sellStopPrice}
+          onChangeStopPrice={setSellStopPrice}
+          ocoStopLimitPrice={sellOcoStopLimitPrice}
+          onChangeOcoStopLimitPrice={setSellOcoStopLimitPrice}
+          callbackRate={sellCallbackRate}
+          onChangeCallbackRate={setSellCallbackRate}
+          activationPrice={sellActivationPrice}
+          onChangeActivationPrice={setSellActivationPrice}
+          quantity={sellQty}
+          onChangeQuantity={setSellQty}
+          estimatedTotal={sellEstimatedTotal}
+          isSubmitting={placeOrder.isPending || placeOcoOrder.isPending}
+          onSelectPercent={(pct) => handleSidePercent('SELL', pct)}
+          onSubmit={(e) => { void handleSideSubmit('SELL', e); }}
+        />
       </div>
 
       {/* Confirmation Modal (UserPreference.confirmOrder) */}
       {pendingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-[#14171d] border border-[#2b3240] rounded-xl p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center gap-2 text-sm font-bold text-white">
-              <ShieldCheck className="w-4 h-4 text-[#f5b642]" />
-              <span>{t('order.confirmTitle')}</span>
-            </div>
-            <p className="text-xs text-[#848e9c]">{t('order.confirmDesc')}</p>
+        <Modal
+          onClose={() => setPendingOrder(null)}
+          maxWidthClassName="max-w-sm"
+          panelClassName="bg-[#14171d] border border-[#2b3240] rounded-xl"
+          bodyClassName="p-5 space-y-4"
+        >
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <ShieldCheck className="w-4 h-4 text-[#f5b642]" />
+            <span>{t('order.confirmTitle')}</span>
+          </div>
+          <p className="text-xs text-[#848e9c]">{t('order.confirmDesc')}</p>
 
             <div className="bg-[#0e1116] border border-[#232933] rounded-lg p-3 space-y-2 text-xs">
               <div className="flex justify-between">
@@ -951,8 +509,7 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
                 {t('common.confirm')} {pendingOrder.side}
               </Button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

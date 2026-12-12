@@ -13,12 +13,11 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useInfiniteLedger } from '../hooks/useApi';
-import { Button, Badge, Spinner, CoinIcon } from '../components/ui';
-import { formatDecimal, formatDateTime, downloadCsv } from '../lib/utils';
+import { useDateRangeFilter, type DateRangeFilter } from '../hooks/useUiHelpers';
+import { Button, Badge, Spinner, CoinIcon, StatCard, LoadMoreFooter } from '../components/ui';
+import { formatDecimal, formatDateTime, downloadCsv, truncateMiddle } from '../lib/utils';
 import { useI18n } from '../lib/i18nContext';
 import type { LedgerEntry } from '../types';
-
-type DateRangeFilter = 'ALL' | '24H' | '7D' | '30D';
 
 export function LedgerPage() {
   const { t } = useI18n();
@@ -32,7 +31,7 @@ export function LedgerPage() {
     'ALL' | 'DEPOSIT' | 'WITHDRAW' | 'TRANSFER' | 'LOCK' | 'TRADE' | 'FEE'
   >('ALL');
   const [balanceFilter, setBalanceFilter] = useState<'ALL' | 'AVAILABLE' | 'LOCKED'>('ALL');
-  const [dateRange, setDateRange] = useState<DateRangeFilter>('ALL');
+  const { dateRange, cycleDateRange, filterByDateRange } = useDateRangeFilter();
   const [search, setSearch] = useState('');
 
   const serverEntryType =
@@ -56,25 +55,7 @@ export function LedgerPage() {
   });
   const ledger = ledgerPages?.pages.flatMap((p) => p.items) ?? [];
 
-  const cycleDateRange = () => {
-    const order: DateRangeFilter[] = ['ALL', '24H', '7D', '30D'];
-    setDateRange((prev) => order[(order.indexOf(prev) + 1) % order.length]);
-  };
-
-  const nowMs = new Date().getTime();
-  const rangeMsMap: Record<DateRangeFilter, number | null> = {
-    ALL: null,
-    '24H': 24 * 60 * 60 * 1000,
-    '7D': 7 * 24 * 60 * 60 * 1000,
-    '30D': 30 * 24 * 60 * 60 * 1000,
-  };
-  const maxAgeMs = rangeMsMap[dateRange];
-
-  const dateFilteredLedger = ledger.filter((entry) => {
-    if (maxAgeMs === null) return true;
-    const ts = new Date(entry.createdAt).getTime();
-    return Number.isFinite(ts) && nowMs - ts <= maxAgeMs;
-  });
+  const dateFilteredLedger = filterByDateRange(ledger, (entry) => entry.createdAt);
 
   const filteredLedger = dateFilteredLedger.filter((entry) => {
     const q = search.toLowerCase();
@@ -93,7 +74,9 @@ export function LedgerPage() {
     }
     if (activeTab === 'LOCK') return entry.entryType === 'ORDER_LOCK' || entry.entryType === 'ORDER_UNLOCK';
     if (activeTab === 'TRADE') return entry.entryType === 'TRADE_SETTLEMENT';
-    if (activeTab === 'FEE') return entry.entryType === 'TRADING_FEE';
+    if (activeTab === 'FEE') {
+      return entry.entryType === 'TRADING_FEE' || entry.entryType === 'WITHDRAWAL_FEE';
+    }
     return true;
   });
 
@@ -109,7 +92,9 @@ export function LedgerPage() {
       const amt = new Decimal(entry.amount);
       if (amt.gt(0)) creditEntries += 1;
       if (amt.lt(0)) debitEntries += 1;
-      if (entry.entryType === 'TRADING_FEE') feeEntries += 1;
+      if (entry.entryType === 'TRADING_FEE' || entry.entryType === 'WITHDRAWAL_FEE') {
+        feeEntries += 1;
+      }
 
       if (entry.balanceType === 'AVAILABLE') {
         if (entry.asset === 'USDT') {
@@ -188,50 +173,31 @@ export function LedgerPage() {
 
       {/* ─── Top 4 Stat Cards (Real Ledger Metrics) ─── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('ledger.credits')}</span>
-            <ArrowDownLeft className="w-3.5 h-3.5 text-[#0ecb81]" />
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">
-            {t('ledger.entriesCount', { count: creditEntries })}
-          </div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('ledger.debits')}</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-[#f6465d]" />
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">
-            {t('ledger.entriesCount', { count: debitEntries })}
-          </div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('ledger.netAvailUsdt')}</span>
-            <TrendingUp className="w-3.5 h-3.5 text-[#0ecb81]" />
-          </div>
-          <div
-            className={`text-2xl font-bold font-numeric mt-2 ${
-              usdtNetMovement.gte(0) ? 'text-[#0ecb81]' : 'text-[#f6465d]'
-            }`}
-          >
-            {usdtNetMovement.gte(0) ? '+' : ''}
-            {usdtNetMovement.toFixed(2)} USDT
-          </div>
-        </div>
-
-        <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#848e9c]">
-            <span>{t('ledger.feeEntries')}</span>
-            <Clock className="w-3.5 h-3.5 text-[#f5b642]" />
-          </div>
-          <div className="text-2xl font-bold text-white font-numeric mt-2">
-            {t('ledger.entriesCount', { count: feeEntries })}
-          </div>
-        </div>
+        <StatCard
+          title={t('ledger.credits')}
+          badge={<ArrowDownLeft className="w-3.5 h-3.5 text-[#0ecb81]" />}
+          value={t('ledger.entriesCount', { count: creditEntries })}
+        />
+        <StatCard
+          title={t('ledger.debits')}
+          badge={<ArrowUpRight className="w-3.5 h-3.5 text-[#f6465d]" />}
+          value={t('ledger.entriesCount', { count: debitEntries })}
+        />
+        <StatCard
+          title={t('ledger.netAvailUsdt')}
+          badge={<TrendingUp className="w-3.5 h-3.5 text-[#0ecb81]" />}
+          value={
+            <span className={usdtNetMovement.gte(0) ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
+              {usdtNetMovement.gte(0) ? '+' : ''}
+              {usdtNetMovement.toFixed(2)} USDT
+            </span>
+          }
+        />
+        <StatCard
+          title={t('ledger.feeEntries')}
+          badge={<Clock className="w-3.5 h-3.5 text-[#f5b642]" />}
+          value={t('ledger.entriesCount', { count: feeEntries })}
+        />
       </div>
 
       {/* ─── Transaction Journal Table Card ─── */}
@@ -355,7 +321,8 @@ export function LedgerPage() {
                                 ? 'green'
                                 : entry.entryType === 'ORDER_LOCK'
                                 ? 'red'
-                                : entry.entryType === 'TRADING_FEE'
+                                : entry.entryType === 'TRADING_FEE' ||
+                                    entry.entryType === 'WITHDRAWAL_FEE'
                                 ? 'yellow'
                                 : 'blue'
                             }
@@ -393,7 +360,7 @@ export function LedgerPage() {
                         <td className="py-3 px-4 text-right font-mono text-[#848e9c] text-[11px]">
                           <div>{entry.referenceType ?? 'OP'}</div>
                           <div className="text-[10px] text-[#5e6673]">
-                            {(entry.referenceId ?? entry.operationId).slice(0, 12)}...
+                            {truncateMiddle(entry.referenceId ?? entry.operationId, 12, 0)}
                           </div>
                         </td>
                       </tr>
@@ -404,18 +371,13 @@ export function LedgerPage() {
             </table>
           </div>
         )}
-        {hasNextLedger && (
-          <div className="p-3 border-t border-[#1c212a] flex justify-center">
-            <Button
-              variant="secondary"
-              size="sm"
-              isLoading={fetchingNextLedger}
-              onClick={() => { void fetchNextLedger(); }}
-            >
-              {t('ledger.loadMore')}
-            </Button>
-          </div>
-        )}
+        <LoadMoreFooter
+          hasNextPage={hasNextLedger}
+          isFetchingNextPage={fetchingNextLedger}
+          onLoadMore={() => { void fetchNextLedger(); }}
+          label={t('ledger.loadMore')}
+          borderClassName="border-[#1c212a]"
+        />
       </div>
 
       {/* ─── Bottom Section: Immutable Ledger Verification & Asset Summary ─── */}

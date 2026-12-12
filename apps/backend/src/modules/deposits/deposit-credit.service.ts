@@ -1,10 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { Prisma } from '../../generated/prisma';
+import { LedgerEntryType, Prisma } from '../../generated/prisma';
 import {
   enqueuePrivateOutboxEvent,
   enqueueWalletSnapshotById,
+  findWalletByAssetIdOrThrow,
+  formatDecimal,
+  ReferenceType,
 } from '../../common';
+import { WalletBalanceService } from '../wallets/wallet-balance.service';
 
 const CONSUMER_NAME = 'deposit-credit-v1';
 
@@ -12,7 +16,10 @@ const CONSUMER_NAME = 'deposit-credit-v1';
 export class DepositCreditService {
   private readonly logger = new Logger(DepositCreditService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly walletBalanceService: WalletBalanceService,
+  ) {}
 
   async creditDeposit(depositId: string, messageId: string): Promise<void> {
     await this.prisma.$transaction(
@@ -66,62 +73,38 @@ export class DepositCreditService {
 
         const amount = new Prisma.Decimal(dep.amount);
 
-        // 3. Upsert Wallet (ensure row exists)
+        // 3. Upsert Wallet (ensure row exists) & credit available via shared WalletBalanceService
         await tx.$executeRaw`
           INSERT INTO wallets (id, user_id, asset_id, available_balance, locked_balance, created_at, updated_at)
           VALUES (gen_random_uuid(), ${dep.user_id}::uuid, ${dep.asset_id}::uuid, 0, 0, now(), now())
           ON CONFLICT (user_id, asset_id) DO NOTHING
         `;
 
-        // 4. Lock Wallet row
-        const wallets = await tx.$queryRaw<
-          Array<{ id: string; available_balance: string }>
-        >`
-          SELECT id, available_balance::text
-          FROM wallets
-          WHERE user_id = ${dep.user_id}::uuid AND asset_id = ${dep.asset_id}::uuid
-          FOR UPDATE
-        `;
-        const wallet = wallets[0];
-        if (!wallet)
-          throw new Error(`Wallet not found for deposit ${depositId}`);
+        const wallet = await findWalletByAssetIdOrThrow(
+          tx,
+          dep.user_id,
+          dep.asset_id,
+          dep.symbol,
+        );
 
-        const beforeBalance = new Prisma.Decimal(wallet.available_balance);
-        const afterBalance = beforeBalance.plus(amount);
-
-        // 5. Update Wallet balance
-        await tx.$executeRaw`
-          UPDATE wallets
-          SET available_balance = ${afterBalance.toFixed(18)}::numeric, updated_at = now()
-          WHERE id = ${wallet.id}::uuid
-        `;
-
-        // 6. Ledger Entry
-        await tx.ledgerEntry.create({
-          data: {
-            walletId: wallet.id,
-            userId: dep.user_id,
-            assetId: dep.asset_id,
-            entryType: 'DEPOSIT',
-            balanceType: 'AVAILABLE',
-            amount,
-            beforeBalance,
-            afterBalance,
-            referenceType: 'DEPOSIT',
-            referenceId: depositId,
-            // BUG-01 fix: use messageId (unique per credit attempt) not depositId
-            operationId: messageId,
-          },
+        await this.walletBalanceService.creditAvailable(tx, {
+          walletId: wallet.id,
+          amount,
+          entryType: LedgerEntryType.DEPOSIT,
+          referenceType: ReferenceType.DEPOSIT,
+          referenceId: depositId,
+          // BUG-01 fix: use messageId (unique per credit attempt) not depositId
+          operationId: messageId,
         });
 
-        // 7. Update Deposit → CREDITED
+        // 4. Update Deposit → CREDITED
         await tx.$executeRaw`
           UPDATE deposits
           SET status = 'CREDITED', credited_at = now(), updated_at = now()
           WHERE id = ${depositId}::uuid
         `;
 
-        // 8. Outbox DepositUpdated + WalletUpdated events → published to MARKET_EVENTS_STREAM
+        // 5. Outbox DepositUpdated + WalletUpdated events → published to MARKET_EVENTS_STREAM
         // so MarketEventsConsumerService can forward them via WebSocket to the user.
         await enqueuePrivateOutboxEvent(tx, {
           messageType: 'DepositUpdated',
@@ -133,7 +116,7 @@ export class DepositCreditService {
             assetId: dep.asset_id,
             assetSymbol: dep.symbol,
             txHash: dep.tx_hash,
-            amount: amount.toFixed(18),
+            amount: formatDecimal(amount),
             status: 'CREDITED',
             creditedAt: new Date().toISOString(),
           },

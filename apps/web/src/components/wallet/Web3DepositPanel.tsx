@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserProvider, Contract, formatUnits, parseUnits, type Eip1193Provider } from 'ethers';
 import { Wallet, Coins, ArrowUpRight, CheckCircle2, ExternalLink } from 'lucide-react';
 import { Button, Input, Alert } from '../ui';
 import { useI18n } from '../../lib/i18nContext';
+import { isSameEvmAddress } from '../../lib/utils';
 import type { DepositConfig, DepositIntent } from '../../types';
 
 interface NetworkMetadata {
@@ -61,6 +62,8 @@ const VAULT_ABI = [
 interface EthereumWindow extends Window {
   ethereum?: Eip1193Provider & {
     request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
+    on?: (event: string, listener: (...args: unknown[]) => void) => void;
+    removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
   };
 }
 
@@ -96,6 +99,36 @@ export function Web3DepositPanel({
   const faucetAddress = intent?.faucetAddress ?? config?.faucetAddress ?? '';
   const assetSymbol = intent?.asset ?? config?.asset ?? 'TOKEN';
   const decimals = intent?.decimals ?? config?.decimals ?? 6;
+  const expectedDepositor = intent?.depositorAddress?.trim() || null;
+  const isDepositorMismatch = Boolean(
+    expectedDepositor && connectedAddress && !isSameEvmAddress(connectedAddress, expectedDepositor),
+  );
+
+  useEffect(() => {
+    const win = window as EthereumWindow;
+    const eth = win.ethereum;
+    if (!eth?.on) return;
+
+    const handleAccountsChanged = (accountsArg: unknown) => {
+      const next = Array.isArray(accountsArg) && typeof accountsArg[0] === 'string'
+        ? accountsArg[0]
+        : null;
+      setConnectedAddress(next);
+      if (next) {
+        onWalletConnected(next);
+        const provider = new BrowserProvider(eth);
+        void refreshBalance(provider, next);
+      } else {
+        setOnChainBalance(null);
+      }
+      setErrorMsg(null);
+    };
+
+    eth.on('accountsChanged', handleAccountsChanged);
+    return () => {
+      eth.removeListener?.('accountsChanged', handleAccountsChanged);
+    };
+  }, [tokenAddress, decimals]);
 
   const getEthProvider = async (): Promise<BrowserProvider> => {
     const win = window as EthereumWindow;
@@ -198,6 +231,14 @@ export function Web3DepositPanel({
       const provider = await getEthProvider();
       const signer = await provider.getSigner();
       const addr = await signer.getAddress();
+      if (expectedDepositor && !isSameEvmAddress(addr, expectedDepositor)) {
+        throw new Error(
+          t('wallet.web3DepositorMismatch', {
+            connected: addr,
+            expected: expectedDepositor,
+          }),
+        );
+      }
       const token = new Contract(tokenAddress, ERC20_ABI, signer);
       const vault = new Contract(vaultAddress, VAULT_ABI, signer);
 
@@ -270,6 +311,15 @@ export function Web3DepositPanel({
 
       {intent && connectedAddress && vaultAddress && (
         <div className="pt-2 border-t border-[#282f3c] space-y-2">
+          {isDepositorMismatch && expectedDepositor && (
+            <Alert
+              type="warning"
+              message={t('wallet.web3DepositorMismatch', {
+                connected: connectedAddress,
+                expected: expectedDepositor,
+              })}
+            />
+          )}
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <Input
@@ -286,6 +336,7 @@ export function Web3DepositPanel({
               variant="buy"
               size="sm"
               isLoading={busyAction === 'deposit'}
+              disabled={isDepositorMismatch}
               onClick={() => { void handleDirectDeposit(); }}
               className="mb-0.5"
             >

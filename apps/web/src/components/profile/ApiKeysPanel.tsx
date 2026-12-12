@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Plus, Copy, CheckCircle2, Trash2, Key } from 'lucide-react';
-import { Button, Badge, Input, Alert, Spinner } from '../ui';
+import { Plus, Trash2, Key } from 'lucide-react';
+import { Alert, Badge, Button, CopyableSecretBanner, Input, Spinner } from '../ui';
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from '../../hooks/useAuth';
 import { formatDateTime, parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
@@ -16,7 +16,6 @@ export function ApiKeysPanel() {
   const [label, setLabel] = useState('');
   const [permissions, setPermissions] = useState<ApiKeyPermission>('READ');
   const [newlyCreated, setNewlyCreated] = useState<CreatedApiKey | null>(null);
-  const [copiedSecret, setCopiedSecret] = useState(false);
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -31,16 +30,6 @@ export function ApiKeysPanel() {
         },
       },
     );
-  };
-
-  const handleCopy = async (val: string) => {
-    try {
-      await navigator.clipboard.writeText(val);
-      setCopiedSecret(true);
-      window.setTimeout(() => setCopiedSecret(false), 1800);
-    } catch {
-      // ignore
-    }
   };
 
   return (
@@ -59,26 +48,11 @@ export function ApiKeysPanel() {
       </div>
 
       {newlyCreated && (
-        <div className="p-3 bg-[#0ecb81]/10 border border-[#0ecb81]/30 rounded-lg space-y-1.5 text-xs">
-          <div className="font-semibold text-[#0ecb81]">
-            {t('profile.apiSecretOnce')}
-          </div>
-          <div className="flex items-center justify-between gap-2 bg-[#0e1116] border border-[#232933] rounded px-2.5 py-1.5">
-            <span className="font-mono text-[#eaecef] break-all">{newlyCreated.secretKey}</span>
-            <button
-              type="button"
-              onClick={() => { void handleCopy(newlyCreated.secretKey); }}
-              className="shrink-0 text-[#848e9c] hover:text-white cursor-pointer"
-              title={t('profile.copySecretTitle')}
-            >
-              {copiedSecret ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-        </div>
+        <CopyableSecretBanner
+          notice={t('profile.apiSecretOnce')}
+          secret={newlyCreated.secretKey}
+          copyTitle={t('profile.copySecretTitle')}
+        />
       )}
 
       {createKey.isError && <Alert type="error" message={parseApiError(createKey.error)} />}
