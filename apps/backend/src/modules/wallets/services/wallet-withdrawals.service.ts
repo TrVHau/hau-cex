@@ -11,9 +11,8 @@ import {
   WithdrawalStatus,
 } from '../../../generated/prisma';
 import {
-  buildWithdrawalUpdatedPayload,
-  enqueuePrivateOutboxEvent,
   enqueueWalletSnapshotById,
+  enqueueWithdrawalUpdatedEvent,
   findWalletByAssetIdOrThrow,
   formatDecimal,
   ReferenceType,
@@ -138,12 +137,7 @@ export class WalletWithdrawalsService {
         },
       });
 
-      await enqueuePrivateOutboxEvent(tx, {
-        messageType: 'WithdrawalUpdated',
-        userId,
-        correlationId: row.id,
-        payload: buildWithdrawalUpdatedPayload(row),
-      });
+      await enqueueWithdrawalUpdatedEvent(tx, row);
       await enqueueWalletSnapshotById(tx, wallet.id);
 
       return row;

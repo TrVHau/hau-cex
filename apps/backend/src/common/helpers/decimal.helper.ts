@@ -1,5 +1,16 @@
 import { Prisma } from '../../generated/prisma';
 
+export function toDecimal(d: Prisma.Decimal | string | number): Prisma.Decimal {
+  return d instanceof Prisma.Decimal ? d : new Prisma.Decimal(d);
+}
+
+export function quantize18(
+  d: Prisma.Decimal | string | number,
+  mode: Prisma.Decimal.Rounding = Prisma.Decimal.ROUND_DOWN,
+): Prisma.Decimal {
+  return toDecimal(d).toDecimalPlaces(18, mode);
+}
+
 /**
  * Formats a Prisma Decimal, string, or number to a trimmed string representation.
  * Always preserves full precision up to 18 decimals but strips trailing zeros
@@ -16,6 +27,7 @@ export function formatDecimal(
   if (d === null || d === undefined) {
     return null;
   }
-  const dec = d instanceof Prisma.Decimal ? d : new Prisma.Decimal(d);
-  return dec.toFixed(18).replace(/\.?0+$/, '');
+  return toDecimal(d)
+    .toFixed(18)
+    .replace(/\.?0+$/, '');
 }

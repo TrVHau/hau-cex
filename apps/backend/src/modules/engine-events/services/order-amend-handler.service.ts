@@ -1,18 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OrderSide, OrderStatus, Prisma } from '../../../generated/prisma';
 import {
-  enqueueEngineCommandOutboxEvent,
+  enqueueCancelOrderCommand,
+  findWalletByAssetIdOrThrow,
   InsufficientBalanceException,
   PrismaTx,
   ReferenceType,
 } from '../../../common';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import {
-  findOrderWalletOrThrow,
   isTerminalOrderStatus,
   lockOrderForUpdate,
   unlockOrderLockedAmount,
-} from '../helpers';
+} from '../helpers/order-event-db.helper';
 import { AmendOrderRejectedPayload, OrderAmendedPayload } from '../types';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -69,7 +69,7 @@ export class OrderAmendHandlerService {
       );
     } else if (refund.lessThan(0)) {
       const shortfall = refund.abs();
-      const wallet = await findOrderWalletOrThrow(
+      const wallet = await findWalletByAssetIdOrThrow(
         tx,
         order.userId,
         order.lockedAssetId,
@@ -110,17 +110,12 @@ export class OrderAmendHandlerService {
     });
 
     if (insufficientForShortfall) {
-      await enqueueEngineCommandOutboxEvent(tx, {
-        messageType: 'CancelOrder',
+      await enqueueCancelOrderCommand(tx, {
         tradingPairId: payload.tradingPairId,
-        payload: {
-          tradingPairId: payload.tradingPairId,
-          market: payload.market,
-          orderId: order.id,
-          userId: order.userId,
-          requestedBy: 'SYSTEM',
-          requestedAt: new Date().toISOString(),
-        },
+        market: payload.market,
+        orderId: order.id,
+        userId: order.userId,
+        requestedBy: 'SYSTEM',
       });
     }
 

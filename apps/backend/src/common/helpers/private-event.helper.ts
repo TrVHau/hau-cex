@@ -32,9 +32,8 @@ export async function enqueuePrivateOutboxEvent(
   });
 }
 
-export function buildOrderUpdatedPayload(order: {
+export type OrderSnapshotInput = {
   id: string;
-  userId: string;
   side: string;
   type: string;
   timeInForce: string;
@@ -49,12 +48,12 @@ export function buildOrderUpdatedPayload(order: {
   quantity: Prisma.Decimal;
   filledQuantity: Prisma.Decimal;
   remainingQuantity: Prisma.Decimal;
-  updatedAt: Date;
   tradingPair: { symbol: string };
-}): Record<string, unknown> {
+};
+
+export function buildOrderSnapshotFields(order: OrderSnapshotInput) {
   return {
     orderId: order.id,
-    userId: order.userId,
     symbol: order.tradingPair.symbol,
     side: order.side,
     type: order.type,
@@ -64,12 +63,21 @@ export function buildOrderUpdatedPayload(order: {
     stopPrice: formatDecimal(order.stopPrice),
     ocoGroupId: order.ocoGroupId ?? null,
     linkedOrderId: order.linkedOrderId ?? null,
-    callbackRate: order.callbackRate ? formatDecimal(order.callbackRate) : null,
+    callbackRate: formatDecimal(order.callbackRate ?? null),
     activationPrice: formatDecimal(order.activationPrice ?? null),
     trailingExtremePrice: formatDecimal(order.trailingExtremePrice ?? null),
     quantity: formatDecimal(order.quantity),
     filledQuantity: formatDecimal(order.filledQuantity),
     remainingQuantity: formatDecimal(order.remainingQuantity),
+  };
+}
+
+export function buildOrderUpdatedPayload(
+  order: OrderSnapshotInput & { userId: string; updatedAt: Date },
+): Record<string, unknown> {
+  return {
+    ...buildOrderSnapshotFields(order),
+    userId: order.userId,
     updatedAt: order.updatedAt.toISOString(),
   };
 }
@@ -118,6 +126,19 @@ export function buildWithdrawalUpdatedPayload(w: {
     failureReason: w.failureReason,
     updatedAt: (w.updatedAt ?? new Date()).toISOString(),
   };
+}
+
+export async function enqueueWithdrawalUpdatedEvent(
+  tx: PrismaTx,
+  withdrawal: Parameters<typeof buildWithdrawalUpdatedPayload>[0],
+  correlationId = withdrawal.id,
+): Promise<void> {
+  await enqueuePrivateOutboxEvent(tx, {
+    messageType: 'WithdrawalUpdated',
+    userId: withdrawal.userId,
+    correlationId,
+    payload: buildWithdrawalUpdatedPayload(withdrawal),
+  });
 }
 
 export async function enqueueWalletSnapshotById(

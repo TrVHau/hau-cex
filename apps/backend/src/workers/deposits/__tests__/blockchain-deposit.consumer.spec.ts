@@ -1,13 +1,13 @@
 import { Redis } from 'ioredis';
-import { queryLogsChunked, toDeterministicUuid } from '../../../common';
+import {
+  drainPendingStreamMessages,
+  queryLogsChunked,
+  toDeterministicUuid,
+} from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { DepositCreditService } from '../../../modules/deposits/deposit-credit.service';
 import { BlockchainDepositConsumer } from '../blockchain-deposit.consumer';
 import { DepositConfirmationWorker } from '../deposit-confirmation.worker';
-
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
 
 describe('BlockchainDepositConsumer & DepositConfirmationWorker (P0-5 & P4-6)', () => {
   it('drains pending PEL entries cleanly without recursive stack overflow', async () => {
@@ -30,11 +30,21 @@ describe('BlockchainDepositConsumer & DepositConfirmationWorker (P0-5 & P4-6)', 
       prisma,
       depositCredit,
     );
-    (consumer as unknown as { running: boolean }).running = true;
-
-    await (
-      consumer as unknown as { drainPending: () => Promise<void> }
-    ).drainPending();
+    await drainPendingStreamMessages({
+      baseRedis: redis,
+      getStreamReader: () => redis,
+      stream: 'stream:blockchain:events',
+      group: 'blockchain-deposit-v1',
+      consumer: 'test-consumer',
+      isRunning: () => true,
+      pendingCount: 10,
+      onBatch: (entries) =>
+        (
+          consumer as unknown as {
+            processEntries: (e: typeof entries) => Promise<void>;
+          }
+        ).processEntries(entries),
+    });
 
     expect(xreadgroup).toHaveBeenCalledTimes(2);
     expect(xack).toHaveBeenCalledWith(

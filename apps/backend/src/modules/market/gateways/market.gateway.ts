@@ -107,33 +107,25 @@ export class MarketGateway
   }
 
   @SubscribeMessage('market.subscribe')
-  async handleSubscribe(
+  handleSubscribe(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: MarketSubscribePayload,
   ): Promise<MarketSubscribeResponse> {
-    const rawSymbol = data?.symbol || data?.market;
-    if (!rawSymbol) {
-      return { event: 'error', data: { message: 'symbol is required' } };
-    }
-
-    const symbol = rawSymbol.toUpperCase();
-    await Promise.all([
-      client.join(`market:${symbol}`),
-      client.join(`orderbook:${symbol}`),
-      client.join(`trades:${symbol}`),
-    ]);
-    this.logger.log(`Client ${client.id} subscribed to market:${symbol}`);
-
-    return {
-      event: 'market.subscribed',
-      data: { symbol, room: `market:${symbol}` },
-    };
+    return this.toggleMarketRooms(client, data, true);
   }
 
   @SubscribeMessage('market.unsubscribe')
-  async handleUnsubscribe(
+  handleUnsubscribe(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: MarketSubscribePayload,
+  ): Promise<MarketSubscribeResponse> {
+    return this.toggleMarketRooms(client, data, false);
+  }
+
+  private async toggleMarketRooms(
+    client: Socket,
+    data: MarketSubscribePayload,
+    subscribe: boolean,
   ): Promise<MarketSubscribeResponse> {
     const rawSymbol = data?.symbol || data?.market;
     if (!rawSymbol) {
@@ -141,15 +133,22 @@ export class MarketGateway
     }
 
     const symbol = rawSymbol.toUpperCase();
-    await Promise.all([
-      client.leave(`market:${symbol}`),
-      client.leave(`orderbook:${symbol}`),
-      client.leave(`trades:${symbol}`),
-    ]);
-    this.logger.log(`Client ${client.id} unsubscribed from market:${symbol}`);
+    const rooms = [
+      `market:${symbol}`,
+      `orderbook:${symbol}`,
+      `trades:${symbol}`,
+    ];
+    await Promise.all(
+      rooms.map((r) =>
+        Promise.resolve(subscribe ? client.join(r) : client.leave(r)),
+      ),
+    );
+    this.logger.log(
+      `Client ${client.id} ${subscribe ? 'subscribed to' : 'unsubscribed from'} market:${symbol}`,
+    );
 
     return {
-      event: 'market.unsubscribed',
+      event: subscribe ? 'market.subscribed' : 'market.unsubscribed',
       data: { symbol, room: `market:${symbol}` },
     };
   }
@@ -170,32 +169,10 @@ export class MarketGateway
     this.server.to(`trades:${sym}`).emit('TRADE', payload);
   }
 
-  /**
-   * Broadcast private event to a specific user room (`user:<userId>`).
-   */
-  private broadcastToUser(
-    userId: string,
-    event: string,
-    payload: unknown,
-  ): void {
+  /** Broadcasts a private event to a specific user room (`user:<userId>`). */
+  broadcastToUser(userId: string, event: string, payload: unknown): void {
     if (!this.server || !userId) return;
     this.server.to(`user:${userId}`).emit(event, payload);
-  }
-
-  broadcastDepositUpdated(userId: string, payload: unknown): void {
-    this.broadcastToUser(userId, 'deposit.updated', payload);
-  }
-
-  broadcastOrderUpdated(userId: string, payload: unknown): void {
-    this.broadcastToUser(userId, 'order.updated', payload);
-  }
-
-  broadcastWalletUpdated(userId: string, payload: unknown): void {
-    this.broadcastToUser(userId, 'wallet.updated', payload);
-  }
-
-  broadcastWithdrawalUpdated(userId: string, payload: unknown): void {
-    this.broadcastToUser(userId, 'withdrawal.updated', payload);
   }
 
   @SubscribeMessage('user.subscribe')

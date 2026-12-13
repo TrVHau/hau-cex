@@ -2,10 +2,16 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import ms, { type StringValue } from 'ms';
+import { createHash } from 'node:crypto';
+import { v7 as uuidv7 } from 'uuid';
 import { NotificationType, UserStatus } from '../../../generated/prisma';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { ChangePasswordDto } from '../dto/change-password.dto';
@@ -13,10 +19,14 @@ import { LoginDto } from '../dto/login.dto';
 import { RefreshDto } from '../dto/refresh.dto';
 import { RegisterDto } from '../dto/register.dto';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
-import { JwtRefreshPayload, TokensResponse, UserInfo } from '../types';
+import {
+  GeneratedTokens,
+  JwtRefreshPayload,
+  TokensResponse,
+  UserInfo,
+} from '../types';
 import { Auth2faService } from './auth-2fa.service';
 import { AuthSettingsService } from './auth-settings.service';
-import { AuthTokenService } from './auth-token.service';
 import { SessionSecurityService } from './session-security.service';
 
 @Injectable()
@@ -32,13 +42,46 @@ export class AuthService {
     lastLoginAt: true,
   } as const;
 
+  private readonly logger = new Logger(AuthService.name);
+  private readonly accessTokenExpiresIn: StringValue;
+  private readonly refreshTokenExpiresIn: StringValue;
+  private readonly bcryptSaltRounds: number;
+  private readonly jwtAccessSecret: string;
+  private readonly jwtRefreshSecret: string;
+
   constructor(
     private readonly prisma: PrismaService,
-    private readonly tokenService: AuthTokenService,
+    private readonly jwtService: JwtService,
+    private readonly config: ConfigService,
     private readonly settingsService: AuthSettingsService,
     private readonly sessionSecurity: SessionSecurityService,
     private readonly auth2faService: Auth2faService,
-  ) {}
+  ) {
+    this.accessTokenExpiresIn = this.config.getOrThrow<StringValue>(
+      'JWT_ACCESS_EXPIRES_IN',
+    );
+    this.refreshTokenExpiresIn = this.config.getOrThrow<StringValue>(
+      'JWT_REFRESH_EXPIRES_IN',
+    );
+    this.bcryptSaltRounds = Number(
+      this.config.getOrThrow<string>('BCRYPT_SALT_ROUNDS'),
+    );
+    this.jwtAccessSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
+    this.jwtRefreshSecret =
+      this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
+
+    const isProd = this.config.get<string>('NODE_ENV') === 'production';
+    if (
+      this.jwtAccessSecret === this.jwtRefreshSecret ||
+      this.jwtAccessSecret === 'change-me' ||
+      this.jwtRefreshSecret === 'change-me'
+    ) {
+      const msg =
+        'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct and non-default values';
+      if (isProd) throw new Error(msg);
+      this.logger.warn(msg);
+    }
+  }
 
   async register(dto: RegisterDto): Promise<TokensResponse> {
     if (dto.password !== dto.confirmPassword) {
@@ -46,14 +89,12 @@ export class AuthService {
     }
     const email = dto.email.trim().toLowerCase();
 
-    const existing = await this.prisma.user.findUnique({
-      where: { email },
-    });
+    const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw new ConflictException('Email already exists');
     }
 
-    const passwordHash = await this.tokenService.hashPassword(dto.password);
+    const passwordHash = await bcrypt.hash(dto.password, this.bcryptSaltRounds);
     const user = await this.prisma.user.create({
       data: { email, passwordHash, fullName: dto.fullName ?? null },
       select: {
@@ -65,37 +106,31 @@ export class AuthService {
       },
     });
 
-    return this.tokenService.createSessionAndIssueTokens(user);
+    return this.createSessionAndIssueTokens(user);
   }
 
   async login(dto: LoginDto): Promise<TokensResponse> {
     const email = dto.email.trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-    });
+    const user = await this.prisma.user.findUnique({ where: { email } });
 
     // Không phân biệt lỗi email/password để tránh user enumeration
     if (!user) {
       throw new UnauthorizedException('Invalid credentials');
     }
-
     if (user.status === UserStatus.LOCKED) {
       throw new ForbiddenException('Account has been locked');
     }
-
-    const valid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!valid) {
+    if (!(await bcrypt.compare(dto.password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
     await this.auth2faService.verifyEnabled2faChallenge(user, dto.totpCode);
-
     await this.prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
     });
 
-    return this.tokenService.createSessionAndIssueTokens({
+    return this.createSessionAndIssueTokens({
       id: user.id,
       email: user.email,
       role: user.role,
@@ -107,7 +142,9 @@ export class AuthService {
   async refresh(dto: RefreshDto): Promise<TokensResponse> {
     let payload: JwtRefreshPayload;
     try {
-      payload = this.tokenService.verifyRefreshJwt(dto.refreshToken);
+      payload = this.jwtService.verify<JwtRefreshPayload>(dto.refreshToken, {
+        secret: this.jwtRefreshSecret,
+      });
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
@@ -127,17 +164,13 @@ export class AuthService {
       throw new UnauthorizedException('Session expired');
     }
 
-    const isTokenValid = await this.tokenService.verifyRefreshToken(
+    const isTokenValid = await this.verifyRefreshToken(
       dto.refreshToken,
       session.refreshTokenHash,
     );
     // thu hồi session nếu refresh token không hợp lệ (Refresh Token Rotation)
     if (!isTokenValid) {
-      await this.prisma.session.update({
-        where: { id: session.id },
-        data: { revokedAt: new Date() },
-      });
-      await this.sessionSecurity.markSessionRevoked(session.id);
+      await this.sessionSecurity.revokeSessionById(session.id);
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -156,8 +189,7 @@ export class AuthService {
       throw new ForbiddenException('Account has been locked');
     }
 
-    const tokens = await this.tokenService.generateTokens(user);
-
+    const tokens = await this.generateTokens(user);
     await this.prisma.$transaction(async (tx) => {
       const revoked = await tx.session.updateMany({
         where: { id: session.id, revokedAt: null },
@@ -166,7 +198,6 @@ export class AuthService {
       if (revoked.count !== 1) {
         throw new UnauthorizedException('Session has been revoked');
       }
-
       await tx.session.create({
         data: {
           id: tokens.sessionId,
@@ -178,16 +209,11 @@ export class AuthService {
     });
 
     await this.sessionSecurity.markSessionRevoked(session.id);
-
-    return this.tokenService.formatTokensResponse(tokens, user);
+    return this.formatTokensResponse(tokens, user);
   }
 
   async logout(sessionId: string): Promise<{ message: string }> {
-    await this.prisma.session.updateMany({
-      where: { id: sessionId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    await this.sessionSecurity.markSessionRevoked(sessionId);
+    await this.sessionSecurity.revokeSessionById(sessionId);
     return { message: 'Logged out successfully' };
   }
 
@@ -212,22 +238,19 @@ export class AuthService {
       where: { id: userId },
     });
 
-    const isCurrentValid = await bcrypt.compare(
-      dto.currentPassword,
-      user.passwordHash,
-    );
-    if (!isCurrentValid) {
+    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
       throw new UnauthorizedException('Current password is incorrect');
     }
-
     if (dto.currentPassword === dto.newPassword) {
       throw new UnprocessableEntityException(
         'New password must be different from current password',
       );
     }
 
-    const passwordHash = await this.tokenService.hashPassword(dto.newPassword);
-
+    const passwordHash = await bcrypt.hash(
+      dto.newPassword,
+      this.bcryptSaltRounds,
+    );
     await this.prisma.user.update({
       where: { id: userId },
       data: { passwordHash },
@@ -237,7 +260,6 @@ export class AuthService {
       userId,
       currentSessionId,
     );
-
     await this.settingsService.recordNotification(
       userId,
       NotificationType.SECURITY,
@@ -256,8 +278,88 @@ export class AuthService {
       },
       select: AuthService.USER_PROFILE_SELECT,
     });
-
     return this.toUserProfile(updated);
+  }
+
+  private async createSessionAndIssueTokens(
+    user: UserInfo,
+  ): Promise<TokensResponse> {
+    const tokens = await this.generateTokens(user);
+    await this.prisma.session.create({
+      data: {
+        id: tokens.sessionId,
+        userId: user.id,
+        refreshTokenHash: tokens.refreshTokenHash,
+        expiresAt: tokens.expiresAt,
+      },
+    });
+    return this.formatTokensResponse(tokens, user);
+  }
+
+  private async generateTokens(user: UserInfo): Promise<GeneratedTokens> {
+    const expiresAt = new Date(Date.now() + ms(this.refreshTokenExpiresIn));
+    const sessionId = uuidv7();
+    const payload: Omit<JwtRefreshPayload, 'type'> = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      sessionId,
+    };
+
+    const [accessToken, refreshToken] = await Promise.all([
+      this.jwtService.signAsync(
+        { ...payload, type: 'access' },
+        {
+          secret: this.jwtAccessSecret,
+          expiresIn: this.accessTokenExpiresIn,
+        },
+      ),
+      this.jwtService.signAsync(
+        { ...payload, type: 'refresh' },
+        {
+          secret: this.jwtRefreshSecret,
+          expiresIn: this.refreshTokenExpiresIn,
+        },
+      ),
+    ]);
+
+    // Pre-hash with SHA-256 (64 hex chars < 72-byte bcrypt limit) so full token signature is verified
+    const digest = createHash('sha256').update(refreshToken).digest('hex');
+    const refreshTokenHash = await bcrypt.hash(digest, this.bcryptSaltRounds);
+    return {
+      accessToken,
+      refreshToken,
+      refreshTokenHash,
+      sessionId,
+      expiresAt,
+    };
+  }
+
+  private async verifyRefreshToken(
+    token: string,
+    storedHash: string,
+  ): Promise<boolean> {
+    const digest = createHash('sha256').update(token).digest('hex');
+    if (await bcrypt.compare(digest, storedHash)) return true;
+    // Fallback once for legacy raw-hashed refresh tokens created prior to P1-3
+    return bcrypt.compare(token, storedHash);
+  }
+
+  private formatTokensResponse(
+    tokens: GeneratedTokens,
+    user: UserInfo,
+  ): TokensResponse {
+    return {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        fullName: user.fullName,
+        twoFactorEnabled: user.twoFactorEnabled,
+      },
+    };
   }
 
   private toUserProfile(user: {

@@ -11,7 +11,6 @@ import {
   enqueueEngineCommandOutboxEvent,
   findWalletByAssetIdOrThrow,
   hashOcoOrderPayload,
-  IdempotencyConflictException,
   nextOrderSequence,
   ReferenceType,
   ValidationException,
@@ -19,7 +18,11 @@ import {
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { CreateOcoOrderDto } from '../dto/create-oco-order.dto';
-import { validateLimitConstraints, validatePairReady } from '../helpers';
+import {
+  checkOrderIdempotency,
+  validateLimitConstraints,
+  validatePairReady,
+} from '../helpers/order-validation.helper';
 
 @Injectable()
 export class OrderOcoService {
@@ -73,18 +76,13 @@ export class OrderOcoService {
           limitTIF,
         );
 
-        const existing = await tx.order.findUnique({
-          where: {
-            userId_idempotencyKey: {
-              userId,
-              idempotencyKey,
-            },
-          },
-        });
+        const existing = await checkOrderIdempotency(
+          tx,
+          userId,
+          idempotencyKey,
+          payloadHash,
+        );
         if (existing) {
-          if (existing.idempotencyPayloadHash !== payloadHash) {
-            throw new IdempotencyConflictException();
-          }
           return {
             ocoGroupId: existing.ocoGroupId ?? existing.id,
             limitOrderId: existing.id,

@@ -9,13 +9,10 @@ import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
 import {
   BLOCKCHAIN_EVENTS_STREAM,
-  closeBlockingStreamClient,
-  drainPendingStreamMessages,
   ensureStreamConsumerGroup,
-  getBlockingStreamClient,
   getBlockchainEnvConfig,
+  ManagedStreamConsumer,
   parseStreamFieldArray,
-  runRedisStreamConsumer,
   toDeterministicUuid,
 } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -25,21 +22,19 @@ import { DepositCreditService } from '../../modules/deposits/deposit-credit.serv
 const GROUP = 'blockchain-deposit-v1';
 const CONSUMER = `deposit-consumer-${hostname()}-${process.pid}`;
 
-type DepositDetectedPayload = {
-  depositId: string;
-  txHash: string;
-  logIndex: number;
-  blockNumber: string;
-  blockHash: string;
-  depositorAddress: string;
-  tokenAddress: string;
-  amountRaw: string;
-  chainId: string;
-};
-
 type DepositDetectedEnvelope = {
   messageId?: string;
-  payload: DepositDetectedPayload;
+  payload: {
+    depositId: string;
+    txHash: string;
+    logIndex: number;
+    blockNumber: string;
+    blockHash: string;
+    depositorAddress: string;
+    tokenAddress: string;
+    amountRaw: string;
+    chainId: string;
+  };
 };
 
 @Injectable()
@@ -47,23 +42,29 @@ export class BlockchainDepositConsumer
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(BlockchainDepositConsumer.name);
-  private running = false;
-  private loopPromise: Promise<void> | null = null;
-  private streamReader?: Redis;
+  private readonly consumerLoop: ManagedStreamConsumer;
 
   constructor(
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly prisma: PrismaService,
     private readonly depositCredit: DepositCreditService,
-  ) {}
-
-  private getStreamReader(): Redis {
-    this.streamReader = getBlockingStreamClient(
-      this.redis,
-      this.logger,
-      this.streamReader,
-    );
-    return this.streamReader;
+  ) {
+    this.consumerLoop = new ManagedStreamConsumer({
+      baseRedis: this.redis,
+      stream: BLOCKCHAIN_EVENTS_STREAM,
+      group: GROUP,
+      consumer: CONSUMER,
+      logger: this.logger,
+      createGroupOnStart: false,
+      recreateOnNoGroup: false,
+      pendingCount: 10,
+      batchCount: 10,
+      blockMs: 2000,
+      idleTickDelayMs: 0,
+      reclaimEveryTicks: 15,
+      drainFullPelOnReclaim: true,
+      onBatch: (entries) => this.processEntries(entries),
+    });
   }
 
   async onModuleInit(): Promise<void> {
@@ -80,42 +81,15 @@ export class BlockchainDepositConsumer
       GROUP,
       '0',
     );
-
-    this.running = true;
-    this.loopPromise = runRedisStreamConsumer({
-      baseRedis: this.redis,
-      getStreamReader: () => this.getStreamReader(),
-      stream: BLOCKCHAIN_EVENTS_STREAM,
-      group: GROUP,
-      consumer: CONSUMER,
-      logger: this.logger,
-      isRunning: () => this.running,
-      createGroupOnStart: false,
-      recreateOnNoGroup: false,
-      pendingCount: 10,
-      batchCount: 10,
-      blockMs: 2000,
-      idleTickDelayMs: 0,
-      reclaimEveryTicks: 15,
-      drainFullPelOnReclaim: true,
-      onBatch: (entries) => this.processEntries(entries),
-    });
+    this.consumerLoop.start();
     this.logger.log(
       `Blockchain deposit consumer started, stream=${BLOCKCHAIN_EVENTS_STREAM} group=${GROUP}`,
     );
   }
 
-  private async drainPending(): Promise<void> {
-    await drainPendingStreamMessages({
-      baseRedis: this.redis,
-      getStreamReader: () => this.getStreamReader(),
-      stream: BLOCKCHAIN_EVENTS_STREAM,
-      group: GROUP,
-      consumer: CONSUMER,
-      isRunning: () => this.running,
-      pendingCount: 10,
-      onBatch: (entries) => this.processEntries(entries),
-    });
+  async onModuleDestroy(): Promise<void> {
+    // Wait up to 1s so shutdown is not blocked by the 2000ms XREADGROUP BLOCK window
+    await this.consumerLoop.stop(1000);
   }
 
   private async processEntries(
@@ -126,23 +100,11 @@ export class BlockchainDepositConsumer
     }
   }
 
-  // BUG-11 fix: use Promise.race with timeout so shutdown is not delayed
-  // by the BLOCK 2000ms window in xreadgroup
-  async onModuleDestroy(): Promise<void> {
-    this.running = false;
-    closeBlockingStreamClient(this.streamReader, this.redis);
-    await Promise.race([
-      this.loopPromise,
-      new Promise<void>((resolve) => setTimeout(resolve, 1000)),
-    ]);
-  }
-
   private async processMessage(
     streamMsgId: string,
     fields: string[],
   ): Promise<void> {
     const fieldMap = parseStreamFieldArray(fields);
-
     const rawPayload = fieldMap['payload'];
     if (!rawPayload) {
       await this.redis.xack(BLOCKCHAIN_EVENTS_STREAM, GROUP, streamMsgId);
@@ -201,7 +163,6 @@ export class BlockchainDepositConsumer
         `;
       });
 
-      // Credit immediately when confirmations <= 1
       if (requiredConfirmations <= 1) {
         await this.depositCredit.creditDeposit(p.depositId, messageId);
       }

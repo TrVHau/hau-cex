@@ -8,26 +8,20 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   CursorPaginationQueryDto,
-  Roles,
-  RolesGuard,
   type AuthenticatedUser,
 } from '../../../common';
-import { UserRole } from '../../../generated/prisma';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { AdminAuth } from '../admin-auth.decorator';
 import { AdminUsersService } from '../services/admin-users.service';
-import { LockUserDto } from '../dto/lock-user.dto';
+import { OptionalReasonDto } from '../dto/process-withdrawal.dto';
 
 @ApiTags('Admin Users')
-@ApiBearerAuth('bearer')
+@AdminAuth()
 @Controller('admin/users')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN)
 export class AdminUsersController {
   constructor(private readonly adminUsersService: AdminUsersService) {}
 
@@ -41,7 +35,7 @@ export class AdminUsersController {
   lockUser(
     @Param('userId', ParseUUIDPipe) userId: string,
     @CurrentUser() user: AuthenticatedUser,
-    @Body() dto?: LockUserDto,
+    @Body() dto?: OptionalReasonDto,
   ) {
     return this.adminUsersService.lockUser(userId, dto?.reason, user.userId);
   }

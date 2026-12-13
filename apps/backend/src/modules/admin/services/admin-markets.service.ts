@@ -10,16 +10,42 @@ import { Prisma, TradingPairStatus } from '../../../generated/prisma';
 import {
   enqueueEngineCommandOutboxEvent,
   enqueueOpenMarketCommand,
+  findPendingOutboxCommand,
+  formatTradingPairBase,
+  type PairWithAssetSymbols,
+  type PrismaTx,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { CreateMarketDto, UpdateMarketDto } from '../dto/admin-market.dto';
-import {
-  buildMarketUpdateData,
-  toAdminMarketItem,
-  validateMarketFeeAndNotional,
-} from '../helpers/admin-market.helper';
 import { AdminMarketItem } from '../types';
 import { AdminAuditService } from './admin-audit.service';
+
+const PAIR_SYMBOLS_INCLUDE = {
+  baseAsset: { select: { symbol: true } },
+  quoteAsset: { select: { symbol: true } },
+} as const;
+
+function toAdminMarketItem(p: PairWithAssetSymbols): AdminMarketItem {
+  return { ...formatTradingPairBase(p), createdAt: p.createdAt.toISOString() };
+}
+
+function validateMarketFeeAndNotional(
+  minNotional: Prisma.Decimal,
+  makerFeeRate: Prisma.Decimal,
+  takerFeeRate: Prisma.Decimal,
+): void {
+  if (minNotional.lt(0)) {
+    throw new BadRequestException('minNotional must be non-negative');
+  }
+  if (
+    makerFeeRate.lt(0) ||
+    takerFeeRate.lt(0) ||
+    makerFeeRate.gt('0.1') ||
+    takerFeeRate.gt('0.1')
+  ) {
+    throw new BadRequestException('Fee rates must be between 0 and 10% (0.1)');
+  }
+}
 
 @Injectable()
 export class AdminMarketsService {
@@ -31,10 +57,7 @@ export class AdminMarketsService {
   /** Liệt kê tất cả trading pairs kèm thông tin cấu hình */
   async listMarkets(): Promise<AdminMarketItem[]> {
     const pairs = await this.prisma.tradingPair.findMany({
-      include: {
-        baseAsset: { select: { symbol: true } },
-        quoteAsset: { select: { symbol: true } },
-      },
+      include: PAIR_SYMBOLS_INCLUDE,
       orderBy: { symbol: 'asc' },
     });
 
@@ -66,11 +89,7 @@ export class AdminMarketsService {
         'tickSize, stepSize, and minQuantity must be greater than zero',
       );
     }
-    validateMarketFeeAndNotional({
-      minNotional,
-      makerFeeRate,
-      takerFeeRate,
-    });
+    validateMarketFeeAndNotional(minNotional, makerFeeRate, takerFeeRate);
 
     const created = await this.prisma.$transaction(
       async (tx) => {
@@ -120,10 +139,7 @@ export class AdminMarketsService {
             takerFeeRate,
             status: TradingPairStatus.RECOVERING,
           },
-          include: {
-            baseAsset: { select: { symbol: true } },
-            quoteAsset: { select: { symbol: true } },
-          },
+          include: PAIR_SYMBOLS_INCLUDE,
         });
 
         await tx.$executeRawUnsafe(
@@ -165,26 +181,42 @@ export class AdminMarketsService {
     adminUserId?: string,
   ): Promise<AdminMarketItem> {
     const updated = await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.tradingPair.findUnique({
-        where: { id: marketId },
-        include: {
-          baseAsset: { select: { symbol: true } },
-          quoteAsset: { select: { symbol: true } },
-        },
-      });
-      if (!existing) {
-        throw new NotFoundException(`Market ${marketId} not found`);
-      }
+      const existing = await this.findMarketOrThrow(tx, marketId, true);
 
-      const data = buildMarketUpdateData(existing, dto);
+      const data: Prisma.TradingPairUpdateInput = {};
+      if (dto.pricePrecision !== undefined)
+        data.pricePrecision = dto.pricePrecision;
+      if (dto.quantityPrecision !== undefined)
+        data.quantityPrecision = dto.quantityPrecision;
+      if (dto.minQuantity !== undefined) {
+        const minQ = new Prisma.Decimal(dto.minQuantity);
+        if (minQ.lte(0))
+          throw new BadRequestException(
+            'minQuantity must be greater than zero',
+          );
+        data.minQuantity = minQ;
+      }
+      const nextMinNotional =
+        dto.minNotional !== undefined
+          ? new Prisma.Decimal(dto.minNotional)
+          : existing.minNotional;
+      const nextMakerFee =
+        dto.makerFeeRate !== undefined
+          ? new Prisma.Decimal(dto.makerFeeRate)
+          : existing.makerFeeRate;
+      const nextTakerFee =
+        dto.takerFeeRate !== undefined
+          ? new Prisma.Decimal(dto.takerFeeRate)
+          : existing.takerFeeRate;
+      if (dto.minNotional !== undefined) data.minNotional = nextMinNotional;
+      if (dto.makerFeeRate !== undefined) data.makerFeeRate = nextMakerFee;
+      if (dto.takerFeeRate !== undefined) data.takerFeeRate = nextTakerFee;
+      validateMarketFeeAndNotional(nextMinNotional, nextMakerFee, nextTakerFee);
 
       const saved = await tx.tradingPair.update({
         where: { id: marketId },
         data,
-        include: {
-          baseAsset: { select: { symbol: true } },
-          quoteAsset: { select: { symbol: true } },
-        },
+        include: PAIR_SYMBOLS_INCLUDE,
       });
 
       await this.audit?.record(tx, {
@@ -212,29 +244,14 @@ export class AdminMarketsService {
   ): Promise<{ status: string }> {
     await this.prisma.$transaction(
       async (tx) => {
-        const pair = await tx.tradingPair.findUnique({
-          where: { id: marketId },
-        });
-
-        if (!pair) {
-          throw new NotFoundException(`Market ${marketId} not found`);
-        }
+        const pair = await this.findMarketOrThrow(tx, marketId, false);
         if (pair.status !== TradingPairStatus.SUSPENDED) {
           throw new ConflictException(
             `Market must be SUSPENDED to open, current status: ${pair.status}`,
           );
         }
 
-        const pendingOpen = await tx.outboxEvent.findFirst({
-          where: {
-            messageType: 'OpenMarket',
-            partitionKey: pair.id,
-            status: 'PENDING',
-          },
-          select: { id: true },
-        });
-
-        if (pendingOpen) {
+        if (await findPendingOutboxCommand(tx, pair.id, 'OpenMarket')) {
           throw new ConflictException(
             'An OpenMarket command is already pending for this market',
           );
@@ -270,13 +287,7 @@ export class AdminMarketsService {
   ): Promise<{ status: string }> {
     await this.prisma.$transaction(
       async (tx) => {
-        const pair = await tx.tradingPair.findUnique({
-          where: { id: marketId },
-        });
-
-        if (!pair) {
-          throw new NotFoundException(`Market ${marketId} not found`);
-        }
+        const pair = await this.findMarketOrThrow(tx, marketId, false);
         if (pair.status !== TradingPairStatus.READY) {
           throw new ConflictException(
             `Market must be READY to suspend, current status: ${pair.status}`,
@@ -313,5 +324,32 @@ export class AdminMarketsService {
     );
 
     return { status: 'SUSPENDED' };
+  }
+
+  private async findMarketOrThrow(
+    tx: PrismaTx,
+    marketId: string,
+    includeSymbols: true,
+  ): Promise<PairWithAssetSymbols>;
+  private async findMarketOrThrow(
+    tx: PrismaTx,
+    marketId: string,
+    includeSymbols: false,
+  ): Promise<
+    Awaited<ReturnType<PrismaTx['tradingPair']['findUnique']>> & object
+  >;
+  private async findMarketOrThrow(
+    tx: PrismaTx,
+    marketId: string,
+    includeSymbols: boolean,
+  ) {
+    const pair = await tx.tradingPair.findUnique({
+      where: { id: marketId },
+      ...(includeSymbols ? { include: PAIR_SYMBOLS_INCLUDE } : {}),
+    });
+    if (!pair) {
+      throw new NotFoundException(`Market ${marketId} not found`);
+    }
+    return pair;
   }
 }

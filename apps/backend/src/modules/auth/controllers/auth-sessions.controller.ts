@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type AuthenticatedUser } from '../../../common';
-import { AuthSessionsService } from '../services/auth-sessions.service';
+import { SessionSecurityService } from '../services/session-security.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 
 @ApiTags('Auth Sessions')
@@ -16,7 +16,7 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 @Controller('auth/sessions')
 @UseGuards(JwtAuthGuard)
 export class AuthSessionsController {
-  constructor(private readonly sessionsService: AuthSessionsService) {}
+  constructor(private readonly sessionsService: SessionSecurityService) {}
 
   @Get()
   @ApiOperation({ summary: 'List active login sessions' })

@@ -3,10 +3,6 @@ import { InsufficientBalanceException, PrismaTx } from '../../../common';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { OrderAmendHandlerService } from '../services/order-amend-handler.service';
 
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
-
 describe('OrderAmendHandlerService', () => {
   it('handleOrderAmended refunds excess locked collateral and updates price/qty', async () => {
     const moveLockedToAvailable = jest.fn().mockResolvedValue({});
@@ -26,7 +22,7 @@ describe('OrderAmendHandlerService', () => {
         update: orderUpdate,
       },
       wallet: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
       },
     } as unknown as PrismaTx;
 
@@ -82,7 +78,7 @@ describe('OrderAmendHandlerService', () => {
         update: orderUpdate,
       },
       wallet: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
       },
     } as unknown as PrismaTx;
 
@@ -127,7 +123,7 @@ describe('OrderAmendHandlerService', () => {
         update: orderUpdate,
       },
       wallet: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'w-usdt' }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'w-usdt' }),
       },
     } as unknown as PrismaTx;
 
@@ -188,7 +184,7 @@ describe('OrderAmendHandlerService', () => {
         update: orderUpdate,
       },
       wallet: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'w-usdt' }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'w-usdt' }),
       },
       outboxEvent: {
         create: outboxCreate,

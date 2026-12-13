@@ -5,7 +5,6 @@ import { MarketController } from './controllers/market.controller';
 import { MarketGateway } from './gateways/market.gateway';
 import { MarketKlinesService } from './services/market-klines.service';
 import { MarketOrderbookService } from './services/market-orderbook.service';
-import { MarketStatsService } from './services/market-stats.service';
 import { MarketService } from './services/market.service';
 
 @Module({
@@ -14,7 +13,6 @@ import { MarketService } from './services/market.service';
   providers: [
     MarketGateway,
     MarketService,
-    MarketStatsService,
     MarketOrderbookService,
     MarketKlinesService,
     MarketEventsConsumerService,

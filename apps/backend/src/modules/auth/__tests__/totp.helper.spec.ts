@@ -1,26 +1,12 @@
-import { createHmac } from 'node:crypto';
 import {
   buildOtpAuthUri,
+  computeTotpForStep,
   decodeBase32,
   decryptTotpSecret,
   encryptTotpSecret,
   generateBase32Secret,
   verifyTotpCodeWithStep,
 } from '../helpers/totp.helper';
-
-function computeTotpForStep(base32Secret: string, step: number): string {
-  const secretBuf = decodeBase32(base32Secret);
-  const counterBuf = Buffer.alloc(8);
-  counterBuf.writeBigUInt64BE(BigInt(step));
-  const digest = createHmac('sha1', secretBuf).update(counterBuf).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  const binaryCode =
-    ((digest[offset] & 0x7f) << 24) |
-    ((digest[offset + 1] & 0xff) << 16) |
-    ((digest[offset + 2] & 0xff) << 8) |
-    (digest[offset + 3] & 0xff);
-  return (binaryCode % 1_000_000).toString().padStart(6, '0');
-}
 
 describe('totp.helper', () => {
   it('generates valid base32 secret that decodes to requested bytes', () => {

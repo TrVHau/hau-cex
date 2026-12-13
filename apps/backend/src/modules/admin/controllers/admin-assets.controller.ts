@@ -9,26 +9,20 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   CursorPaginationQueryDto,
-  Roles,
-  RolesGuard,
   type AuthenticatedUser,
 } from '../../../common';
-import { UserRole } from '../../../generated/prisma';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { AdminAuth } from '../admin-auth.decorator';
 import { AdminAssetsService } from '../services/admin-assets.service';
 import { CreateAssetDto, UpdateAssetDto } from '../dto/admin-asset.dto';
 
 @ApiTags('Admin Assets')
-@ApiBearerAuth('bearer')
+@AdminAuth()
 @Controller('admin/assets')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN)
 export class AdminAssetsController {
   constructor(private readonly adminAssetsService: AdminAssetsService) {}
 

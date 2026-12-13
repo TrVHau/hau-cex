@@ -1,7 +1,3 @@
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
-
 import type { Redis } from 'ioredis';
 import type { ConfigService } from '@nestjs/config';
 import type { JwtService } from '@nestjs/jwt';
@@ -10,10 +6,7 @@ import type { SessionSecurityService } from '../../auth/services/session-securit
 import { Prisma } from '../../../generated/prisma';
 import type { PrismaService } from '../../../core/prisma/prisma.service';
 import { MarketEventFanoutService } from '../../engine-events/services/market-event-fanout.service';
-import {
-  MARKET_CONSUMER_GROUP,
-  MARKET_EVENTS_STREAM,
-} from '../market.constants';
+import { MARKET_CONSUMER_GROUP, MARKET_EVENTS_STREAM } from '../../../common';
 import { MarketGateway } from '../gateways/market.gateway';
 import { MarketEventsConsumerService } from '../consumers/market-events-consumer.service';
 
@@ -40,67 +33,62 @@ describe('MarketGateway & MarketEventsConsumerService (P3-2)', () => {
 
     const consumer = new MarketEventsConsumerService(redis, gateway);
 
-    const batch: [string, [string, string[]][]][] = [
+    const entries: Array<[string, string[]]> = [
       [
-        'stream:market:events',
+        '100-0',
         [
-          [
-            '100-0',
-            [
-              'messageType',
-              'OrderUpdated',
-              'partitionKey',
-              'user-1',
-              'payload',
-              JSON.stringify({ orderId: 'ord-1', status: 'OPEN' }),
-            ],
-          ],
-          [
-            '101-0',
-            [
-              'messageType',
-              'WalletUpdated',
-              'partitionKey',
-              'user-1',
-              'payload',
-              JSON.stringify({ assetSymbol: 'USDT', availableBalance: '500' }),
-            ],
-          ],
-          [
-            '102-0',
-            [
-              'messageType',
-              'WithdrawalUpdated',
-              'partitionKey',
-              'user-2',
-              'payload',
-              JSON.stringify({
-                userId: 'user-2',
-                withdrawalId: 'wd-1',
-                status: 'COMPLETED',
-              }),
-            ],
-          ],
-          [
-            '103-0',
-            [
-              'messageType',
-              'DepositUpdated',
-              'partitionKey',
-              'user-3',
-              'payload',
-              JSON.stringify({ depositId: 'dep-1', status: 'CREDITED' }),
-            ],
-          ],
+          'messageType',
+          'OrderUpdated',
+          'partitionKey',
+          'user-1',
+          'payload',
+          JSON.stringify({ orderId: 'ord-1', status: 'OPEN' }),
+        ],
+      ],
+      [
+        '101-0',
+        [
+          'messageType',
+          'WalletUpdated',
+          'partitionKey',
+          'user-1',
+          'payload',
+          JSON.stringify({ assetSymbol: 'USDT', availableBalance: '500' }),
+        ],
+      ],
+      [
+        '102-0',
+        [
+          'messageType',
+          'WithdrawalUpdated',
+          'partitionKey',
+          'user-2',
+          'payload',
+          JSON.stringify({
+            userId: 'user-2',
+            withdrawalId: 'wd-1',
+            status: 'COMPLETED',
+          }),
+        ],
+      ],
+      [
+        '103-0',
+        [
+          'messageType',
+          'DepositUpdated',
+          'partitionKey',
+          'user-3',
+          'payload',
+          JSON.stringify({ depositId: 'dep-1', status: 'CREDITED' }),
         ],
       ],
     ];
 
     await (
       consumer as unknown as {
-        processBatchResult: (b: unknown) => Promise<void>;
+        processEntries: (e: unknown) => Promise<void>;
       }
-    ).processBatchResult(batch);
+    ).processEntries(entries);
 
     expect(emitted).toEqual([
       {

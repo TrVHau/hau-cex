@@ -13,13 +13,11 @@ import {
   OrderType,
   OutboxStatus,
   Prisma,
-  TradingPairStatus,
 } from '../../../generated/prisma';
 import {
+  AMEND_INFLIGHT_PREFIX,
   enqueueEngineCommandOutboxEvent,
   findWalletByAssetIdOrThrow,
-  MarketNotReadyException,
-  MarketSuspendedException,
   nextOrderSequence,
   OrderNotFoundException,
   PrismaTx,
@@ -30,10 +28,9 @@ import { PrismaService } from '../../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { AmendOrderDto } from '../dto/amend-order.dto';
 import {
-  acquireAmendInflightLock,
-  releaseAmendInflightLock,
+  assertPairStatusTradable,
   validateLimitConstraints,
-} from '../helpers';
+} from '../helpers/order-validation.helper';
 
 @Injectable()
 export class OrderAmendService {
@@ -86,12 +83,7 @@ export class OrderAmendService {
         if (!order || order.userId !== userId) {
           throw new OrderNotFoundException();
         }
-        if (order.tradingPair.status === TradingPairStatus.SUSPENDED) {
-          throw new MarketSuspendedException();
-        }
-        if (order.tradingPair.status !== TradingPairStatus.READY) {
-          throw new MarketNotReadyException();
-        }
+        assertPairStatusTradable(order.tradingPair.status);
         if (
           order.type !== OrderType.LIMIT ||
           Boolean(order.ocoGroupId) ||
@@ -143,7 +135,7 @@ export class OrderAmendService {
           newRemaining,
         });
 
-        const lock = await acquireAmendInflightLock(this.redis, order.id);
+        const lock = await this.acquireAmendInflightLock(order.id);
         acquiredAmendLock.key = lock.key;
         acquiredAmendLock.token = lock.token;
 
@@ -194,14 +186,58 @@ export class OrderAmendService {
       });
     } catch (error) {
       if (acquiredAmendLock.key && acquiredAmendLock.token) {
-        await releaseAmendInflightLock(
-          this.redis,
-          this.logger,
+        await this.releaseAmendInflightLock(
           acquiredAmendLock.key,
           acquiredAmendLock.token,
         );
       }
       throw error;
+    }
+  }
+
+  private async acquireAmendInflightLock(orderId: string) {
+    if (!this.redis) return { key: null, token: null };
+    const lockKey = `${AMEND_INFLIGHT_PREFIX}${orderId}`;
+    const lockToken = uuidv7();
+    const locked = await this.redis.set(lockKey, lockToken, 'EX', 30, 'NX');
+    if (locked !== 'OK') {
+      throw new ConflictException(
+        'An amend request for this order is already pending',
+      );
+    }
+    return { key: lockKey, token: lockToken };
+  }
+
+  private async releaseAmendInflightLock(
+    lockKey: string,
+    lockToken: string,
+  ): Promise<void> {
+    if (!this.redis) return;
+    try {
+      const redisWithEval = this.redis as Redis & {
+        eval?: (
+          script: string,
+          numkeys: number,
+          ...args: string[]
+        ) => Promise<unknown>;
+      };
+      if (typeof redisWithEval.eval === 'function') {
+        await redisWithEval.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+          1,
+          lockKey,
+          lockToken,
+        );
+        return;
+      }
+      if ((await this.redis.get(lockKey)) === lockToken) {
+        await this.redis.del(lockKey);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Failed to release amend lock ${lockKey}`,
+        error as Error,
+      );
     }
   }
 

@@ -1,9 +1,9 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Redis } from 'ioredis';
+import type { KlineCandleDto } from '@hau-cex/shared-types';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { formatDecimal } from '../../../common';
 import { findPairBySymbolOrThrow } from '../market.constants';
-import { KlineItem } from '../types';
 
 const INTERVAL_SEC_MAP: Record<string, number> = {
   '1m': 60,
@@ -44,7 +44,7 @@ export class MarketKlinesService {
     symbol: string,
     interval = '15m',
     limit = 50,
-  ): Promise<KlineItem[]> {
+  ): Promise<KlineCandleDto[]> {
     const pair = await findPairBySymbolOrThrow(this.prisma, symbol, {
       select: { id: true, symbol: true },
     });
@@ -57,7 +57,7 @@ export class MarketKlinesService {
       try {
         const cached = await this.redis.get(cacheKey);
         if (cached) {
-          return JSON.parse(cached) as KlineItem[];
+          return JSON.parse(cached) as KlineCandleDto[];
         }
       } catch {
         // Fallback to DB when Redis cache read fails
@@ -84,7 +84,7 @@ export class MarketKlinesService {
       ORDER BY bucket_ms ASC
     `;
 
-    const candles: KlineItem[] = rows.map((row) => ({
+    const candles: KlineCandleDto[] = rows.map((row) => ({
       time: Number(row.bucket_ms),
       open: formatDecimal(row.open),
       high: formatDecimal(row.high),

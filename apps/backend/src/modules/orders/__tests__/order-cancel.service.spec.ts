@@ -5,10 +5,6 @@ import { OrderLifecycleHandlerService } from '../../engine-events/services/order
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { OrderCancelService } from '../services/order-cancel.service';
 
-jest.mock('uuid', () => ({
-  v7: () => '01900000-0000-7000-8000-000000000001',
-}));
-
 describe('OrderCancelService & OrderCancellationService', () => {
   it('cancelAllOrders sets CANCEL_PENDING and emits CancelOrder outbox events', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 2 });
@@ -70,7 +66,7 @@ describe('OrderCancelService & OrderCancellationService', () => {
         update: orderUpdate,
       },
       wallet: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'wallet-usdt' }),
       },
     } as unknown as PrismaTx;
 

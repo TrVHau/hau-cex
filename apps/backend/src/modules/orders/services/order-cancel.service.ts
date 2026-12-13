@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OrderStatus } from '../../../generated/prisma';
 import {
-  enqueueEngineCommandOutboxEvent,
+  enqueueCancelOrderCommand,
   OrderNotCancellableException,
   OrderNotFoundException,
   PrismaTx,
@@ -49,13 +49,13 @@ export class OrderCancelService {
         data: { status: OrderStatus.CANCEL_PENDING },
       });
 
-      await this.enqueueCancelOrderCommand(
-        tx,
-        order.trading_pair_id,
-        order.market,
+      await enqueueCancelOrderCommand(tx, {
+        tradingPairId: order.trading_pair_id,
+        market: order.market,
         orderId,
         userId,
-      );
+        requestedBy: 'USER',
+      });
       return { orderId, status: OrderStatus.CANCEL_PENDING };
     });
   }
@@ -71,7 +71,7 @@ export class OrderCancelService {
       async (tx: PrismaTx) => {
         const rows = normalizedSymbol
           ? await tx.$queryRaw<CancelOrderRow[]>`
-              SELECT o.id, o.user_id, o.status, o.trading_pair_id, o.oco_group_id, tp.symbol as market
+              SELECT o.id, o.user_id, o.status, o.trading_pair_id, tp.symbol as market
               FROM orders o
               JOIN trading_pairs tp ON tp.id = o.trading_pair_id
               WHERE o.user_id = ${userId}::uuid
@@ -81,7 +81,7 @@ export class OrderCancelService {
               FOR UPDATE OF o
             `
           : await tx.$queryRaw<CancelOrderRow[]>`
-              SELECT o.id, o.user_id, o.status, o.trading_pair_id, o.oco_group_id, tp.symbol as market
+              SELECT o.id, o.user_id, o.status, o.trading_pair_id, tp.symbol as market
               FROM orders o
               JOIN trading_pairs tp ON tp.id = o.trading_pair_id
               WHERE o.user_id = ${userId}::uuid
@@ -102,13 +102,13 @@ export class OrderCancelService {
         });
 
         for (const row of rows) {
-          await this.enqueueCancelOrderCommand(
-            tx,
-            row.trading_pair_id,
-            row.market,
-            row.id,
+          await enqueueCancelOrderCommand(tx, {
+            tradingPairId: row.trading_pair_id,
+            market: row.market,
+            orderId: row.id,
             userId,
-          );
+            requestedBy: 'USER',
+          });
         }
 
         this.logger.log(
@@ -119,26 +119,5 @@ export class OrderCancelService {
       },
       { timeout: 15_000 },
     );
-  }
-
-  private async enqueueCancelOrderCommand(
-    tx: PrismaTx,
-    tradingPairId: string,
-    market: string,
-    orderId: string,
-    userId: string,
-  ): Promise<void> {
-    await enqueueEngineCommandOutboxEvent(tx, {
-      messageType: 'CancelOrder',
-      tradingPairId,
-      payload: {
-        tradingPairId,
-        market,
-        orderId,
-        userId,
-        requestedBy: 'USER',
-        requestedAt: new Date().toISOString(),
-      },
-    });
   }
 }

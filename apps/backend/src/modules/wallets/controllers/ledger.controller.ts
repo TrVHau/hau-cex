@@ -12,8 +12,7 @@ import {
   type AuthenticatedUser,
 } from '../../../common';
 import { JwtOrApiKeyGuard } from '../../auth/guards/jwt-or-api-key.guard';
-import { LedgerPageDto } from '../dto/ledger-page.dto';
-import { LedgerQueryDto } from '../dto/ledger-query.dto';
+import { LedgerPageDto, LedgerQueryDto } from '../dto/ledger.dto';
 import { WalletsService } from '../services/wallets.service';
 
 @ApiTags('Ledger')

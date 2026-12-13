@@ -1,6 +1,9 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { enqueueOpenMarketCommand } from '../../common';
+import {
+  enqueueOpenMarketCommand,
+  findPendingOutboxCommand,
+} from '../../common';
 
 @Injectable()
 export class OpenMarketBootstrapService implements OnApplicationBootstrap {
@@ -22,16 +25,7 @@ export class OpenMarketBootstrapService implements OnApplicationBootstrap {
     for (const pair of pairs) {
       await this.prisma.$transaction(
         async (tx) => {
-          const existing = await tx.outboxEvent.findFirst({
-            where: {
-              messageType: 'OpenMarket',
-              partitionKey: pair.id,
-              status: 'PENDING',
-            },
-            select: { id: true },
-          });
-
-          if (existing) {
+          if (await findPendingOutboxCommand(tx, pair.id, 'OpenMarket')) {
             this.logger.log(
               `OpenMarket outbox already exists for pair ${pair.symbol}, skipping`,
             );

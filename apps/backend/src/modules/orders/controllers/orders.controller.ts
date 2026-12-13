@@ -28,13 +28,22 @@ import {
   type AuthenticatedUser,
 } from '../../../common';
 import { JwtOrApiKeyGuard } from '../../auth/guards/jwt-or-api-key.guard';
-import { ActiveOrderQueryDto } from '../dto/active-order-query.dto';
+import { ActiveOrderQueryDto, OrderListQueryDto } from '../dto/order-query.dto';
 import { AmendOrderDto } from '../dto/amend-order.dto';
 import { CreateOcoOrderDto } from '../dto/create-oco-order.dto';
 import { CreateOrderDto } from '../dto/create-order.dto';
-import { OrderListQueryDto } from '../dto/order-list-query.dto';
+import { OrderAmendService } from '../services/order-amend.service';
+import { OrderCancelService } from '../services/order-cancel.service';
+import { OrderOcoService } from '../services/order-oco.service';
+import { OrderPlacementService } from '../services/order-placement.service';
 import { OrderQueryService } from '../services/order-query.service';
-import { OrdersService } from '../services/orders.service';
+
+function requireIdempotencyKey(key: string): string {
+  if (!key?.trim()) {
+    throw new ValidationException('Idempotency-Key header is required');
+  }
+  return key;
+}
 
 @ApiTags('Orders')
 @ApiBearerAuth('bearer')
@@ -44,7 +53,10 @@ import { OrdersService } from '../services/orders.service';
 @RequireApiPermission(ApiKeyPermission.READ)
 export class OrdersController {
   constructor(
-    private readonly ordersService: OrdersService,
+    private readonly orderPlacementService: OrderPlacementService,
+    private readonly orderOcoService: OrderOcoService,
+    private readonly orderCancelService: OrderCancelService,
+    private readonly orderAmendService: OrderAmendService,
     private readonly orderQueryService: OrderQueryService,
   ) {}
 
@@ -61,10 +73,11 @@ export class OrdersController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateOrderDto,
   ) {
-    if (!key?.trim()) {
-      throw new ValidationException('Idempotency-Key header is required');
-    }
-    return this.ordersService.placeOrder(user.userId, key, dto);
+    return this.orderPlacementService.placeOrder(
+      user.userId,
+      requireIdempotencyKey(key),
+      dto,
+    );
   }
 
   @Post('oco')
@@ -80,10 +93,11 @@ export class OrdersController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateOcoOrderDto,
   ) {
-    if (!key?.trim()) {
-      throw new ValidationException('Idempotency-Key header is required');
-    }
-    return this.ordersService.placeOcoOrder(user.userId, key, dto);
+    return this.orderOcoService.placeOcoOrder(
+      user.userId,
+      requireIdempotencyKey(key),
+      dto,
+    );
   }
 
   @Get('active')
@@ -118,7 +132,7 @@ export class OrdersController {
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: ActiveOrderQueryDto,
   ) {
-    return this.ordersService.cancelAllOrders(user.userId, query.symbol);
+    return this.orderCancelService.cancelAllOrders(user.userId, query.symbol);
   }
 
   @Get(':orderId')
@@ -146,7 +160,7 @@ export class OrdersController {
     @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: AmendOrderDto,
   ) {
-    return this.ordersService.amendOrder(user.userId, orderId, dto);
+    return this.orderAmendService.amendOrder(user.userId, orderId, dto);
   }
 
   @Delete(':orderId')
@@ -157,7 +171,7 @@ export class OrdersController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
-    return this.ordersService.cancelOrder(user.userId, orderId);
+    return this.orderCancelService.cancelOrder(user.userId, orderId);
   }
 
   @Post(':orderId/cancel')
@@ -168,6 +182,6 @@ export class OrdersController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
-    return this.ordersService.cancelOrder(user.userId, orderId);
+    return this.orderCancelService.cancelOrder(user.userId, orderId);
   }
 }

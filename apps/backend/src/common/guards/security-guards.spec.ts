@@ -13,10 +13,6 @@ import { RedisRateLimitGuard } from './redis-rate-limit.guard';
 import { AuthApiKeysService } from '../../modules/auth/services/auth-api-keys.service';
 import { JwtOrApiKeyGuard } from '../../modules/auth/guards/jwt-or-api-key.guard';
 
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
-
 describe('Security Guards — JwtOrApiKeyGuard & RedisRateLimitGuard (P1-5 & P1-6)', () => {
   function mockHttpContext(
     headers: Record<string, string>,

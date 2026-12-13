@@ -1,7 +1,3 @@
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
-
 import { Redis } from 'ioredis';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { MarketNotFoundException } from '../../../common';

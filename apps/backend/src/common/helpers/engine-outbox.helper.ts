@@ -43,6 +43,18 @@ export async function enqueueEngineCommandOutboxEvent(
   return commandSequence;
 }
 
+export async function findPendingOutboxCommand(
+  tx: PrismaTx,
+  tradingPairId: string,
+  messageType: EngineCommandOutboxParams['messageType'],
+): Promise<boolean> {
+  const existing = await tx.outboxEvent.findFirst({
+    where: { messageType, partitionKey: tradingPairId, status: 'PENDING' },
+    select: { id: true },
+  });
+  return Boolean(existing);
+}
+
 export async function enqueueOpenMarketCommand(
   tx: PrismaTx,
   pair: TradingPair,
@@ -62,6 +74,32 @@ export async function enqueueOpenMarketCommand(
       minQuantity: pair.minQuantity.toFixed(18),
       minNotional: pair.minNotional.toFixed(18),
       openedAt: new Date().toISOString(),
+    },
+  });
+}
+
+export async function enqueueCancelOrderCommand(
+  tx: PrismaTx,
+  params: {
+    tradingPairId: string;
+    market: string;
+    orderId: string;
+    userId: string;
+    requestedBy: string;
+    correlationId?: string;
+  },
+): Promise<bigint> {
+  return enqueueEngineCommandOutboxEvent(tx, {
+    messageType: 'CancelOrder',
+    tradingPairId: params.tradingPairId,
+    correlationId: params.correlationId,
+    payload: {
+      tradingPairId: params.tradingPairId,
+      market: params.market,
+      orderId: params.orderId,
+      userId: params.userId,
+      requestedBy: params.requestedBy,
+      requestedAt: new Date().toISOString(),
     },
   });
 }

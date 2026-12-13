@@ -43,16 +43,32 @@ export class WalletTransfersService {
       take: 50,
     });
 
-    return rows.map((t) => ({
+    return rows.map((t) => this.toTransferDto(t, userId));
+  }
+
+  private toTransferDto(
+    t: {
+      id: string;
+      senderUserId: string;
+      amount: unknown;
+      note: string | null;
+      createdAt: Date;
+      asset: { symbol: string };
+      sender: { email: string };
+      recipient: { email: string };
+    },
+    userId: string,
+  ) {
+    return {
       id: t.id,
       assetSymbol: t.asset.symbol,
       senderEmail: t.sender.email,
       recipientEmail: t.recipient.email,
       direction: t.senderUserId === userId ? ('OUT' as const) : ('IN' as const),
-      amount: formatDecimal(t.amount),
+      amount: formatDecimal(t.amount as string | number),
       note: t.note,
       createdAt: t.createdAt.toISOString(),
-    }));
+    };
   }
 
   async transferInternal(senderUserId: string, dto: CreateTransferDto) {
@@ -180,15 +196,6 @@ export class WalletTransfersService {
       return row;
     });
 
-    return {
-      id: created.id,
-      assetSymbol: created.asset.symbol,
-      senderEmail: created.sender.email,
-      recipientEmail: created.recipient.email,
-      direction: 'OUT' as const,
-      amount: formatDecimal(created.amount),
-      note: created.note,
-      createdAt: created.createdAt.toISOString(),
-    };
+    return this.toTransferDto(created, senderUserId);
   }
 }

@@ -1,8 +1,0 @@
-export enum ReferenceType {
-  ORDER = 'ORDER',
-  TRADE = 'TRADE',
-  DEPOSIT = 'DEPOSIT',
-  WITHDRAWAL = 'WITHDRAWAL',
-  TRANSFER = 'TRANSFER',
-  SYSTEM = 'SYSTEM',
-}

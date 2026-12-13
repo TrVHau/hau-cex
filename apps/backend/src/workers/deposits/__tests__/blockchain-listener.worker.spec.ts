@@ -2,10 +2,6 @@ import { Redis } from 'ioredis';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { BlockchainListenerWorker } from '../blockchain-listener.worker';
 
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
-
 describe('BlockchainListenerWorker', () => {
   it('scopes cursor & DB backfill queries by active chainId', async () => {
     const origChainId = process.env['BLOCKCHAIN_CHAIN_ID'];
@@ -25,7 +21,6 @@ describe('BlockchainListenerWorker', () => {
       } as unknown as PrismaService;
 
       const listener = new BlockchainListenerWorker(prisma, redis);
-      (listener as unknown as { running: boolean }).running = true;
       (listener as unknown as { provider: unknown }).provider = {
         getBlockNumber: jest.fn().mockResolvedValue(7_500_125),
       };
@@ -83,7 +78,6 @@ describe('BlockchainListenerWorker', () => {
       } as unknown as PrismaService;
 
       const listener = new BlockchainListenerWorker(prisma, redis);
-      (listener as unknown as { running: boolean }).running = true;
       (listener as unknown as { provider: unknown }).provider = {
         getBlockNumber: jest.fn().mockResolvedValue(105),
         getBlock: jest.fn().mockResolvedValue({ timestamp: nowSec - 180 }),

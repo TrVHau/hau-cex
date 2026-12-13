@@ -5,12 +5,12 @@ import {
   WithdrawalStatus,
 } from '../../../generated/prisma';
 import {
-  buildWithdrawalUpdatedPayload,
-  enqueuePrivateOutboxEvent,
   enqueueWalletSnapshotById,
+  enqueueWithdrawalUpdatedEvent,
   findOrCreateTreasuryWallet,
   findWalletByAssetIdOrThrow,
   formatDecimal,
+  toDecimal,
   type PrismaTx,
   ReferenceType,
 } from '../../../common';
@@ -55,10 +55,7 @@ export async function refundAndCloseWithdrawalTx(
         where: { userId_assetId: { userId, assetId } },
       });
 
-  const refundAmount =
-    params.amount instanceof Prisma.Decimal
-      ? params.amount
-      : new Prisma.Decimal(params.amount);
+  const refundAmount = toDecimal(params.amount);
 
   if (wallet) {
     await walletBalanceService.creditAvailable(tx, {
@@ -93,12 +90,7 @@ export async function refundAndCloseWithdrawalTx(
     },
   });
 
-  await enqueuePrivateOutboxEvent(tx, {
-    messageType: 'WithdrawalUpdated',
-    userId: saved.userId,
-    correlationId: saved.id,
-    payload: buildWithdrawalUpdatedPayload(saved),
-  });
+  await enqueueWithdrawalUpdatedEvent(tx, saved);
 
   if (wallet) {
     await enqueueWalletSnapshotById(tx, wallet.id);
@@ -154,12 +146,7 @@ export async function completeWithdrawalTx(
     },
   });
 
-  await enqueuePrivateOutboxEvent(tx, {
-    messageType: 'WithdrawalUpdated',
-    userId: saved.userId,
-    correlationId: saved.id,
-    payload: buildWithdrawalUpdatedPayload(saved),
-  });
+  await enqueueWithdrawalUpdatedEvent(tx, saved);
 
   return saved;
 }

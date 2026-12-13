@@ -12,7 +12,6 @@ import {
   enqueueEngineCommandOutboxEvent,
   findWalletByAssetIdOrThrow,
   hashOrderPayload,
-  IdempotencyConflictException,
   nextOrderSequence,
   readCachedOrderBook,
   ReferenceType,
@@ -21,11 +20,11 @@ import {
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { CreateOrderDto } from '../dto/create-order.dto';
+import { resolveOrderSizing } from '../helpers/order-sizing.helper';
 import {
-  CachedOrderBookSnapshot,
-  resolveOrderSizing,
+  checkOrderIdempotency,
   validatePairReady,
-} from '../helpers';
+} from '../helpers/order-validation.helper';
 import type { PlaceOrderResult } from '../types';
 
 @Injectable()
@@ -68,11 +67,7 @@ export class OrderPlacementService {
     );
     const cachedBook =
       isMarket || isTrailingStop
-        ? await readCachedOrderBook<CachedOrderBookSnapshot>(
-            this.redis,
-            pairMeta.symbol,
-            pairMeta.id,
-          )
+        ? await readCachedOrderBook(this.redis, pairMeta.symbol, pairMeta.id)
         : null;
 
     return this.prismaService.$transaction(
@@ -110,15 +105,6 @@ export class OrderPlacementService {
           cachedBook,
         });
 
-        const existing = await tx.order.findUnique({
-          where: {
-            userId_idempotencyKey: {
-              userId,
-              idempotencyKey,
-            },
-          },
-        });
-
         const payloadHash = hashOrderPayload(
           normalizedSymbol,
           dto.side.toString(),
@@ -132,10 +118,13 @@ export class OrderPlacementService {
           activationPrice,
         );
 
+        const existing = await checkOrderIdempotency(
+          tx,
+          userId,
+          idempotencyKey,
+          payloadHash,
+        );
         if (existing) {
-          if (existing.idempotencyPayloadHash !== payloadHash) {
-            throw new IdempotencyConflictException();
-          }
           return {
             orderId: existing.id,
             status: existing.status,

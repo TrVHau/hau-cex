@@ -13,8 +13,6 @@ import {
   type WebhookEventType,
 } from '@hau-cex/shared-types';
 
-export { WEBHOOK_EVENT_TYPES, type WebhookEventType };
-
 export class CreateWebhookDto {
   @IsString()
   @IsNotEmpty()

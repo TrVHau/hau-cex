@@ -1,4 +1,9 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
 import ms, { type StringValue } from 'ms';
@@ -75,6 +80,60 @@ export class SessionSecurityService {
     }
 
     return true;
+  }
+
+  async revokeSessionById(sessionId: string): Promise<void> {
+    await this.prisma.session.updateMany({
+      where: { id: sessionId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await this.markSessionRevoked(sessionId);
+  }
+
+  async getActiveSessions(userId: string, currentSessionId?: string) {
+    const sessions = await this.prisma.session.findMany({
+      where: {
+        userId,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, createdAt: true, expiresAt: true },
+    });
+
+    return sessions.map((s) => ({
+      id: s.id,
+      createdAt: s.createdAt,
+      expiresAt: s.expiresAt,
+      isCurrent: s.id === currentSessionId,
+    }));
+  }
+
+  async revokeSession(
+    userId: string,
+    sessionId: string,
+  ): Promise<{ message: string }> {
+    const session = await this.prisma.session.findFirst({
+      where: { id: sessionId, userId, revokedAt: null },
+    });
+    if (!session) {
+      throw new UnprocessableEntityException(
+        'Session not found or already revoked',
+      );
+    }
+    await this.revokeSessionById(sessionId);
+    return { message: 'Session revoked successfully' };
+  }
+
+  async revokeAllOtherSessions(
+    userId: string,
+    currentSessionId: string,
+  ): Promise<{ message: string; count: number }> {
+    const count = await this.revokeOtherUserSessions(userId, currentSessionId);
+    return {
+      message: 'All other sessions revoked successfully',
+      count,
+    };
   }
 
   async markSessionRevoked(sessionId: string): Promise<void> {

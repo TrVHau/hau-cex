@@ -5,9 +5,8 @@ import { WalletBalanceService } from '../../wallets/services/wallet-balance.serv
 import {
   isTerminalOrderStatus,
   lockOrderForUpdate,
-  transferOcoLockOnTrigger,
   unlockOrderLockedAmount,
-} from '../helpers';
+} from '../helpers/order-event-db.helper';
 import {
   CancelOrderRejectedPayload,
   OrderCancelledPayload,
@@ -15,6 +14,17 @@ import {
   OrderTriggeredPayload,
   OrderTriggerPendingPayload,
 } from '../types';
+
+function buildTrailingStopPatch(
+  stopPrice: string | undefined,
+  trailingExtremePrice: string | undefined,
+) {
+  if (!trailingExtremePrice) return {};
+  return {
+    ...(stopPrice ? { stopPrice: new Prisma.Decimal(stopPrice) } : {}),
+    trailingExtremePrice: new Prisma.Decimal(trailingExtremePrice),
+  };
+}
 
 @Injectable()
 export class OrderLifecycleHandlerService {
@@ -28,22 +38,13 @@ export class OrderLifecycleHandlerService {
     tx: PrismaTx,
   ): Promise<void> {
     await tx.order.updateMany({
-      where: {
-        id: payload.orderId,
-        status: OrderStatus.PENDING,
-      },
+      where: { id: payload.orderId, status: OrderStatus.PENDING },
       data: {
         status: OrderStatus.TRIGGER_PENDING,
-        ...(payload.trailingExtremePrice
-          ? {
-              ...(payload.stopPrice
-                ? { stopPrice: new Prisma.Decimal(payload.stopPrice) }
-                : {}),
-              trailingExtremePrice: new Prisma.Decimal(
-                payload.trailingExtremePrice,
-              ),
-            }
-          : {}),
+        ...buildTrailingStopPatch(
+          payload.stopPrice,
+          payload.trailingExtremePrice,
+        ),
       },
     });
   }
@@ -75,16 +76,10 @@ export class OrderLifecycleHandlerService {
       },
       data: {
         status: nextStatus,
-        ...(payload.trailingExtremePrice
-          ? {
-              ...(payload.triggerPrice
-                ? { stopPrice: new Prisma.Decimal(payload.triggerPrice) }
-                : {}),
-              trailingExtremePrice: new Prisma.Decimal(
-                payload.trailingExtremePrice,
-              ),
-            }
-          : {}),
+        ...buildTrailingStopPatch(
+          payload.triggerPrice,
+          payload.trailingExtremePrice,
+        ),
         ...(payload.ocoGroupId && payload.synchronizedQuantity
           ? {
               remainingQuantity: new Prisma.Decimal(
@@ -102,14 +97,7 @@ export class OrderLifecycleHandlerService {
     tx: PrismaTx,
   ): Promise<void> {
     if (payload.reasonCode === 'OCO_STOP_TRIGGERED') {
-      await transferOcoLockOnTrigger(tx, this.logger, payload.orderId, () =>
-        this.unlockAndCloseOrder(
-          payload.orderId,
-          OrderStatus.CANCELLED,
-          tx,
-          'OCO_STOP_TRIGGERED',
-        ),
-      );
+      await this.transferOcoLockOnTrigger(tx, payload.orderId);
       return;
     }
     const terminalStatus =
@@ -166,6 +154,64 @@ export class OrderLifecycleHandlerService {
 
     this.logger.log(
       `CancelOrderRejected for order ${order.id}: reverted to ${newStatus} (reason: ${payload.reasonCode})`,
+    );
+  }
+
+  private async transferOcoLockOnTrigger(
+    tx: PrismaTx,
+    limitOrderId: string,
+  ): Promise<void> {
+    const target = await tx.order.findUnique({
+      where: { id: limitOrderId },
+      select: { id: true, linkedOrderId: true },
+    });
+    if (!target?.linkedOrderId) {
+      await this.unlockAndCloseOrder(
+        limitOrderId,
+        OrderStatus.CANCELLED,
+        tx,
+        'OCO_STOP_TRIGGERED',
+      );
+      return;
+    }
+
+    const idsToLock = [target.id, target.linkedOrderId].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    await tx.$queryRaw`
+      SELECT id FROM orders
+      WHERE id IN (${Prisma.join(idsToLock.map((id) => Prisma.sql`${id}::uuid`))})
+      ORDER BY id ASC
+      FOR UPDATE
+    `;
+
+    const limitOrder = await tx.order.findUniqueOrThrow({
+      where: { id: limitOrderId },
+      select: { id: true, status: true, remainingLockedAmount: true },
+    });
+    if (isTerminalOrderStatus(limitOrder.status)) return;
+
+    const transferAmount = limitOrder.remainingLockedAmount;
+    await tx.order.update({
+      where: { id: limitOrder.id },
+      data: {
+        status: OrderStatus.CANCELLED,
+        remainingLockedAmount: new Prisma.Decimal(0),
+      },
+    });
+
+    if (transferAmount.greaterThan(0)) {
+      await tx.order.update({
+        where: { id: target.linkedOrderId },
+        data: {
+          lockedAmount: { increment: transferAmount },
+          remainingLockedAmount: { increment: transferAmount },
+        },
+      });
+    }
+
+    this.logger.log(
+      `OCO stop triggered: cancelled limit=${limitOrder.id} and transferred lock ${transferAmount.toString()} -> stop=${target.linkedOrderId}`,
     );
   }
 

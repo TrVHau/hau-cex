@@ -5,7 +5,11 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ethers } from 'ethers';
-import { getBlockchainEnvConfig, toDeterministicUuid } from '../../common';
+import {
+  getBlockchainEnvConfig,
+  PollingLoop,
+  toDeterministicUuid,
+} from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { DepositCreditService } from '../../modules/deposits/deposit-credit.service';
 
@@ -17,9 +21,8 @@ export class DepositConfirmationWorker
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(DepositConfirmationWorker.name);
+  private readonly loop = new PollingLoop();
   private provider: ethers.JsonRpcProvider | null = null;
-  private running = false;
-  private loopPromise: Promise<void> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -36,39 +39,23 @@ export class DepositConfirmationWorker
     }
 
     this.provider = new ethers.JsonRpcProvider(rpcUrl);
-    this.running = true;
-    this.loopPromise = this.pollLoop();
+    this.loop.start(() => this.pollConfirmations(), {
+      intervalMs: POLL_INTERVAL_MS,
+      onError: (err) =>
+        this.logger.error('Error in deposit confirmation polling loop', err),
+    });
     this.logger.log(`Deposit confirmation worker started (rpc=${rpcUrl})`);
   }
 
   async onModuleDestroy(): Promise<void> {
-    this.running = false;
-    await Promise.race([
-      this.loopPromise ?? Promise.resolve(),
-      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
-    ]);
+    await this.loop.stop();
     this.provider?.destroy();
-  }
-
-  private async pollLoop(): Promise<void> {
-    while (this.running) {
-      try {
-        await this.pollConfirmations();
-      } catch (err) {
-        this.logger.error('Error in deposit confirmation polling loop', err);
-      }
-      if (!this.running) break;
-      await new Promise<void>((resolve) =>
-        setTimeout(resolve, POLL_INTERVAL_MS),
-      );
-    }
   }
 
   async pollConfirmations(): Promise<void> {
     if (!this.provider) return;
 
     const { requiredConfirmations, chainId } = getBlockchainEnvConfig();
-
     const pendingDeposits = await this.prisma.deposit.findMany({
       where: {
         chainId,
@@ -79,7 +66,6 @@ export class DepositConfirmationWorker
       orderBy: { detectedAt: 'asc' },
       take: 50,
     });
-
     if (pendingDeposits.length === 0) return;
 
     const currentBlock = await this.provider.getBlockNumber();
@@ -117,43 +103,35 @@ export class DepositConfirmationWorker
       const reorged =
         Boolean(deposit.blockHash) &&
         receipt.blockHash.toLowerCase() !== deposit.blockHash!.toLowerCase();
-
       if (reorged) {
         this.logger.warn(
           `Shallow reorg detected for deposit ${deposit.id}: blockHash changed ${deposit.blockHash} -> ${receipt.blockHash} at block ${canonicalBlockNumber}; resetting confirmation tracking`,
         );
+      }
+
+      const readyToCredit = confirmations >= requiredConfirmations;
+      if (
+        reorged ||
+        readyToCredit ||
+        confirmations !== deposit.confirmationCount
+      ) {
         await this.prisma.deposit.update({
           where: { id: deposit.id },
           data: {
-            blockNumber: BigInt(canonicalBlockNumber),
-            blockHash: receipt.blockHash,
+            ...(reorged
+              ? {
+                  blockNumber: BigInt(canonicalBlockNumber),
+                  blockHash: receipt.blockHash,
+                }
+              : {}),
             confirmationCount: confirmations,
-            status:
-              confirmations >= requiredConfirmations
-                ? 'CONFIRMING'
-                : 'DETECTED',
-          },
-        });
-        if (confirmations < requiredConfirmations) {
-          continue;
-        }
-      } else if (confirmations < requiredConfirmations) {
-        if (confirmations !== deposit.confirmationCount) {
-          await this.prisma.deposit.update({
-            where: { id: deposit.id },
-            data: { confirmationCount: confirmations },
-          });
-        }
-        continue;
-      } else {
-        await this.prisma.deposit.update({
-          where: { id: deposit.id },
-          data: {
-            confirmationCount: confirmations,
-            status: 'CONFIRMING',
+            ...(reorged || readyToCredit
+              ? { status: readyToCredit ? 'CONFIRMING' : 'DETECTED' }
+              : {}),
           },
         });
       }
+      if (!readyToCredit) continue;
 
       await this.depositCredit.creditDeposit(
         deposit.id,
@@ -168,14 +146,8 @@ export class DepositConfirmationWorker
   ): Promise<void> {
     this.logger.warn(`Marking deposit ${depositId} FAILED: ${failureReason}`);
     await this.prisma.deposit.updateMany({
-      where: {
-        id: depositId,
-        status: { in: ['DETECTED', 'CONFIRMING'] },
-      },
-      data: {
-        status: 'FAILED',
-        failureReason,
-      },
+      where: { id: depositId, status: { in: ['DETECTED', 'CONFIRMING'] } },
+      data: { status: 'FAILED', failureReason },
     });
   }
 }

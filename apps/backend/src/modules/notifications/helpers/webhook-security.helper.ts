@@ -5,6 +5,13 @@ import { ValidationException } from '../../../common';
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 
+function allowPrivateWebhookUrls(): boolean {
+  return (
+    process.env['WEBHOOK_ALLOW_PRIVATE_URLS'] === 'true' ||
+    process.env['NODE_ENV'] === 'test'
+  );
+}
+
 export function isPrivateOrLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
@@ -64,10 +71,7 @@ export function assertSafeWebhookUrl(rawUrl: string): URL {
     );
   }
 
-  const allowPrivate =
-    process.env['WEBHOOK_ALLOW_PRIVATE_URLS'] === 'true' ||
-    process.env['NODE_ENV'] === 'test';
-  if (!allowPrivate && isPrivateOrLoopbackHost(parsed.hostname)) {
+  if (!allowPrivateWebhookUrls() && isPrivateOrLoopbackHost(parsed.hostname)) {
     throw new ValidationException(
       'Webhook URL cannot target private or loopback network hosts',
     );
@@ -84,10 +88,7 @@ export async function assertResolvedWebhookSafe(
   ) => Promise<Array<{ address: string }>> = lookup,
 ): Promise<URL> {
   const parsed = assertSafeWebhookUrl(rawUrl);
-  const allowPrivate =
-    process.env['WEBHOOK_ALLOW_PRIVATE_URLS'] === 'true' ||
-    process.env['NODE_ENV'] === 'test';
-  if (allowPrivate || isIP(parsed.hostname) !== 0) {
+  if (allowPrivateWebhookUrls() || isIP(parsed.hostname) !== 0) {
     return parsed;
   }
 

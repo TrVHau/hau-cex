@@ -2,11 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { Prisma } from '../../../generated/prisma';
-import { readCachedOrderBook } from '../../../common';
+import type { OrderBookSnapshotDto } from '@hau-cex/shared-types';
+import { type CachedOrderBook, readCachedOrderBook } from '../../../common';
 import { findPairBySymbolOrThrow } from '../market.constants';
-import { BestBidAsk, CachedOrderBook, OrderBookResult } from '../types';
+import type { BestBidAsk } from '../types';
 
-function emptyOrderBook(symbol: string): OrderBookResult {
+function emptyOrderBook(symbol: string): OrderBookSnapshotDto {
   return {
     symbol,
     bookSequence: '0',
@@ -38,16 +39,16 @@ export class MarketOrderbookService {
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
   ) {}
 
-  async getOrderBook(symbol: string, depth = 50): Promise<OrderBookResult> {
+  async getOrderBook(
+    symbol: string,
+    depth = 50,
+  ): Promise<OrderBookSnapshotDto> {
     const pair = await findPairBySymbolOrThrow(this.prisma, symbol, {
       select: { id: true, symbol: true },
     });
 
     const safeDepth = Math.min(Math.max(1, Number(depth) || 50), 100);
-    const cached = await readCachedOrderBook<CachedOrderBook>(
-      this.redis,
-      pair.symbol,
-    );
+    const cached = await readCachedOrderBook(this.redis, pair.symbol);
     if (!cached) {
       return emptyOrderBook(pair.symbol);
     }
@@ -62,10 +63,7 @@ export class MarketOrderbookService {
   }
 
   async getBestBidAsk(symbol: string): Promise<BestBidAsk> {
-    const cached = await readCachedOrderBook<CachedOrderBook>(
-      this.redis,
-      symbol,
-    );
+    const cached = await readCachedOrderBook(this.redis, symbol);
     return this.extractBestBidAskFromSnapshot(cached);
   }
 

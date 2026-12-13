@@ -18,7 +18,7 @@ import {
   RATE_LIMIT_KEY,
   SKIP_RATE_LIMIT_KEY,
   type RateLimitOptions,
-} from '../decorators/rate-limit.decorator';
+} from '../decorators';
 import { extractBearerToken } from '../helpers';
 
 const DEFAULT_RATE_LIMIT: RateLimitOptions = {

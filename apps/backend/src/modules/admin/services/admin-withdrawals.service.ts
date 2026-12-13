@@ -9,26 +9,42 @@ import { WithdrawalStatus } from '../../../generated/prisma';
 import {
   buildCursorWhere,
   buildPaginatedResult,
-  buildWithdrawalUpdatedPayload,
-  enqueuePrivateOutboxEvent,
+  enqueueWithdrawalUpdatedEvent,
   formatDecimal,
   PaginatedResponseDto,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import {
   completeWithdrawalTx,
+  formatWithdrawalBase,
   refundAndCloseWithdrawalTx,
+  type WithdrawalWithUserAndAsset,
 } from '../../wallets/helpers';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { WithdrawalRelayerService } from '../../wallets/services/withdrawal-relayer.service';
 import {
   AdminWithdrawalQueryDto,
   CompleteWithdrawalDto,
-  RejectWithdrawalDto,
+  OptionalReasonDto,
 } from '../dto/process-withdrawal.dto';
-import { toAdminWithdrawalItem } from '../helpers/admin-withdrawal.helper';
 import { AdminWithdrawalItem } from '../types';
 import { AdminAuditService } from './admin-audit.service';
+
+const WITHDRAWAL_USER_ASSET_INCLUDE = {
+  user: { select: { email: true } },
+  asset: { select: { symbol: true, contractAddress: true } },
+} as const;
+
+function toAdminWithdrawalItem(
+  w: WithdrawalWithUserAndAsset,
+): AdminWithdrawalItem {
+  return {
+    ...formatWithdrawalBase(w),
+    userId: w.userId,
+    userEmail: w.user.email,
+    approvedAt: w.approvedAt?.toISOString() ?? null,
+  };
+}
 
 @Injectable()
 export class AdminWithdrawalsService {
@@ -51,10 +67,7 @@ export class AdminWithdrawalsService {
         ...(status && { status }),
         ...(cursorFilter && { OR: cursorFilter.OR }),
       },
-      include: {
-        user: { select: { email: true } },
-        asset: { select: { symbol: true, contractAddress: true } },
-      },
+      include: WITHDRAWAL_USER_ASSET_INCLUDE,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
     });
@@ -110,17 +123,9 @@ export class AdminWithdrawalsService {
             status: WithdrawalStatus.PROCESSING,
             approvedAt: new Date(),
           },
-          include: {
-            user: { select: { email: true } },
-            asset: { select: { symbol: true, contractAddress: true } },
-          },
+          include: WITHDRAWAL_USER_ASSET_INCLUDE,
         });
-        await enqueuePrivateOutboxEvent(tx, {
-          messageType: 'WithdrawalUpdated',
-          userId: saved.userId,
-          correlationId: saved.id,
-          payload: buildWithdrawalUpdatedPayload(saved),
-        });
+        await enqueueWithdrawalUpdatedEvent(tx, saved);
         await this.audit?.record(tx, {
           adminUserId,
           action: 'WITHDRAWAL_APPROVED_ONCHAIN',
@@ -167,10 +172,7 @@ export class AdminWithdrawalsService {
 
     const updated = await this.prisma.withdrawal.findUniqueOrThrow({
       where: { id: withdrawalId },
-      include: {
-        user: { select: { email: true } },
-        asset: { select: { symbol: true, contractAddress: true } },
-      },
+      include: WITHDRAWAL_USER_ASSET_INCLUDE,
     });
     return toAdminWithdrawalItem(updated);
   }
@@ -178,7 +180,7 @@ export class AdminWithdrawalsService {
   /** Admin từ chối lệnh rút PENDING và hoàn trả số dư về Available */
   async rejectWithdrawal(
     withdrawalId: string,
-    dto: RejectWithdrawalDto,
+    dto: OptionalReasonDto,
     adminUserId?: string,
   ): Promise<AdminWithdrawalItem> {
     const operationId = uuidv7();

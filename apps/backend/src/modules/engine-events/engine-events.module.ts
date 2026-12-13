@@ -15,6 +15,6 @@ import { TradeSettlementService } from './services/trade-settlement.service';
     OrderLifecycleHandlerService,
     OrderAmendHandlerService,
   ],
-  exports: [EngineEventConsumerService, MarketEventFanoutService],
+  exports: [EngineEventConsumerService],
 })
 export class EngineEventsModule {}

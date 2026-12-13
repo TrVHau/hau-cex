@@ -1,5 +1,5 @@
 import { Prisma } from '../../generated/prisma';
-import { PrismaTx } from '../types/prisma-tx.type';
+import { PrismaTx } from '../types';
 
 async function nextSequence(
   tx: PrismaTx,

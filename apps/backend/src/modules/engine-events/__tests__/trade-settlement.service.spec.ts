@@ -3,10 +3,6 @@ import { PrismaTx, ReferenceType } from '../../../common';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { TradeSettlementService } from '../services/trade-settlement.service';
 
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
-
 describe('TradeSettlementService (P0-3)', () => {
   const origTreasury = process.env['TREASURY_USER_ID'];
 
@@ -73,7 +69,7 @@ describe('TradeSettlementService (P0-3)', () => {
         create: jest.fn().mockResolvedValue({ id: 'trade-1' }),
       },
       wallet: {
-        findUniqueOrThrow: jest
+        findUnique: jest
           .fn()
           .mockResolvedValueOnce({ id: 'w-buyer-quote' })
           .mockResolvedValueOnce({ id: 'w-buyer-base' })
@@ -192,7 +188,7 @@ describe('TradeSettlementService (P0-3)', () => {
         create: jest.fn().mockResolvedValue({ id: 'trade-2' }),
       },
       wallet: {
-        findUniqueOrThrow: jest
+        findUnique: jest
           .fn()
           .mockResolvedValueOnce({ id: 'w-buyer-quote' })
           .mockResolvedValueOnce({ id: 'w-buyer-base' })

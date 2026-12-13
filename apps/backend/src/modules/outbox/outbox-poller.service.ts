@@ -7,15 +7,26 @@ import {
 } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { Prisma } from '../../generated/prisma';
+import { PollingLoop } from '../../common';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { OutboxRow } from './types';
+
+interface OutboxRow {
+  id: string;
+  message_id: string;
+  stream_name: string;
+  partition_key: string | null;
+  command_sequence: bigint | null;
+  message_type: string;
+  payload: Prisma.JsonValue;
+  retry_count: number;
+}
 
 @Injectable()
 export class OutboxPollerService
   implements OnApplicationBootstrap, OnApplicationShutdown
 {
   private readonly logger = new Logger(OutboxPollerService.name);
-  private running = false;
+  private readonly loop = new PollingLoop();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -23,27 +34,15 @@ export class OutboxPollerService
   ) {}
 
   onApplicationBootstrap(): void {
-    this.running = true;
-    void this.pollLoop();
+    this.loop.start(() => this.processBatch(), {
+      intervalMs: 100,
+      immediateOnWork: true,
+      onError: (error) => this.logger.error('Outbox poll failed', error),
+    });
   }
 
-  onApplicationShutdown(): void {
-    this.running = false;
-  }
-
-  private async pollLoop(): Promise<void> {
-    while (this.running) {
-      try {
-        const hadWork = await this.processBatch();
-        // If no rows processed, back off briefly; otherwise drain immediately
-        if (!hadWork) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-      } catch (error) {
-        this.logger.error('Outbox poll failed', error);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-    }
+  async onApplicationShutdown(): Promise<void> {
+    await this.loop.stop();
   }
 
   private async processBatch(): Promise<boolean> {

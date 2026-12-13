@@ -1,16 +1,12 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Roles, RolesGuard } from '../../../common';
-import { UserRole } from '../../../generated/prisma';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { Controller, Get, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AdminAuth } from '../admin-auth.decorator';
 import { AdminTreasuryService } from '../services/admin-treasury.service';
 import { TreasuryLedgerQueryDto } from '../dto/treasury-ledger-query.dto';
 
 @ApiTags('Admin Treasury')
-@ApiBearerAuth('bearer')
+@AdminAuth()
 @Controller('admin/treasury')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN)
 export class AdminTreasuryController {
   constructor(private readonly adminTreasuryService: AdminTreasuryService) {}
 

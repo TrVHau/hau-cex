@@ -2,12 +2,6 @@ import type { Prisma } from '../../generated/prisma';
 import { MarketNotFoundException } from '../../common';
 import type { PrismaService } from '../../core/prisma/prisma.service';
 
-export {
-  MARKET_CONSUMER_GROUP,
-  MARKET_EVENTS_STREAM,
-  ORDERBOOK_CACHE_PREFIX,
-} from '../../common';
-
 export async function findPairBySymbolOrThrow<
   TSelect extends Prisma.TradingPairSelect | undefined = undefined,
   TInclude extends Prisma.TradingPairInclude | undefined = undefined,

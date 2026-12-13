@@ -1,12 +1,19 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import {
+  AMEND_INFLIGHT_PREFIX,
   buildOrderUpdatedPayload,
   buildWalletUpdatedPayload,
   MARKET_EVENTS_STREAM,
   ORDERBOOK_CACHE_PREFIX,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
+
+const ORDER_PAIR_INCLUDE = {
+  tradingPair: {
+    select: { symbol: true, baseAssetId: true, quoteAssetId: true },
+  },
+} as const;
 
 @Injectable()
 export class MarketEventFanoutService {
@@ -39,7 +46,7 @@ export class MarketEventFanoutService {
         typeof payload.orderId === 'string' &&
         payload.orderId.length > 0
       ) {
-        await this.redis.del(`amend:inflight:${payload.orderId}`);
+        await this.redis.del(`${AMEND_INFLIGHT_PREFIX}${payload.orderId}`);
       }
 
       await this.publishPrivateEngineUpdates(messageType, payload);
@@ -62,11 +69,7 @@ export class MarketEventFanoutService {
 
     const orders = await this.prisma.order.findMany({
       where: { id: { in: uniqueOrderIds } },
-      include: {
-        tradingPair: {
-          select: { symbol: true, baseAssetId: true, quoteAssetId: true },
-        },
-      },
+      include: ORDER_PAIR_INCLUDE,
     });
     if (orders.length === 0) return;
 
@@ -82,11 +85,7 @@ export class MarketEventFanoutService {
       linkedIds.length > 0
         ? await this.prisma.order.findMany({
             where: { id: { in: linkedIds } },
-            include: {
-              tradingPair: {
-                select: { symbol: true, baseAssetId: true, quoteAssetId: true },
-              },
-            },
+            include: ORDER_PAIR_INCLUDE,
           })
         : [];
     const allOrdersToEmit = [...orders, ...linkedOrders];

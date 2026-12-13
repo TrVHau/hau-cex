@@ -1,11 +1,17 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { MarketKlinesService } from '../services/market-klines.service';
+import { MarketOrderbookService } from '../services/market-orderbook.service';
 import { MarketService } from '../services/market.service';
 
 @ApiTags('Markets')
 @Controller()
 export class MarketController {
-  constructor(private readonly marketService: MarketService) {}
+  constructor(
+    private readonly marketService: MarketService,
+    private readonly orderbookService: MarketOrderbookService,
+    private readonly klinesService: MarketKlinesService,
+  ) {}
 
   // ─── Standard routes (08-api-design.md) ───────────────────────────────────
 
@@ -30,7 +36,7 @@ export class MarketController {
     @Param('symbol') symbol: string,
     @Query('depth') depth?: number,
   ) {
-    return this.marketService.getOrderBook(symbol, depth);
+    return this.orderbookService.getOrderBook(symbol, depth);
   }
 
   @Get('markets/:symbol/orderbook')
@@ -38,7 +44,7 @@ export class MarketController {
     @Param('symbol') symbol: string,
     @Query('depth') depth?: number,
   ) {
-    return this.marketService.getOrderBook(symbol, depth);
+    return this.orderbookService.getOrderBook(symbol, depth);
   }
 
   @Get('markets/:symbol/trades')
@@ -60,7 +66,7 @@ export class MarketController {
     @Query('interval') interval?: string,
     @Query('limit') limit?: number,
   ) {
-    return this.marketService.getKlines(symbol, interval, limit);
+    return this.klinesService.getKlines(symbol, interval, limit);
   }
 
   // ─── Phase 7 Plan aliases (/market/*) ─────────────────────────────────────
@@ -75,7 +81,7 @@ export class MarketController {
     @Param('symbol') symbol: string,
     @Query('depth') depth?: number,
   ) {
-    return this.marketService.getOrderBook(symbol, depth);
+    return this.orderbookService.getOrderBook(symbol, depth);
   }
 
   @Get('market/trades/:symbol')
@@ -97,6 +103,6 @@ export class MarketController {
     @Query('interval') interval?: string,
     @Query('limit') limit?: number,
   ) {
-    return this.marketService.getKlines(symbol, interval, limit);
+    return this.klinesService.getKlines(symbol, interval, limit);
   }
 }

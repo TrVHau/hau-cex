@@ -4,9 +4,12 @@ import {
   TradingPairStatus,
 } from '../../../generated/prisma';
 import {
+  IdempotencyConflictException,
   MarketNotFoundException,
   MarketNotReadyException,
   MarketSuspendedException,
+  type PrismaTx,
+  quantize18,
   ValidationException,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
@@ -65,13 +68,11 @@ export function validateLimitConstraints(
     }
   }
   const validQty = validateQuantityConstraints(qty, pair);
-  const quantizedNotional = validQty
-    .mul(price)
-    .toDecimalPlaces(18, Prisma.Decimal.ROUND_DOWN);
-  if (quantizedNotional.lte(0)) {
+  const notional = validQty.mul(price);
+  if (quantize18(notional).lte(0)) {
     throw new ValidationException('Order notional must exceed zero');
   }
-  if (validQty.mul(price).lt(pair.minNotional)) {
+  if (notional.lt(pair.minNotional)) {
     throw new ValidationException(
       `Order notional (price * quantity) must be at least min notional (${pair.minNotional.toString()})`,
     );
@@ -79,29 +80,30 @@ export function validateLimitConstraints(
   return { price, qty: validQty };
 }
 
-/** Validates callback percentage (0..20%) and optional tick-aligned activation price for TRAILING_STOP orders. */
-export function validateTrailingStopParams(
-  callbackRate: Prisma.Decimal | null,
-  activationPrice: Prisma.Decimal | null,
-  tickSize: Prisma.Decimal,
-): void {
-  if (!callbackRate || callbackRate.lte(0) || callbackRate.gt(20)) {
-    throw new ValidationException(
-      'Callback rate must be > 0 and <= 20 (%) for TRAILING_STOP orders',
-    );
+/** Throws the matching domain error when a pair is SUSPENDED or not READY. */
+export function assertPairStatusTradable(status: TradingPairStatus): void {
+  if (status === TradingPairStatus.SUSPENDED) {
+    throw new MarketSuspendedException();
   }
-  if (activationPrice) {
-    if (activationPrice.lte(0)) {
-      throw new ValidationException(
-        'Activation price must be greater than zero',
-      );
-    }
-    if (!activationPrice.mod(tickSize).isZero()) {
-      throw new ValidationException(
-        `Activation price must be a multiple of tick size (${tickSize.toString()})`,
-      );
-    }
+  if (status !== TradingPairStatus.READY) {
+    throw new MarketNotReadyException();
   }
+}
+
+/** Checks idempotency key inside an order transaction; throws on payload mismatch. */
+export async function checkOrderIdempotency(
+  tx: PrismaTx,
+  userId: string,
+  idempotencyKey: string,
+  payloadHash: string,
+) {
+  const existing = await tx.order.findUnique({
+    where: { userId_idempotencyKey: { userId, idempotencyKey } },
+  });
+  if (existing && existing.idempotencyPayloadHash !== payloadHash) {
+    throw new IdempotencyConflictException();
+  }
+  return existing;
 }
 
 /** Loads a trading pair and enforces READY status plus active/tradable base and quote assets. */
@@ -113,28 +115,15 @@ export async function validatePairReady(
     where: { symbol: normalizedSymbol },
     include: {
       baseAsset: {
-        select: {
-          id: true,
-          symbol: true,
-          status: true,
-          tradingEnabled: true,
-        },
+        select: { id: true, symbol: true, status: true, tradingEnabled: true },
       },
       quoteAsset: {
-        select: {
-          id: true,
-          symbol: true,
-          status: true,
-          tradingEnabled: true,
-        },
+        select: { id: true, symbol: true, status: true, tradingEnabled: true },
       },
     },
   });
   if (!pairMeta) throw new MarketNotFoundException();
-  if (pairMeta.status === TradingPairStatus.SUSPENDED)
-    throw new MarketSuspendedException();
-  if (pairMeta.status !== TradingPairStatus.READY)
-    throw new MarketNotReadyException();
+  assertPairStatusTradable(pairMeta.status);
 
   if (
     pairMeta.baseAsset.status !== AssetStatus.ACTIVE ||

@@ -8,29 +8,20 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import {
-  CurrentUser,
-  Roles,
-  RolesGuard,
-  type AuthenticatedUser,
-} from '../../../common';
-import { UserRole } from '../../../generated/prisma';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { ApiTags } from '@nestjs/swagger';
+import { CurrentUser, type AuthenticatedUser } from '../../../common';
+import { AdminAuth } from '../admin-auth.decorator';
 import { AdminWithdrawalsService } from '../services/admin-withdrawals.service';
 import {
   AdminWithdrawalQueryDto,
   CompleteWithdrawalDto,
-  RejectWithdrawalDto,
+  OptionalReasonDto,
 } from '../dto/process-withdrawal.dto';
 
 @ApiTags('Admin Withdrawals')
-@ApiBearerAuth('bearer')
+@AdminAuth()
 @Controller('admin/withdrawals')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN)
 export class AdminWithdrawalsController {
   constructor(
     private readonly adminWithdrawalsService: AdminWithdrawalsService,
@@ -59,7 +50,7 @@ export class AdminWithdrawalsController {
   @HttpCode(HttpStatus.OK)
   rejectWithdrawal(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: RejectWithdrawalDto,
+    @Body() dto: OptionalReasonDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.adminWithdrawalsService.rejectWithdrawal(id, dto, user.userId);

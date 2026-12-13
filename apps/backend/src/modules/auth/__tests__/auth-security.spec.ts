@@ -1,14 +1,9 @@
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-
-jest.mock('uuid', () => ({
-  v7: () => '00000000-0000-7000-8000-000000000001',
-}));
 import * as bcrypt from 'bcrypt';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { createHmac } from 'node:crypto';
 import { Redis } from 'ioredis';
 import type { Socket } from 'socket.io';
 import { UserRole, UserStatus } from '../../../generated/prisma';
@@ -20,25 +15,10 @@ import { ChangePasswordDto } from '../dto/change-password.dto';
 import { RegisterDto } from '../dto/register.dto';
 import { SessionSecurityService } from '../services/session-security.service';
 import {
-  decodeBase32,
   encryptTotpSecret,
   generateBase32Secret,
+  generateTotpCode,
 } from '../helpers/totp.helper';
-
-function generateTotp(base32Secret: string, stepOffset = 0): string {
-  const secretBuf = decodeBase32(base32Secret);
-  const step = Math.floor(Date.now() / 1000 / 30) + stepOffset;
-  const counterBuf = Buffer.alloc(8);
-  counterBuf.writeBigUInt64BE(BigInt(step));
-  const digest = createHmac('sha1', secretBuf).update(counterBuf).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  const binaryCode =
-    ((digest[offset] & 0x7f) << 24) |
-    ((digest[offset + 1] & 0xff) << 16) |
-    ((digest[offset + 2] & 0xff) << 8) |
-    (digest[offset + 3] & 0xff);
-  return (binaryCode % 1_000_000).toString().padStart(6, '0');
-}
 
 describe('P1 Security — Password Policy, Sessions, 2FA & WS Auth', () => {
   it('enforces >= 8 char strong password complexity on RegisterDto and ChangePasswordDto', async () => {
@@ -138,7 +118,7 @@ describe('P1 Security — Password Policy, Sessions, 2FA & WS Auth', () => {
     const encKey = 'test-enc-key';
     const encrypted = encryptTotpSecret(secret, encKey);
     const passwordHash = await bcrypt.hash('Strong@123', 4);
-    const otp = generateTotp(secret, 0);
+    const otp = generateTotpCode(secret, 0);
 
     const usedSteps = new Set<string>();
     const redisSet = jest.fn((key: string) => {
@@ -240,7 +220,7 @@ describe('P1 Security — Password Policy, Sessions, 2FA & WS Auth', () => {
       svc.assertUser2faIfEnabled('u1', '123456'),
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
-      svc.assertUser2faIfEnabled('u1', generateTotp(secret, 0)),
+      svc.assertUser2faIfEnabled('u1', generateTotpCode(secret, 0)),
     ).resolves.toBeUndefined();
   });
 

@@ -1,23 +1,77 @@
 import {
-  ConflictException,
+  BadRequestException,
   Injectable,
   NotFoundException,
   Optional,
+  ConflictException,
 } from '@nestjs/common';
 import { AssetStatus, Prisma } from '../../../generated/prisma';
 import {
   buildCursorWhere,
   buildPaginatedResult,
+  formatDecimal,
   PaginatedResponseDto,
+  type PrismaTx,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { CreateAssetDto, UpdateAssetDto } from '../dto/admin-asset.dto';
-import {
-  toAdminAssetItem,
-  validateAssetFeesAndLimits,
-} from '../helpers/admin-asset.helper';
 import { AdminAssetItem } from '../types';
 import { AdminAuditService } from './admin-audit.service';
+
+function toAdminAssetItem(a: {
+  id: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  contractAddress: string | null;
+  status: string;
+  depositEnabled: boolean;
+  tradingEnabled: boolean;
+  withdrawalEnabled: boolean;
+  withdrawalFee: Prisma.Decimal;
+  minWithdrawal: Prisma.Decimal;
+  dailyWithdrawalLimit: Prisma.Decimal | null;
+  createdAt: Date;
+}): AdminAssetItem {
+  return {
+    id: a.id,
+    symbol: a.symbol,
+    name: a.name,
+    decimals: a.decimals,
+    contractAddress: a.contractAddress ?? null,
+    status: a.status,
+    depositEnabled: a.depositEnabled,
+    tradingEnabled: a.tradingEnabled,
+    withdrawalEnabled: a.withdrawalEnabled,
+    withdrawalFee: formatDecimal(a.withdrawalFee),
+    minWithdrawal: formatDecimal(a.minWithdrawal),
+    dailyWithdrawalLimit: formatDecimal(a.dailyWithdrawalLimit),
+    createdAt: a.createdAt.toISOString(),
+  };
+}
+
+function validateAssetFeesAndLimits(
+  withdrawalFee: Prisma.Decimal,
+  minWithdrawal: Prisma.Decimal,
+  dailyWithdrawalLimit: Prisma.Decimal | null,
+): void {
+  if (
+    withdrawalFee.lt(0) ||
+    minWithdrawal.lt(0) ||
+    dailyWithdrawalLimit?.lt(0)
+  ) {
+    throw new BadRequestException('Fee and limit amounts must be non-negative');
+  }
+  if (
+    dailyWithdrawalLimit &&
+    dailyWithdrawalLimit.gt(0) &&
+    dailyWithdrawalLimit.lt(minWithdrawal)
+  ) {
+    throw new BadRequestException(
+      'dailyWithdrawalLimit must be greater than or equal to minWithdrawal',
+    );
+  }
+}
 
 @Injectable()
 export class AdminAssetsService {
@@ -61,11 +115,7 @@ export class AdminAssetsService {
       dto.dailyWithdrawalLimit !== null
         ? new Prisma.Decimal(dto.dailyWithdrawalLimit)
         : null;
-    validateAssetFeesAndLimits({
-      withdrawalFee,
-      minWithdrawal,
-      dailyWithdrawalLimit: dailyLimit,
-    });
+    validateAssetFeesAndLimits(withdrawalFee, minWithdrawal, dailyLimit);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const row = await tx.asset.create({
@@ -103,10 +153,7 @@ export class AdminAssetsService {
     adminUserId?: string,
   ): Promise<AdminAssetItem> {
     const updated = await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.asset.findUnique({ where: { id: assetId } });
-      if (!existing) {
-        throw new NotFoundException(`Asset ${assetId} not found`);
-      }
+      const existing = await this.findAssetOrThrow(tx, assetId);
 
       const data: Prisma.AssetUpdateInput = {};
       if (dto.name !== undefined) data.name = dto.name.trim();
@@ -144,11 +191,11 @@ export class AdminAssetsService {
         data.dailyWithdrawalLimit = nextDailyLimit;
       }
 
-      validateAssetFeesAndLimits({
-        withdrawalFee: nextWithdrawalFee,
-        minWithdrawal: nextMinWithdrawal,
-        dailyWithdrawalLimit: nextDailyLimit,
-      });
+      validateAssetFeesAndLimits(
+        nextWithdrawalFee,
+        nextMinWithdrawal,
+        nextDailyLimit,
+      );
 
       const saved = await tx.asset.update({
         where: { id: assetId },
@@ -172,16 +219,21 @@ export class AdminAssetsService {
     return toAdminAssetItem(updated);
   }
 
+  private async findAssetOrThrow(tx: PrismaTx, assetId: string) {
+    const asset = await tx.asset.findUnique({ where: { id: assetId } });
+    if (!asset) {
+      throw new NotFoundException(`Asset ${assetId} not found`);
+    }
+    return asset;
+  }
+
   private async setAssetStatus(
     assetId: string,
     nextStatus: AssetStatus,
     adminUserId?: string,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      const asset = await tx.asset.findUnique({ where: { id: assetId } });
-      if (!asset) {
-        throw new NotFoundException(`Asset ${assetId} not found`);
-      }
+      const asset = await this.findAssetOrThrow(tx, assetId);
       if (asset.status === nextStatus) {
         throw new ConflictException(
           `Asset is already ${nextStatus.toLowerCase()}`,

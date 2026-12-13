@@ -7,19 +7,118 @@ import {
 } from '@nestjs/common';
 import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
+import type { WebhookEventType } from '@hau-cex/shared-types';
 import {
-  closeBlockingStreamClient,
-  getBlockingStreamClient,
+  ManagedStreamConsumer,
   MARKET_EVENTS_STREAM,
   parseStreamFieldArray,
-  runRedisStreamConsumer,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
-import { mapNotificationEvent } from '../helpers/notification-event-mapper.helper';
 import { EmailService } from '../services/email.service';
 import { WebhooksService } from '../services/webhooks.service';
 
 const NOTIFICATION_CONSUMER_GROUP = 'notification-dispatcher-v1';
+
+interface MappedNotification {
+  eventType: WebhookEventType;
+  userId: string;
+  isOrderEvent: boolean;
+  emailSubject: string;
+  emailText: string;
+  data: Record<string, unknown>;
+}
+
+function readStr(
+  payload: Record<string, unknown>,
+  key: string,
+  fallback = '',
+): string {
+  const val = payload[key];
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number' || typeof val === 'bigint') return String(val);
+  return fallback;
+}
+
+function mapNotificationEvent(
+  messageType: string,
+  payload: Record<string, unknown>,
+): MappedNotification | null {
+  const userId = readStr(payload, 'userId');
+  const status = readStr(payload, 'status');
+  if (!userId || !status) return null;
+
+  if (messageType === 'OrderUpdated') {
+    const symbol = readStr(payload, 'symbol');
+    const side = readStr(payload, 'side');
+    const qty =
+      readStr(payload, 'filledQuantity') || readStr(payload, 'quantity');
+    const orderId = readStr(payload, 'orderId');
+    if (status === 'FILLED') {
+      return {
+        eventType: 'ORDER_FILLED',
+        userId,
+        isOrderEvent: true,
+        emailSubject: `[HAU-CEX] Order Filled: ${side} ${qty} ${symbol}`,
+        emailText: `Your ${side} order (${orderId}) for ${qty} ${symbol} has been filled.`,
+        data: payload,
+      };
+    }
+    if (status === 'CANCELLED') {
+      return {
+        eventType: 'ORDER_CANCELLED',
+        userId,
+        isOrderEvent: true,
+        emailSubject: `[HAU-CEX] Order Cancelled: ${side} ${symbol}`,
+        emailText: `Your ${side} order (${orderId}) on ${symbol} was cancelled.`,
+        data: payload,
+      };
+    }
+    return null;
+  }
+
+  if (messageType === 'DepositUpdated' && status === 'CREDITED') {
+    const asset = readStr(payload, 'assetSymbol') || readStr(payload, 'asset');
+    const amount = readStr(payload, 'amount');
+    const txHash = readStr(payload, 'txHash');
+    return {
+      eventType: 'DEPOSIT_CREDITED',
+      userId,
+      isOrderEvent: false,
+      emailSubject: `[HAU-CEX] Deposit Credited: ${amount} ${asset}`,
+      emailText: `Your on-chain deposit of ${amount} ${asset} (TX: ${txHash}) has been credited to your wallet.`,
+      data: payload,
+    };
+  }
+
+  if (messageType === 'WithdrawalUpdated') {
+    const asset = readStr(payload, 'assetSymbol');
+    const amount = readStr(payload, 'amount');
+    if (status === 'COMPLETED') {
+      const txHash = readStr(payload, 'txHash', 'manual');
+      return {
+        eventType: 'WITHDRAWAL_COMPLETED',
+        userId,
+        isOrderEvent: false,
+        emailSubject: `[HAU-CEX] Withdrawal Completed: ${amount} ${asset}`,
+        emailText: `Your withdrawal of ${amount} ${asset} was completed (TX: ${txHash}).`,
+        data: payload,
+      };
+    }
+    if (status === 'FAILED') {
+      const reason = readStr(payload, 'failureReason', 'rejected');
+      return {
+        eventType: 'WITHDRAWAL_FAILED',
+        userId,
+        isOrderEvent: false,
+        emailSubject: `[HAU-CEX] Withdrawal Failed & Refunded: ${amount} ${asset}`,
+        emailText: `Your withdrawal of ${amount} ${asset} failed (${reason}). Your balance has been refunded.`,
+        data: payload,
+      };
+    }
+  }
+
+  return null;
+}
 
 @Injectable()
 export class NotificationDispatcherConsumer
@@ -27,44 +126,20 @@ export class NotificationDispatcherConsumer
 {
   private readonly logger = new Logger(NotificationDispatcherConsumer.name);
   private readonly consumerName = `notif-worker-${hostname()}-${process.pid}`;
-  private running = false;
-  private streamReader?: Redis;
+  private readonly consumerLoop: ManagedStreamConsumer;
 
   constructor(
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly prisma: PrismaService,
     private readonly webhooksService: WebhooksService,
     private readonly emailService: EmailService,
-  ) {}
-
-  private getStreamReader(): Redis {
-    this.streamReader = getBlockingStreamClient(
-      this.redis,
-      this.logger,
-      this.streamReader,
-    );
-    return this.streamReader;
-  }
-
-  onApplicationBootstrap(): void {
-    this.running = true;
-    void this.consumeLoop();
-  }
-
-  onApplicationShutdown(): void {
-    this.running = false;
-    closeBlockingStreamClient(this.streamReader, this.redis);
-  }
-
-  private async consumeLoop(): Promise<void> {
-    await runRedisStreamConsumer({
+  ) {
+    this.consumerLoop = new ManagedStreamConsumer({
       baseRedis: this.redis,
-      getStreamReader: () => this.getStreamReader(),
       stream: MARKET_EVENTS_STREAM,
       group: NOTIFICATION_CONSUMER_GROUP,
       consumer: this.consumerName,
       logger: this.logger,
-      isRunning: () => this.running,
       pendingCount: 20,
       batchCount: 20,
       blockMs: 500,
@@ -89,6 +164,14 @@ export class NotificationDispatcherConsumer
         }
       },
     });
+  }
+
+  onApplicationBootstrap(): void {
+    this.consumerLoop.start();
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.consumerLoop.stop();
   }
 
   async handleStreamMessage(fieldArray: string[]): Promise<void> {

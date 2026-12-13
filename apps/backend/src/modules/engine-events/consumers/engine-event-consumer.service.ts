@@ -8,13 +8,11 @@ import {
 import { hostname } from 'node:os';
 import { Redis } from 'ioredis';
 import {
-  closeBlockingStreamClient,
   ENGINE_EVENTS_CONSUMER_GROUP,
   ENGINE_EVENTS_STREAM,
-  getBlockingStreamClient,
+  ManagedStreamConsumer,
   parseStreamFieldArray,
   PrismaTx,
-  runRedisStreamConsumer,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { MarketEventFanoutService } from '../services/market-event-fanout.service';
@@ -40,8 +38,7 @@ export class EngineEventConsumerService
   implements OnApplicationBootstrap, OnApplicationShutdown
 {
   private readonly logger = new Logger(EngineEventConsumerService.name);
-  private running = false;
-  private streamReader?: Redis;
+  private readonly consumerLoop: ManagedStreamConsumer;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -50,36 +47,13 @@ export class EngineEventConsumerService
     private readonly orderLifecycleHandler: OrderLifecycleHandlerService,
     private readonly orderAmendHandler: OrderAmendHandlerService,
     private readonly marketEventFanout: MarketEventFanoutService,
-  ) {}
-
-  private getStreamReader(): Redis {
-    this.streamReader = getBlockingStreamClient(
-      this.redis,
-      this.logger,
-      this.streamReader,
-    );
-    return this.streamReader;
-  }
-
-  onApplicationBootstrap(): void {
-    this.running = true;
-    void this.consumeLoop();
-  }
-
-  onApplicationShutdown(): void {
-    this.running = false;
-    closeBlockingStreamClient(this.streamReader, this.redis);
-  }
-
-  private async consumeLoop(): Promise<void> {
-    await runRedisStreamConsumer({
+  ) {
+    this.consumerLoop = new ManagedStreamConsumer({
       baseRedis: this.redis,
-      getStreamReader: () => this.getStreamReader(),
       stream: ENGINE_EVENTS_STREAM,
       group: CONSUMER_GROUP,
       consumer: CONSUMER_NAME,
       logger: this.logger,
-      isRunning: () => this.running,
       pendingCount: 10,
       batchCount: 10,
       blockMs: 200,
@@ -96,6 +70,14 @@ export class EngineEventConsumerService
         }
       },
     });
+  }
+
+  onApplicationBootstrap(): void {
+    this.consumerLoop.start();
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.consumerLoop.stop();
   }
 
   private async handleMessage(
@@ -117,6 +99,10 @@ export class EngineEventConsumerService
       return;
     }
 
+    // Use || (not ??) so empty string also falls back to partitionKey
+    const tradingPairId =
+      (payload.tradingPairId as string | undefined) || fields.partitionKey;
+
     await this.prisma.$transaction(async (tx) => {
       const existing = await tx.processedEvent.findUnique({
         where: {
@@ -129,9 +115,6 @@ export class EngineEventConsumerService
 
       if (existing) return;
 
-      // Use || (not ??) so empty string also falls back to partitionKey
-      const tradingPairId =
-        (payload.tradingPairId as string | undefined) || fields.partitionKey;
       await this.dispatch(messageType, tradingPairId, messageId, payload, tx);
 
       await tx.processedEvent.create({
@@ -145,8 +128,6 @@ export class EngineEventConsumerService
       });
     });
 
-    const tradingPairId =
-      (payload.tradingPairId as string | undefined) || fields.partitionKey;
     await this.marketEventFanout.postProcessMarketEvent(
       messageType,
       tradingPairId,

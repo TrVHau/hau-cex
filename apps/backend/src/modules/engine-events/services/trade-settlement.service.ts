@@ -7,7 +7,7 @@ import {
   computeBuyerPriceImprovementSurplus,
   computeTradeAccounting,
   syncLinkedOcoStopOrderRemaining,
-} from '../helpers';
+} from '../helpers/trade-settlement.helper';
 import { TradeCreatedPayload } from '../types';
 
 @Injectable()

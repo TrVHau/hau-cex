@@ -39,6 +39,23 @@ const BASE_PAIR = {
   },
 };
 
+const makeOpenOrder = () => ({
+  id: 'ord-open-1',
+  userId: 'user-1',
+  tradingPairId: 'pair-1',
+  side: OrderSide.BUY,
+  type: 'LIMIT',
+  status: OrderStatus.OPEN,
+  price: new Prisma.Decimal('60000'),
+  quantity: new Prisma.Decimal('0.1'),
+  filledQuantity: new Prisma.Decimal('0'),
+  remainingQuantity: new Prisma.Decimal('0.1'),
+  lockedAssetId: 'asset-usdt',
+  lockedAmount: new Prisma.Decimal('6000'),
+  remainingLockedAmount: new Prisma.Decimal('6000'),
+  tradingPair: { ...BASE_PAIR, symbol: 'BTC_USDT', status: 'READY' },
+});
+
 describe('OrderAmendService', () => {
   it('pre-locks extra BUY collateral and emits AmendOrder outbox command', async () => {
     const moveAvailableToLocked = jest.fn().mockResolvedValue({});
@@ -71,26 +88,7 @@ describe('OrderAmendService', () => {
         .mockResolvedValueOnce([{ nextval: 9n }])
         .mockResolvedValueOnce([{ nextval: 12n }]),
       order: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'ord-open-1',
-          userId: 'user-1',
-          tradingPairId: 'pair-1',
-          side: OrderSide.BUY,
-          type: 'LIMIT',
-          status: OrderStatus.OPEN,
-          price: new Prisma.Decimal('60000'),
-          quantity: new Prisma.Decimal('0.1'),
-          filledQuantity: new Prisma.Decimal('0'),
-          remainingQuantity: new Prisma.Decimal('0.1'),
-          lockedAssetId: 'asset-usdt',
-          lockedAmount: new Prisma.Decimal('6000'),
-          remainingLockedAmount: new Prisma.Decimal('6000'),
-          tradingPair: {
-            ...BASE_PAIR,
-            symbol: 'BTC_USDT',
-            status: 'READY',
-          },
-        }),
+        findUnique: jest.fn().mockResolvedValue(makeOpenOrder()),
         update: orderUpdate,
       },
       wallet: { findUnique: jest.fn().mockResolvedValue({ id: 'w-usdt' }) },
@@ -131,26 +129,7 @@ describe('OrderAmendService', () => {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValueOnce([]),
       order: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'ord-open-1',
-          userId: 'user-1',
-          tradingPairId: 'pair-1',
-          side: OrderSide.BUY,
-          type: 'LIMIT',
-          status: OrderStatus.OPEN,
-          price: new Prisma.Decimal('60000'),
-          quantity: new Prisma.Decimal('0.1'),
-          filledQuantity: new Prisma.Decimal('0'),
-          remainingQuantity: new Prisma.Decimal('0.1'),
-          lockedAssetId: 'asset-usdt',
-          lockedAmount: new Prisma.Decimal('6000'),
-          remainingLockedAmount: new Prisma.Decimal('6000'),
-          tradingPair: {
-            ...BASE_PAIR,
-            symbol: 'BTC_USDT',
-            status: 'READY',
-          },
-        }),
+        findUnique: jest.fn().mockResolvedValue(makeOpenOrder()),
       },
       outboxEvent: { findFirst: outboxFindFirst, create: outboxCreate },
     };
@@ -174,26 +153,7 @@ describe('OrderAmendService', () => {
     const buildTx = () => ({
       $queryRaw: jest.fn().mockResolvedValueOnce([]),
       order: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'ord-open-1',
-          userId: 'user-1',
-          tradingPairId: 'pair-1',
-          side: OrderSide.BUY,
-          type: 'LIMIT',
-          status: OrderStatus.OPEN,
-          price: new Prisma.Decimal('60000'),
-          quantity: new Prisma.Decimal('0.1'),
-          filledQuantity: new Prisma.Decimal('0'),
-          remainingQuantity: new Prisma.Decimal('0.1'),
-          lockedAssetId: 'asset-usdt',
-          lockedAmount: new Prisma.Decimal('6000'),
-          remainingLockedAmount: new Prisma.Decimal('6000'),
-          tradingPair: {
-            ...BASE_PAIR,
-            symbol: 'BTC_USDT',
-            status: 'READY',
-          },
-        }),
+        findUnique: jest.fn().mockResolvedValue(makeOpenOrder()),
       },
       wallet: { findUnique: jest.fn().mockResolvedValue({ id: 'w-usdt' }) },
       outboxEvent: {

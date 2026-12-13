@@ -1,3 +1,4 @@
+import { OmitType, PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
@@ -73,51 +74,6 @@ export class CreateAssetDto {
   dailyWithdrawalLimit?: string | null;
 }
 
-export class UpdateAssetDto {
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(100)
-  @Transform(({ value }: { value: string }) => value?.trim())
-  name?: string;
-
-  @IsOptional()
-  @IsString()
-  @IsEthereumAddress({
-    message: 'contractAddress must be a valid 0x EVM address',
-  })
-  contractAddress?: string | null;
-
-  @IsOptional()
-  @IsBoolean()
-  depositEnabled?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  tradingEnabled?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  withdrawalEnabled?: boolean;
-
-  @IsOptional()
-  @IsString()
-  @Matches(POSITIVE_DECIMAL_REGEX, {
-    message: 'withdrawalFee must be >= 0 decimal',
-  })
-  withdrawalFee?: string;
-
-  @IsOptional()
-  @IsString()
-  @Matches(POSITIVE_DECIMAL_REGEX, {
-    message: 'minWithdrawal must be >= 0 decimal',
-  })
-  minWithdrawal?: string;
-
-  @IsOptional()
-  @IsString()
-  @Matches(POSITIVE_DECIMAL_REGEX, {
-    message: 'dailyWithdrawalLimit must be >= 0 decimal',
-  })
-  dailyWithdrawalLimit?: string | null;
-}
+export class UpdateAssetDto extends PartialType(
+  OmitType(CreateAssetDto, ['symbol', 'decimals'] as const),
+) {}

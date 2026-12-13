@@ -3,7 +3,7 @@ import { ExecutionContext, CallHandler } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { v7 as uuidv7 } from 'uuid';
-import { ApiResponse } from '../dto/api-response.dto';
+import { ApiResponse } from '../dto';
 import { getRequestId } from '../logging/request-context';
 
 @Injectable()

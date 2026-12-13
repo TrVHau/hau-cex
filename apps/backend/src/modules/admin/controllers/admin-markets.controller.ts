@@ -8,26 +8,17 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
-  UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import {
-  CurrentUser,
-  Roles,
-  RolesGuard,
-  type AuthenticatedUser,
-} from '../../../common';
-import { UserRole } from '../../../generated/prisma';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { ApiTags } from '@nestjs/swagger';
+import { CurrentUser, type AuthenticatedUser } from '../../../common';
+import { AdminAuth } from '../admin-auth.decorator';
 import { AdminMarketsService } from '../services/admin-markets.service';
 import { CreateMarketDto, UpdateMarketDto } from '../dto/admin-market.dto';
-import { SuspendMarketDto } from '../dto/suspend-market.dto';
+import { OptionalReasonDto } from '../dto/process-withdrawal.dto';
 
 @ApiTags('Admin Markets')
-@ApiBearerAuth('bearer')
+@AdminAuth()
 @Controller('admin/markets')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN)
 export class AdminMarketsController {
   constructor(private readonly adminMarketsService: AdminMarketsService) {}
 
@@ -67,7 +58,7 @@ export class AdminMarketsController {
   suspendMarket(
     @Param('marketId', ParseUUIDPipe) marketId: string,
     @CurrentUser() user: AuthenticatedUser,
-    @Body() dto?: SuspendMarketDto,
+    @Body() dto?: OptionalReasonDto,
   ) {
     return this.adminMarketsService.suspendMarket(
       marketId,

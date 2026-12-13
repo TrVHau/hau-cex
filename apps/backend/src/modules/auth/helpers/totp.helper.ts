@@ -122,6 +122,15 @@ function generateTotpAtCounter(secret: Buffer, counter: number): string {
   return otp.toString().padStart(6, '0');
 }
 
+export function computeTotpForStep(base32Secret: string, step: number): string {
+  return generateTotpAtCounter(decodeBase32(base32Secret), step);
+}
+
+export function generateTotpCode(base32Secret: string, stepOffset = 0): string {
+  const step = Math.floor(Date.now() / 1000 / 30) + stepOffset;
+  return computeTotpForStep(base32Secret, step);
+}
+
 export function verifyTotpCodeWithStep(
   base32Secret: string,
   code: string,

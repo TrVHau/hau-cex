@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { PaginatedResponseDto } from '../dto/paginated-response.dto';
+import { PaginatedResponseDto } from '../dto';
 import { UUID_REGEX } from './idempotency.helper';
 
 export interface CursorPayload {

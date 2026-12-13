@@ -15,7 +15,7 @@ export class CompleteWithdrawalDto {
   txHash?: string;
 }
 
-export class RejectWithdrawalDto {
+export class OptionalReasonDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)

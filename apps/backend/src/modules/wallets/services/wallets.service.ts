@@ -7,9 +7,11 @@ import {
   ReferenceType,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
-import { LedgerItemDto } from '../dto/ledger-item.dto';
-import { LedgerPageDto } from '../dto/ledger-page.dto';
-import { LedgerQueryDto } from '../dto/ledger-query.dto';
+import {
+  LedgerItemDto,
+  LedgerPageDto,
+  LedgerQueryDto,
+} from '../dto/ledger.dto';
 import { WalletResponseDto } from '../dto/wallet-response.dto';
 import { LedgerWithAsset, WalletWithAsset } from '../types';
 

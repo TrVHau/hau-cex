@@ -2,18 +2,66 @@ import { Injectable } from '@nestjs/common';
 import { OrderStatus, Prisma } from '../../../generated/prisma';
 import {
   buildCursorWhere,
+  buildOrderSnapshotFields,
   buildPaginatedResult,
+  formatDecimal,
   OrderNotFoundException,
   PaginatedResponseDto,
 } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
-import { OrderListQueryDto } from '../dto/order-list-query.dto';
+import { OrderListQueryDto } from '../dto/order-query.dto';
 import {
   OrderListResponseDto,
   OrderResponseDto,
 } from '../dto/order-response.dto';
-import { toOrderResponseDto, toOrderTradeItem } from '../helpers';
-import { OrderTradeItem } from '../types';
+import { OrderTradeItem, OrderWithPair } from '../types';
+
+function toOrderResponseDto(order: OrderWithPair): OrderResponseDto {
+  return {
+    ...buildOrderSnapshotFields(order),
+    side: order.side,
+    type: order.type,
+    timeInForce: order.timeInForce,
+    quoteBudget: formatDecimal(order.quoteBudget),
+    lockedAmount: formatDecimal(order.lockedAmount),
+    remainingLockedAmount: formatDecimal(order.remainingLockedAmount),
+    createdAt: order.createdAt.toISOString(),
+    updatedAt: order.updatedAt.toISOString(),
+  };
+}
+
+function toOrderTradeItem(
+  trade: {
+    id: string;
+    executionPrice: Prisma.Decimal;
+    executedQuantity: Prisma.Decimal;
+    quoteAmount: Prisma.Decimal;
+    buyerFeeAmount: Prisma.Decimal;
+    sellerFeeAmount: Prisma.Decimal;
+    takerSide: string;
+    matchedAt: Date;
+    tradingPair?: { symbol: string };
+  },
+  isBuyer: boolean,
+  orderId: string,
+): OrderTradeItem {
+  const isTaker =
+    (isBuyer && trade.takerSide === 'BUY') ||
+    (!isBuyer && trade.takerSide === 'SELL');
+  return {
+    id: trade.id,
+    orderId,
+    ...(trade.tradingPair ? { symbol: trade.tradingPair.symbol } : {}),
+    side: isBuyer ? 'BUY' : 'SELL',
+    price: formatDecimal(trade.executionPrice),
+    quantity: formatDecimal(trade.executedQuantity),
+    quoteAmount: formatDecimal(trade.quoteAmount),
+    fee: formatDecimal(isBuyer ? trade.buyerFeeAmount : trade.sellerFeeAmount),
+    role: isTaker ? 'TAKER' : 'MAKER',
+    takerSide: trade.takerSide,
+    matchedAt: trade.matchedAt.toISOString(),
+  };
+}
 
 @Injectable()
 export class OrderQueryService {

@@ -1,3 +1,4 @@
+import { OmitType, PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsInt,
@@ -72,44 +73,11 @@ export class CreateMarketDto {
   takerFeeRate?: string;
 }
 
-export class UpdateMarketDto {
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(18)
-  pricePrecision?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(18)
-  quantityPrecision?: number;
-
-  @IsOptional()
-  @IsString()
-  @Matches(POSITIVE_DECIMAL_REGEX, {
-    message: 'minQuantity must be > 0 decimal',
-  })
-  minQuantity?: string;
-
-  @IsOptional()
-  @IsString()
-  @Matches(POSITIVE_DECIMAL_REGEX, {
-    message: 'minNotional must be >= 0 decimal',
-  })
-  minNotional?: string;
-
-  @IsOptional()
-  @IsString()
-  @Matches(POSITIVE_DECIMAL_REGEX, {
-    message: 'makerFeeRate must be >= 0 decimal',
-  })
-  makerFeeRate?: string;
-
-  @IsOptional()
-  @IsString()
-  @Matches(POSITIVE_DECIMAL_REGEX, {
-    message: 'takerFeeRate must be >= 0 decimal',
-  })
-  takerFeeRate?: string;
-}
+export class UpdateMarketDto extends PartialType(
+  OmitType(CreateMarketDto, [
+    'baseAssetSymbol',
+    'quoteAssetSymbol',
+    'tickSize',
+    'stepSize',
+  ] as const),
+) {}
