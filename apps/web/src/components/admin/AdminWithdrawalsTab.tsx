@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, XCircle } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { useCursorInfiniteQuery } from '../../hooks/useApi';
-import { Card, Badge, Button, Spinner, LoadMoreFooter } from '../ui';
+import { invalidateQueryKeys, useCursorInfiniteQuery } from '../../hooks/useApi';
+import { Badge, Button, Card, EmptyTableRow, LoadMoreFooter, LoadingState, PillTabs } from '../ui';
 import {
   formatDateTime,
   formatDecimal,
@@ -40,14 +40,20 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
       }),
   });
 
+  const refresh = () =>
+    invalidateQueryKeys(
+      queryClient,
+      ['admin', 'withdrawals'],
+      ['admin', 'treasury'],
+      ['admin', 'audit-logs'],
+      ['wallets'],
+    );
+
   const completeWithdrawal = useMutation({
     mutationFn: ({ id, txHash }: { id: string; txHash?: string }) =>
       adminApi.completeWithdrawal(id, txHash),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+      refresh();
       onSuccess(t('admin.wdApprovedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
@@ -57,10 +63,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
     mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
       adminApi.rejectWithdrawal(id, reason),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
+      refresh();
       onSuccess(t('admin.wdRejectedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
@@ -80,28 +83,19 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
             {t('admin.wdMgmtDesc')}
           </p>
         </div>
-        <div className="flex items-center gap-1.5 text-xs">
-          {(['', 'PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'CANCELLED'] as const).map((st) => (
-            <button
-              key={st || 'ALL'}
-              type="button"
-              onClick={() => setWithdrawalStatusFilter(st)}
-              className={`px-2.5 py-1 rounded border font-semibold cursor-pointer ${
-                withdrawalStatusFilter === st
-                  ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
-                  : 'bg-[#1b2028] border-[#282f3c] text-[#848e9c] hover:text-white'
-              }`}
-            >
-              {st || t('common.all')}
-            </button>
-          ))}
-        </div>
+        <PillTabs
+          compact
+          activeKey={withdrawalStatusFilter}
+          onChange={setWithdrawalStatusFilter}
+          tabs={(['', 'PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'CANCELLED'] as const).map((st) => ({
+            key: st,
+            label: st || t('common.all'),
+          }))}
+        />
       </div>
 
       {loadingWithdrawals ? (
-        <div className="py-12 flex justify-center">
-          <Spinner />
-        </div>
+        <LoadingState className="py-12" />
       ) : (
         <>
           <div className="overflow-x-auto">
@@ -119,11 +113,7 @@ export function AdminWithdrawalsTab({ onSuccess, onError }: AdminWithdrawalsTabP
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {withdrawalItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-10 text-center text-[#5e6673]">
-                      {t('admin.wdEmpty')}
-                    </td>
-                  </tr>
+                  <EmptyTableRow colSpan={7} message={t('admin.wdEmpty')} className="py-10" />
                 ) : (
                   withdrawalItems.map((w) => (
                     <tr key={w.id} className="hover:bg-[#1a1e26]">

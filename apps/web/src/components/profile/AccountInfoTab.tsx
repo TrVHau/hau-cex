@@ -1,5 +1,5 @@
 import { User as UserIcon, Edit3, CheckCircle2 } from 'lucide-react';
-import { Button, Badge } from '../ui';
+import { Button, Badge, CopyButton } from '../ui';
 import { useI18n } from '../../lib/i18nContext';
 
 interface AccountInfoTabProps {
@@ -7,8 +7,6 @@ interface AccountInfoTabProps {
   email: string;
   role: string;
   userId: string;
-  copiedUserId: boolean;
-  onCopyUserId: () => void;
   createdAt?: string | null;
   lastLoginAt?: string | null;
   onOpenEditProfile: () => void;
@@ -19,8 +17,6 @@ export function AccountInfoTab({
   email,
   role,
   userId,
-  copiedUserId,
-  onCopyUserId,
   createdAt,
   lastLoginAt,
   onOpenEditProfile,
@@ -81,12 +77,11 @@ export function AccountInfoTab({
             <span className="text-[#848e9c]">{t('profile.uuidLabel')}</span>
             <div className="text-white font-mono text-xs flex items-center justify-between">
               <span>{userId}</span>
-              <button
-                onClick={onCopyUserId}
-                className="text-[#f5b642] hover:underline flex items-center gap-1 cursor-pointer font-sans"
-              >
-                {copiedUserId ? t('profile.copiedBang') : t('profile.copy')}
-              </button>
+              <CopyButton
+                value={userId}
+                label={t('profile.copy')}
+                copiedLabel={t('profile.copiedBang')}
+              />
             </div>
           </div>
 

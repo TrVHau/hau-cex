@@ -40,6 +40,21 @@ export function estimateAssetUsdValue(
   }
 }
 
+export function computeMarkets24hVolumeUsd(markets: Market[], includeUsdc = false): Decimal {
+  let total = new Decimal(0);
+  for (const m of markets) {
+    const qVol = m.ticker?.quoteVolume24h;
+    if (qVol && (m.quoteAsset === 'USDT' || (includeUsdc && m.quoteAsset === 'USDC'))) {
+      try {
+        total = total.add(new Decimal(qVol));
+      } catch {
+        // ignore invalid market volume
+      }
+    }
+  }
+  return total;
+}
+
 export interface PortfolioAllocation {
   asset: string;
   usdValue: Decimal;

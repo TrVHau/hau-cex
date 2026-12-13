@@ -1,23 +1,19 @@
-import { useEffect, useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { authStore } from '../store/authStore';
 import { WS_URL } from '../lib/env';
-import {
-  applyOrderUpdatedEvent,
-  parseOrderBookUpdateTimestamp,
-} from '../lib/realtimeOrderHelpers';
+import { applyOrderUpdatedEvent, parseOrderBookUpdateTimestamp } from '../lib/realtimeOrderHelpers';
+import { invalidateQueryKeys } from './useApi';
 import type {
-  WsOrderBookUpdate,
-  WsTradeCreated,
-  WsDepositUpdated,
-  WsOrderUpdated,
-  WsWalletUpdated,
-  WsWithdrawalUpdated,
   Order,
   OrderBook,
   Trade,
   WalletBalance,
+  WsOrderBookUpdate,
+  WsOrderUpdated,
+  WsTradeCreated,
+  WsWalletUpdated,
 } from '../types';
 
 let sharedSocket: Socket | null = null;
@@ -26,9 +22,7 @@ let socketRefCount = 0;
 
 function releaseSocketRef(): void {
   socketRefCount--;
-  if (socketRefCount <= 0) {
-    resetSocketConnection();
-  }
+  if (socketRefCount <= 0) resetSocketConnection();
 }
 
 export function syncSocketAuth(token: string | null = authStore.getAccessToken()): void {
@@ -36,9 +30,7 @@ export function syncSocketAuth(token: string | null = authStore.getAccessToken()
     sharedSocketToken = token;
     return;
   }
-  if (sharedSocketToken === token && sharedSocket.connected) {
-    return;
-  }
+  if (sharedSocketToken === token && sharedSocket.connected) return;
   sharedSocketToken = token;
   sharedSocket.auth = token ? { token } : {};
   if (sharedSocket.connected || sharedSocket.active) {
@@ -55,7 +47,8 @@ export function resetSocketConnection(): void {
   socketRefCount = 0;
 }
 
-function getSocket(): Socket {
+function acquireSocket(): Socket {
+  socketRefCount++;
   const token = authStore.getAccessToken();
   if (!sharedSocket) {
     sharedSocketToken = token;
@@ -72,33 +65,18 @@ function getSocket(): Socket {
   return sharedSocket;
 }
 
-/**
- * Hook kết nối WebSocket cho một market cụ thể.
- * - Subscribe vào room `market:{symbol}` (kể cả khi reconnect)
- * - Cập nhật TanStack Query cache khi nhận event
- */
 export function useMarketSocket(symbol: string | undefined) {
   const queryClient = useQueryClient();
   const normalizedSymbol = symbol?.trim().toUpperCase();
 
   useEffect(() => {
     if (!normalizedSymbol) return;
+    const socket = acquireSocket();
+    const subscribe = () => socket.emit('market.subscribe', { symbol: normalizedSymbol });
+    if (socket.connected) subscribe();
 
-    socketRefCount++;
-    const socket = getSocket();
-
-    const subscribe = () => {
-      socket.emit('market.subscribe', { symbol: normalizedSymbol });
-    };
-
-    if (socket.connected) {
-      subscribe();
-    }
-
-    // ─── orderbook.update ─────────────────────────────────────────────
     const handleOrderBook = (data: WsOrderBookUpdate) => {
       if (data.symbol?.toUpperCase() !== normalizedSymbol) return;
-      // Trực tiếp set cache từ WS payload (server đã tính toán)
       queryClient.setQueryData<OrderBook>(['orderbook', normalizedSymbol], {
         symbol: normalizedSymbol,
         bids: data.bids,
@@ -107,20 +85,15 @@ export function useMarketSocket(symbol: string | undefined) {
       });
     };
 
-    // ─── trade.created ────────────────────────────────────────────────
     const handleTrade = (data: WsTradeCreated) => {
       if (data.symbol?.toUpperCase() !== normalizedSymbol) return;
       const tradeId = data.tradeId ?? data.id ?? `${normalizedSymbol}-${Date.now()}`;
-      const rawSide = data.takerSide ?? data.side;
-      const side = rawSide === 'SELL' ? 'SELL' : 'BUY';
+      const side = (data.takerSide ?? data.side) === 'SELL' ? 'SELL' : 'BUY';
       const matchedTime = data.matchedAt ?? data.createdAt ?? new Date().toISOString();
 
-      // Prepend trade mới vào cache, giữ tối đa 100 (tránh trùng ID)
       queryClient.setQueryData<Trade[]>(['trades', normalizedSymbol], (old) => {
-        if (old?.some((item) => (item.tradeId ?? item.id) === tradeId)) {
-          return old;
-        }
-        const newTrade: Trade = {
+        if (old?.some((item) => (item.tradeId ?? item.id) === tradeId)) return old;
+        const next: Trade = {
           id: tradeId,
           tradeId,
           symbol: normalizedSymbol,
@@ -131,14 +104,13 @@ export function useMarketSocket(symbol: string | undefined) {
           createdAt: matchedTime,
           matchedAt: matchedTime,
         };
-        return [newTrade, ...(old ?? [])].slice(0, 100);
+        return [next, ...(old ?? [])].slice(0, 100);
       });
     };
 
     socket.on('connect', subscribe);
     socket.on('orderbook.update', handleOrderBook);
     socket.on('trade.created', handleTrade);
-
     return () => {
       socket.emit('market.unsubscribe', { symbol: normalizedSymbol });
       socket.off('connect', subscribe);
@@ -149,28 +121,17 @@ export function useMarketSocket(symbol: string | undefined) {
   }, [normalizedSymbol, queryClient]);
 }
 
-/**
- * Hook subscribe vào user-specific events (deposit, order, wallet, withdrawal)
- */
 export function useUserSocket(userId: string | undefined) {
   const queryClient = useQueryClient();
 
   const handleDepositUpdated = useCallback(
-    (data: WsDepositUpdated) => {
-      void data;
-      void queryClient.invalidateQueries({ queryKey: ['deposits'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
-      void queryClient.invalidateQueries({ queryKey: ['ledger'] });
-    },
+    () => invalidateQueryKeys(queryClient, ['deposits'], ['wallets'], ['ledger']),
     [queryClient],
   );
 
   const handleOrderUpdated = useCallback(
     (data: WsOrderUpdated) => {
-      queryClient.setQueryData<Order[]>(['orders', 'active'], (old) =>
-        applyOrderUpdatedEvent(old, data),
-      );
-
+      queryClient.setQueryData<Order[]>(['orders', 'active'], (old) => applyOrderUpdatedEvent(old, data));
       void queryClient.invalidateQueries({ queryKey: ['orders'], exact: true });
       void queryClient.invalidateQueries({ queryKey: ['orders', 'paginated'] });
       if (data.status === 'FILLED' || data.status === 'PARTIALLY_FILLED') {
@@ -190,11 +151,9 @@ export function useUserSocket(userId: string | undefined) {
           locked: data.lockedBalance,
           total: data.totalBalance,
         };
-        const exists = old.some((w) => w.asset === data.assetSymbol);
-        if (!exists) {
-          return [...old, updated].sort((a, b) => a.asset.localeCompare(b.asset));
-        }
-        return old.map((w) => (w.asset === data.assetSymbol ? updated : w));
+        return old.some((w) => w.asset === data.assetSymbol)
+          ? old.map((w) => (w.asset === data.assetSymbol ? updated : w))
+          : [...old, updated].sort((a, b) => a.asset.localeCompare(b.asset));
       });
       void queryClient.invalidateQueries({ queryKey: ['ledger'] });
     },
@@ -202,35 +161,21 @@ export function useUserSocket(userId: string | undefined) {
   );
 
   const handleWithdrawalUpdated = useCallback(
-    (data: WsWithdrawalUpdated) => {
-      void data;
-      void queryClient.invalidateQueries({ queryKey: ['wallets', 'withdrawals'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallets'] });
-      void queryClient.invalidateQueries({ queryKey: ['ledger'] });
-    },
+    () => invalidateQueryKeys(queryClient, ['wallets', 'withdrawals'], ['wallets'], ['ledger']),
     [queryClient],
   );
 
   useEffect(() => {
     if (!userId) return;
-
-    socketRefCount++;
-    const socket = getSocket();
-
-    const subscribe = () => {
-      socket.emit('user.subscribe', { userId });
-    };
-
-    if (socket.connected) {
-      subscribe();
-    }
+    const socket = acquireSocket();
+    const subscribe = () => socket.emit('user.subscribe', { userId });
+    if (socket.connected) subscribe();
 
     socket.on('connect', subscribe);
     socket.on('deposit.updated', handleDepositUpdated);
     socket.on('order.updated', handleOrderUpdated);
     socket.on('wallet.updated', handleWalletUpdated);
     socket.on('withdrawal.updated', handleWithdrawalUpdated);
-
     return () => {
       socket.off('connect', subscribe);
       socket.off('deposit.updated', handleDepositUpdated);
@@ -239,11 +184,5 @@ export function useUserSocket(userId: string | undefined) {
       socket.off('withdrawal.updated', handleWithdrawalUpdated);
       releaseSocketRef();
     };
-  }, [
-    userId,
-    handleDepositUpdated,
-    handleOrderUpdated,
-    handleWalletUpdated,
-    handleWithdrawalUpdated,
-  ]);
+  }, [userId, handleDepositUpdated, handleOrderUpdated, handleWalletUpdated, handleWithdrawalUpdated]);
 }

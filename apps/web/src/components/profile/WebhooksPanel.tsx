@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Webhook, Plus, Trash2, Send } from 'lucide-react';
-import { Alert, Badge, Button, CopyableSecretBanner, Input, Spinner } from '../ui';
+import { Plus, Send, Trash2, Webhook } from 'lucide-react';
+import { Alert, Badge, Button, CopyableSecretBanner, LoadingState } from '../ui';
 import {
   useCreateWebhook,
   useDeleteWebhook,
@@ -8,12 +8,10 @@ import {
   useUpdateWebhook,
   useWebhooks,
 } from '../../hooks/useApi';
-import { WEBHOOK_EVENT_TYPES } from '@hau-cex/shared-types';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { WebhookEventType, WebhookSubscription } from '../../types';
-
-const ALL_EVENTS = WEBHOOK_EVENT_TYPES;
+import { WebhookCreateForm } from './WebhookCreateForm';
 
 export function WebhooksPanel() {
   const { t } = useI18n();
@@ -84,9 +82,7 @@ export function WebhooksPanel() {
             <Webhook className="w-4 h-4 text-[#f5b642]" />
             {t('profile.webhooksTitle')}
           </div>
-          <p className="text-xs text-[#848e9c] mt-0.5">
-            {t('profile.webhooksDesc')}
-          </p>
+          <p className="text-xs text-[#848e9c] mt-0.5">{t('profile.webhooksDesc')}</p>
         </div>
         {!showForm && (
           <Button
@@ -115,86 +111,27 @@ export function WebhooksPanel() {
           onClose={() => setPingFeedback(null)}
         />
       )}
-      {createWebhook.isError && (
-        <Alert type="error" message={parseApiError(createWebhook.error)} />
-      )}
-      {updateWebhook.isError && (
-        <Alert type="error" message={parseApiError(updateWebhook.error)} />
-      )}
-      {deleteWebhook.isError && (
-        <Alert type="error" message={parseApiError(deleteWebhook.error)} />
-      )}
-      {testWebhook.isError && (
-        <Alert type="error" message={parseApiError(testWebhook.error)} />
-      )}
+      {createWebhook.isError && <Alert type="error" message={parseApiError(createWebhook.error)} />}
+      {updateWebhook.isError && <Alert type="error" message={parseApiError(updateWebhook.error)} />}
+      {deleteWebhook.isError && <Alert type="error" message={parseApiError(deleteWebhook.error)} />}
+      {testWebhook.isError && <Alert type="error" message={parseApiError(testWebhook.error)} />}
 
       {showForm && (
-        <form
+        <WebhookCreateForm
+          url={url}
+          selectedEvents={selectedEvents}
+          isSubmitting={createWebhook.isPending}
+          onChangeUrl={setUrl}
+          onToggleEvent={toggleEvent}
+          onCancel={() => setShowForm(false)}
           onSubmit={handleCreate}
-          className="p-4 bg-[#1b2028] border border-[#282f3c] rounded-lg space-y-3 text-xs"
-        >
-          <Input
-            label={t('profile.webhookUrlLabel')}
-            type="url"
-            placeholder="https://example.com/webhooks/haucex"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            required
-          />
-          <div>
-            <div className="text-[#848e9c] mb-1.5 font-medium">
-              {t('profile.webhookEventsLabel')}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {ALL_EVENTS.map((ev) => {
-                const active = selectedEvents.includes(ev);
-                return (
-                  <button
-                    key={ev}
-                    type="button"
-                    onClick={() => toggleEvent(ev)}
-                    className={`px-2 py-1 rounded border font-mono text-[11px] cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
-                        : 'bg-[#0e1116] border-[#232933] text-[#848e9c] hover:text-white'
-                    }`}
-                  >
-                    {ev}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => setShowForm(false)}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="xs"
-              isLoading={createWebhook.isPending}
-              disabled={!url.trim() || selectedEvents.length === 0}
-            >
-              {t('profile.webhookSaveBtn')}
-            </Button>
-          </div>
-        </form>
+        />
       )}
 
       {isLoading ? (
-        <div className="py-4 flex justify-center">
-          <Spinner className="w-5 h-5" />
-        </div>
+        <LoadingState className="py-4" />
       ) : webhooks.length === 0 ? (
-        <div className="text-xs text-[#848e9c] py-3 text-center">
-          {t('profile.webhookEmpty')}
-        </div>
+        <div className="text-xs text-[#848e9c] py-3 text-center">{t('profile.webhookEmpty')}</div>
       ) : (
         <div className="space-y-2.5">
           {webhooks.map((wh) => (
@@ -203,9 +140,7 @@ export function WebhooksPanel() {
               className="p-3 bg-[#1b2028] border border-[#282f3c] rounded-lg space-y-2 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-mono text-[#eaecef] break-all font-medium">
-                  {wh.url}
-                </div>
+                <div className="font-mono text-[#eaecef] break-all font-medium">{wh.url}</div>
                 <div className="flex items-center gap-1.5">
                   <Badge variant={wh.isActive ? 'green' : 'gray'} size="sm">
                     {wh.isActive ? t('profile.enabled') : t('profile.disabled')}

@@ -2,30 +2,16 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { useCursorInfiniteQuery } from '../../hooks/useApi';
-import { Card, Badge, Button, Spinner, CoinIcon, Input, LoadMoreFooter, Modal } from '../ui';
+import { invalidateQueryKeys, useCursorInfiniteQuery } from '../../hooks/useApi';
+import { Badge, Button, Card, CoinIcon, EmptyTableRow, LoadMoreFooter, LoadingState } from '../ui';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { AdminAsset } from '../../types';
+import { AssetFormModal, type AssetFormState } from './AssetFormModal';
 
 interface AdminAssetsTabProps {
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
-}
-
-interface AssetFormState {
-  mode: 'create' | 'edit';
-  assetId?: string;
-  symbol: string;
-  name: string;
-  decimals: string;
-  contractAddress: string;
-  withdrawalFee: string;
-  minWithdrawal: string;
-  dailyWithdrawalLimit: string;
-  depositEnabled: boolean;
-  tradingEnabled: boolean;
-  withdrawalEnabled: boolean;
 }
 
 const DEFAULT_FORM: AssetFormState = {
@@ -58,10 +44,8 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
     queryFn: (cursor) => adminApi.getAssets({ cursor, limit: 20 }),
   });
 
-  const refreshAssets = () => {
-    void queryClient.invalidateQueries({ queryKey: ['admin', 'assets'] });
-    void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
-  };
+  const refreshAssets = () =>
+    invalidateQueryKeys(queryClient, ['admin', 'assets'], ['admin', 'audit-logs']);
 
   const activateAsset = useMutation({
     mutationFn: (id: string) => adminApi.activateAsset(id),
@@ -164,9 +148,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
         }
       >
         {loadingAssets ? (
-          <div className="p-8 flex justify-center">
-            <Spinner />
-          </div>
+          <LoadingState />
         ) : (
           <>
             <div className="overflow-x-auto">
@@ -184,11 +166,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                 </thead>
                 <tbody className="divide-y divide-[#1c212a]">
                   {assetItems.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-[#5e6673]">
-                        {t('admin.astEmpty')}
-                      </td>
-                    </tr>
+                    <EmptyTableRow colSpan={7} message={t('admin.astEmpty')} />
                   ) : (
                     assetItems.map((asset) => (
                       <tr key={asset.id} className="hover:bg-[#1a1e26] transition-colors">
@@ -223,7 +201,10 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                             <Badge variant={asset.tradingEnabled ? 'blue' : 'gray'} size="sm">
                               Trade: {asset.tradingEnabled ? 'ON' : 'OFF'}
                             </Badge>
-                            <Badge variant={asset.withdrawalEnabled !== false ? 'blue' : 'gray'} size="sm">
+                            <Badge
+                              variant={asset.withdrawalEnabled !== false ? 'blue' : 'gray'}
+                              size="sm"
+                            >
                               Wd: {asset.withdrawalEnabled !== false ? 'ON' : 'OFF'}
                             </Badge>
                           </div>
@@ -237,11 +218,7 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              onClick={() => openEdit(asset)}
-                            >
+                            <Button variant="secondary" size="xs" onClick={() => openEdit(asset)}>
                               <Pencil className="w-3 h-3" />
                               {t('common.edit')}
                             </Button>
@@ -288,122 +265,13 @@ export function AdminAssetsTab({ onSuccess, onError }: AdminAssetsTabProps) {
       </Card>
 
       {formState && (
-        <Modal
+        <AssetFormModal
+          formState={formState}
+          isSubmitting={saveAsset.isPending}
+          onChange={setFormState}
           onClose={() => setFormState(null)}
-          title={
-            formState.mode === 'create'
-              ? t('admin.astModalCreateTitle')
-              : t('admin.astModalEditTitle', { symbol: formState.symbol })
-          }
-          maxWidthClassName="max-w-md"
-          panelClassName="bg-[#14171d] border border-[#2b3240] rounded-xl"
-        >
-          <form onSubmit={handleSubmit} className="space-y-3">
-
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="SYMBOL"
-                value={formState.symbol}
-                disabled={formState.mode === 'edit'}
-                required
-                placeholder="SOL"
-                onChange={(e) => setFormState({ ...formState, symbol: e.target.value })}
-              />
-              <Input
-                label="DECIMALS"
-                type="number"
-                min="0"
-                max="18"
-                value={formState.decimals}
-                disabled={formState.mode === 'edit'}
-                required
-                onChange={(e) => setFormState({ ...formState, decimals: e.target.value })}
-              />
-            </div>
-
-            <Input
-              label={t('admin.astNameLabel')}
-              value={formState.name}
-              required
-              placeholder="Solana"
-              onChange={(e) => setFormState({ ...formState, name: e.target.value })}
-            />
-
-            <Input
-              label={t('admin.astContractLabel')}
-              value={formState.contractAddress}
-              placeholder="0x..."
-              onChange={(e) => setFormState({ ...formState, contractAddress: e.target.value })}
-            />
-
-            <div className="grid grid-cols-3 gap-2">
-              <Input
-                label={t('admin.astWdFeeLabel')}
-                type="number"
-                step="any"
-                min="0"
-                value={formState.withdrawalFee}
-                onChange={(e) => setFormState({ ...formState, withdrawalFee: e.target.value })}
-              />
-              <Input
-                label={t('admin.astMinWdLabel')}
-                type="number"
-                step="any"
-                min="0"
-                value={formState.minWithdrawal}
-                onChange={(e) => setFormState({ ...formState, minWithdrawal: e.target.value })}
-              />
-              <Input
-                label="LIMIT 24H"
-                type="number"
-                step="any"
-                min="0"
-                placeholder={t('admin.astDailyLimitPlaceholder')}
-                value={formState.dailyWithdrawalLimit}
-                onChange={(e) => setFormState({ ...formState, dailyWithdrawalLimit: e.target.value })}
-              />
-            </div>
-
-            <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#eaecef]">
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formState.depositEnabled}
-                  onChange={(e) => setFormState({ ...formState, depositEnabled: e.target.checked })}
-                  className="accent-[#f5b642]"
-                />
-                <span>Deposit</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formState.tradingEnabled}
-                  onChange={(e) => setFormState({ ...formState, tradingEnabled: e.target.checked })}
-                  className="accent-[#f5b642]"
-                />
-                <span>Trading</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formState.withdrawalEnabled}
-                  onChange={(e) => setFormState({ ...formState, withdrawalEnabled: e.target.checked })}
-                  className="accent-[#f5b642]"
-                />
-                <span>Withdrawal</span>
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setFormState(null)}>
-                {t('common.cancel')}
-              </Button>
-              <Button type="submit" variant="primary" size="sm" isLoading={saveAsset.isPending}>
-                {formState.mode === 'create' ? t('admin.astSubmitCreate') : t('admin.saveChanges')}
-              </Button>
-            </div>
-          </form>
-        </Modal>
+          onSubmit={handleSubmit}
+        />
       )}
     </>
   );

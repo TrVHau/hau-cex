@@ -9,159 +9,29 @@ import {
   createChart,
   type ISeriesApi,
   type Time,
-  type UTCTimestamp,
 } from 'lightweight-charts';
 import Decimal from 'decimal.js';
 import { useKlines, useRecentTrades } from '../../hooks/useApi';
+import {
+  INTERVAL_MS_MAP,
+  calcMA,
+  formatChartTick,
+  formatCrosshairTime,
+  mergeCandles,
+  type ChartTimeframe,
+  type FormattedCandle,
+} from '../../lib/chartUtils';
 import { formatPrice } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
-import type { Kline, Trade } from '../../types';
+import { ChartOhlcvLegend } from './ChartOhlcvLegend';
 
 interface CandlestickChartProps {
   symbol: string;
-  timeframe: '1M' | '5M' | '15M' | '1H' | '4H' | '1D' | '1W';
+  timeframe: ChartTimeframe;
   currentPrice: string;
   tickSize?: string;
   isFullscreen?: boolean;
   showMA?: boolean;
-}
-
-interface FormattedCandle {
-  time: UTCTimestamp;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-}
-
-const INTERVAL_MS_MAP: Record<CandlestickChartProps['timeframe'], number> = {
-  '1M': 60 * 1000,
-  '5M': 5 * 60 * 1000,
-  '15M': 15 * 60 * 1000,
-  '1H': 60 * 60 * 1000,
-  '4H': 4 * 60 * 60 * 1000,
-  '1D': 24 * 60 * 60 * 1000,
-  '1W': 7 * 24 * 60 * 60 * 1000,
-};
-
-function pad2(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-function formatChartTick(time: Time, tickMarkType: TickMarkType): string | null {
-  if (typeof time !== 'number') return null;
-  const d = new Date(time * 1000);
-  if (tickMarkType === TickMarkType.Year) return String(d.getFullYear());
-  if (tickMarkType === TickMarkType.Month) return `${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
-  if (tickMarkType === TickMarkType.DayOfMonth) {
-    return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
-  }
-  const hhmm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  return tickMarkType === TickMarkType.TimeWithSeconds
-    ? `${hhmm}:${pad2(d.getSeconds())}`
-    : hhmm;
-}
-
-function formatCrosshairTime(time: Time): string {
-  if (typeof time !== 'number') return String(time);
-  const d = new Date(time * 1000);
-  const datePart = `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
-  const timePart = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  return d.getSeconds() > 0
-    ? `${datePart} ${timePart}:${pad2(d.getSeconds())}`
-    : `${datePart} ${timePart}`;
-}
-
-function calcMA(candles: FormattedCandle[], period: number): Array<{ time: UTCTimestamp; value: number }> {
-  const result: Array<{ time: UTCTimestamp; value: number }> = [];
-  let sum = 0;
-  for (let i = 0; i < candles.length; i++) {
-    sum += candles[i].close;
-    if (i >= period) sum -= candles[i - period].close;
-    if (i >= period - 1) {
-      result.push({ time: candles[i].time, value: sum / period });
-    }
-  }
-  return result;
-}
-
-/**
- * Hợp nhất dữ liệu nến lịch sử từ API với các lệnh khớp realtime mới nhất.
- * Tuyệt đối không sinh nến giả khi sàn chưa có giao dịch.
- */
-function mergeCandles(rawKlines: Kline[], recentTrades: Trade[], intervalMs: number): FormattedCandle[] {
-  const bucketMap = new Map<number, FormattedCandle>();
-  let maxKlineSec = -Infinity;
-
-  for (const k of rawKlines) {
-    const sec = Math.floor(k.time / 1000);
-    const open = parseFloat(k.open);
-    const high = parseFloat(k.high);
-    const low = parseFloat(k.low);
-    const close = parseFloat(k.close);
-    const volume = parseFloat(k.volume);
-    if (!Number.isFinite(open) || !Number.isFinite(close) || !Number.isFinite(sec)) continue;
-    if (sec > maxKlineSec) maxKlineSec = sec;
-    bucketMap.set(sec, {
-      time: sec as UTCTimestamp,
-      open,
-      high: Number.isFinite(high) ? high : open,
-      low: Number.isFinite(low) ? low : open,
-      close,
-      volume: Number.isFinite(volume) ? volume : 0,
-    });
-  }
-
-  if (recentTrades.length > 0) {
-    const orderedTrades = recentTrades
-      .map((tr, orderIdx) => {
-        const price = parseFloat(tr.price);
-        const qty = parseFloat(tr.quantity);
-        const rawTs = tr.matchedAt ?? tr.createdAt ?? tr.time;
-        const ts = rawTs ? new Date(rawTs).getTime() : NaN;
-        return { price, qty: Number.isFinite(qty) ? qty : 0, ts, orderIdx };
-      })
-      .filter((tr) => Number.isFinite(tr.price) && tr.price > 0 && Number.isFinite(tr.ts))
-      // Backend returns newest first, so reversing then stably sorting preserves sequence ties
-      .reverse()
-      .sort((a, b) => a.ts - b.ts);
-
-    const tradeBuckets = new Map<number, FormattedCandle>();
-    for (const tr of orderedTrades) {
-      const bucketSec = Math.floor((Math.floor(tr.ts / intervalMs) * intervalMs) / 1000);
-      const tb = tradeBuckets.get(bucketSec);
-      if (!tb) {
-        tradeBuckets.set(bucketSec, {
-          time: bucketSec as UTCTimestamp,
-          open: tr.price,
-          high: tr.price,
-          low: tr.price,
-          close: tr.price,
-          volume: tr.qty,
-        });
-      } else {
-        tb.high = Math.max(tb.high, tr.price);
-        tb.low = Math.min(tb.low, tr.price);
-        tb.close = tr.price;
-        tb.volume += tr.qty;
-      }
-    }
-
-    for (const [bucketSec, tb] of tradeBuckets.entries()) {
-      const existing = bucketMap.get(bucketSec);
-      if (!existing && (rawKlines.length === 0 || bucketSec > maxKlineSec)) {
-        bucketMap.set(bucketSec, tb);
-      } else if (existing && bucketSec >= maxKlineSec) {
-        existing.high = Math.max(existing.high, tb.high);
-        existing.low = Math.min(existing.low, tb.low);
-        existing.close = tb.close;
-        existing.volume = Math.max(existing.volume, tb.volume);
-      }
-    }
-  }
-
-  return Array.from(bucketMap.values()).sort((a, b) => Number(a.time) - Number(b.time));
 }
 
 export function CandlestickChart({
@@ -274,7 +144,8 @@ export function CandlestickChart({
         minBarSpacing: 3,
         maxBarSpacing: 22,
         rightOffset: 4,
-        tickMarkFormatter: formatChartTick,
+        tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
+          formatChartTick(time, tickMarkType),
       },
       width: initialW,
       height: initialH,
@@ -397,9 +268,9 @@ export function CandlestickChart({
     ma7Series.setData(showMA ? ma7Data : []);
     ma25Series.setData(showMA ? ma25Data : []);
 
-    const viewKey = `${symbol}:${timeframe}`;
-    if (candles.length > 0 && fittedViewKeyRef.current !== viewKey) {
-      fittedViewKeyRef.current = viewKey;
+    const currentKey = `${symbol}:${timeframe}`;
+    if (candles.length > 0 && fittedViewKeyRef.current !== currentKey) {
+      fittedViewKeyRef.current = currentKey;
       // Avoid calling fitContent() on sparse charts so 1-24 candles keep natural bar widths
       if (candles.length >= 25) {
         chart.timeScale().fitContent();
@@ -416,63 +287,23 @@ export function CandlestickChart({
   const activeMa7 = activeCandle ? ma7ByTime.get(Number(activeCandle.time)) : undefined;
   const activeMa25 = activeCandle ? ma25ByTime.get(Number(activeCandle.time)) : undefined;
 
-  const activeChange = activeCandle
-    ? ((activeCandle.close - activeCandle.open) / (activeCandle.open || 1)) * 100
-    : 0;
-  const activeIsGreen = activeCandle ? activeCandle.close >= activeCandle.open : true;
-
   return (
     <div
       className={`w-full relative bg-[#0e1116] rounded-lg p-2.5 overflow-hidden flex flex-col select-none ${
         isFullscreen ? 'flex-1 min-h-0' : ''
       }`}
     >
-      {/* Header OHLCV Summary Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[10px] text-[#848e9c] z-10 font-numeric mb-1.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-semibold text-[#eaecef]">
-            {symbol.replace('_', '/')} • {timeframe} • TradingView Lightweight Charts
-          </span>
-          {showMA && activeMa7 !== undefined && (
-            <span className="text-[#f5b642]">
-              MA(7): {formatPrice(activeMa7.toFixed(pricePrecision), tickSize)}
-            </span>
-          )}
-          {showMA && activeMa25 !== undefined && (
-            <span className="text-[#a855f7]">
-              MA(25): {formatPrice(activeMa25.toFixed(pricePrecision), tickSize)}
-            </span>
-          )}
-        </div>
-        {activeCandle && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span>
-              O: <strong className="text-white">{formatPrice(activeCandle.open.toFixed(pricePrecision), tickSize)}</strong>
-            </span>
-            <span>
-              H: <strong className="text-white">{formatPrice(activeCandle.high.toFixed(pricePrecision), tickSize)}</strong>
-            </span>
-            <span>
-              L: <strong className="text-white">{formatPrice(activeCandle.low.toFixed(pricePrecision), tickSize)}</strong>
-            </span>
-            <span>
-              C:{' '}
-              <strong className={activeIsGreen ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
-                {formatPrice(activeCandle.close.toFixed(pricePrecision), tickSize)}
-              </strong>
-            </span>
-            <span className={activeIsGreen ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
-              ({activeIsGreen ? '+' : ''}
-              {activeChange.toFixed(2)}%)
-            </span>
-            <span>
-              Vol: <strong className="text-white">{activeCandle.volume.toFixed(4)}</strong>
-            </span>
-          </div>
-        )}
-      </div>
+      <ChartOhlcvLegend
+        symbol={symbol}
+        timeframe={timeframe}
+        showMA={showMA}
+        activeCandle={activeCandle}
+        activeMa7={activeMa7}
+        activeMa25={activeMa25}
+        pricePrecision={pricePrecision}
+        tickSize={tickSize}
+      />
 
-      {/* Lightweight Chart Container */}
       <div className={isFullscreen ? 'relative w-full flex-1 min-h-[320px]' : 'relative w-full h-[280px]'}>
         <div ref={chartWrapRef} className="w-full h-full" />
         {candles.length === 0 && (

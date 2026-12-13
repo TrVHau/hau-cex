@@ -1,69 +1,45 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ApiKeyPermission, StoredUser, UserPreferences, UserRole } from '../types';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   authApi,
+  type ChangePasswordRequest,
   type LoginRequest,
   type RegisterRequest,
-  type ChangePasswordRequest,
   type UpdateProfileRequest,
 } from '../api/auth';
 import { authStore, useIsLoggedIn } from '../store/authStore';
+import type { ApiKeyPermission, StoredUser, UserPreferences, UserRole } from '../types';
+import { invalidateQueryKeys, useInvalidatingMutation } from './useApi';
 import { resetSocketConnection, syncSocketAuth } from './useWebSocket';
-import { invalidateQueryKeys } from './useApi';
 
 function toStoredUser(rawUser: unknown): StoredUser {
-  const user = rawUser as {
-    id?: string;
-    userId?: string;
-    email: string;
-    role: UserRole;
-    fullName?: string | null;
-    twoFactorEnabled?: boolean;
-  };
-  return {
-    userId: user.userId || user.id || '',
-    id: user.id,
-    email: user.email,
-    role: user.role,
-    fullName: user.fullName,
-    twoFactorEnabled: user.twoFactorEnabled,
-  };
+  const u = rawUser as { id?: string; userId?: string; email: string; role: UserRole; fullName?: string | null; twoFactorEnabled?: boolean };
+  return { userId: u.userId || u.id || '', id: u.id, email: u.email, role: u.role, fullName: u.fullName, twoFactorEnabled: u.twoFactorEnabled };
 }
 
-export function useLogin() {
-  const queryClient = useQueryClient();
+function useAuthSessionMutation<TReq>(fn: (data: TReq) => Promise<{ accessToken: string; refreshToken: string; user: unknown }>) {
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: LoginRequest) => authApi.login(data),
+    mutationFn: fn,
     onSuccess: (result) => {
       authStore.setTokens(result.accessToken, result.refreshToken);
       authStore.setUser(toStoredUser(result.user));
       syncSocketAuth(result.accessToken);
-      invalidateQueryKeys(queryClient, ['me'], ['wallets'], ['orders'], ['notifications'], ['preferences']);
+      invalidateQueryKeys(qc, ['me'], ['wallets'], ['orders'], ['notifications'], ['preferences']);
     },
   });
 }
 
-export function useRegister() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (data: RegisterRequest) => authApi.register(data),
-    onSuccess: (result) => {
-      authStore.setTokens(result.accessToken, result.refreshToken);
-      authStore.setUser(toStoredUser(result.user));
-      syncSocketAuth(result.accessToken);
-      invalidateQueryKeys(queryClient, ['me'], ['wallets'], ['orders'], ['notifications'], ['preferences']);
-    },
-  });
-}
+export const useLogin = () => useAuthSessionMutation((data: LoginRequest) => authApi.login(data));
+export const useRegister = () => useAuthSessionMutation((data: RegisterRequest) => authApi.register(data));
 
 export function useLogout() {
-  const queryClient = useQueryClient();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: () => authApi.logout(),
     onSettled: () => {
       authStore.clear();
       resetSocketConnection();
-      queryClient.clear();
+      qc.clear();
       window.location.href = '/login';
     },
   });
@@ -74,6 +50,7 @@ export function useCurrentUser() {
   return useQuery({
     queryKey: ['me'],
     enabled: isLoggedIn,
+    staleTime: 30_000,
     queryFn: async () => {
       if (!authStore.isLoggedIn()) return null;
       try {
@@ -84,167 +61,84 @@ export function useCurrentUser() {
         return authStore.getUser();
       }
     },
-    staleTime: 30_000,
   });
 }
 
-export function useChangePassword() {
-  return useMutation({
-    mutationFn: (data: ChangePasswordRequest) => authApi.changePassword(data),
-  });
-}
+export const useChangePassword = () =>
+  useMutation({ mutationFn: (data: ChangePasswordRequest) => authApi.changePassword(data) });
 
 export function useUpdateProfile() {
-  const queryClient = useQueryClient();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: UpdateProfileRequest) => authApi.updateProfile(data),
     onSuccess: (updated) => {
       authStore.setUser(updated);
-      void queryClient.invalidateQueries({ queryKey: ['me'] });
+      void qc.invalidateQueries({ queryKey: ['me'] });
     },
   });
 }
 
 export function useSessions() {
   const isLoggedIn = useIsLoggedIn();
-  return useQuery({
-    queryKey: ['sessions'],
-    queryFn: () => authApi.getSessions(),
-    enabled: isLoggedIn,
-    refetchInterval: 15_000,
-  });
+  return useQuery({ queryKey: ['sessions'], queryFn: () => authApi.getSessions(), enabled: isLoggedIn, refetchInterval: 15_000 });
 }
 
-export function useRevokeSession() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (sessionId: string) => authApi.revokeSession(sessionId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-    },
-  });
-}
+export const useRevokeSession = () =>
+  useInvalidatingMutation((sessionId: string) => authApi.revokeSession(sessionId), ['sessions']);
 
-export function useRevokeAllOtherSessions() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: () => authApi.revokeAllOtherSessions(),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-    },
-  });
-}
+export const useRevokeAllOtherSessions = () =>
+  useInvalidatingMutation(() => authApi.revokeAllOtherSessions(), ['sessions']);
 
 // ─── 2FA ───────────────────────────────────────────────────────────────────
-export function useSetup2fa() {
-  return useMutation({
-    mutationFn: () => authApi.setup2fa(),
-  });
-}
+export const useSetup2fa = () => useMutation({ mutationFn: () => authApi.setup2fa() });
 
-export function useVerify2fa() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (code: string) => authApi.verify2fa(code),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['me'] });
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    },
-  });
-}
+export const useVerify2fa = () =>
+  useInvalidatingMutation((code: string) => authApi.verify2fa(code), ['me'], ['notifications']);
 
-export function useDisable2fa() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: { password: string; code: string }) => authApi.disable2fa(payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['me'] });
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-    },
-  });
-}
+export const useDisable2fa = () =>
+  useInvalidatingMutation(
+    (payload: { password: string; code: string }) => authApi.disable2fa(payload),
+    ['me'],
+    ['notifications'],
+    ['sessions'],
+  );
 
-// ─── Preferences ───────────────────────────────────────────────────────────
+// ─── Preferences, Notifications & API Keys ─────────────────────────────────
 export function usePreferences() {
   const isLoggedIn = useIsLoggedIn();
-  return useQuery({
-    queryKey: ['preferences'],
-    queryFn: () => authApi.getPreferences(),
-    enabled: isLoggedIn,
-  });
+  return useQuery({ queryKey: ['preferences'], queryFn: () => authApi.getPreferences(), enabled: isLoggedIn });
 }
 
 export function useUpdatePreferences() {
-  const queryClient = useQueryClient();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: Partial<UserPreferences>) => authApi.updatePreferences(data),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['preferences'], updated);
-    },
+    onSuccess: (updated) => qc.setQueryData(['preferences'], updated),
   });
 }
 
-// ─── Notifications ─────────────────────────────────────────────────────────
 export function useNotifications() {
   const isLoggedIn = useIsLoggedIn();
-  return useQuery({
-    queryKey: ['notifications'],
-    queryFn: () => authApi.getNotifications(),
-    enabled: isLoggedIn,
-    refetchInterval: 15_000,
-  });
+  return useQuery({ queryKey: ['notifications'], queryFn: () => authApi.getNotifications(), enabled: isLoggedIn, refetchInterval: 15_000 });
 }
 
-export function useMarkNotificationRead() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => authApi.markNotificationRead(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    },
-  });
-}
+export const useMarkNotificationRead = () =>
+  useInvalidatingMutation((id: string) => authApi.markNotificationRead(id), ['notifications']);
 
-export function useMarkAllNotificationsRead() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: () => authApi.markAllNotificationsRead(),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    },
-  });
-}
+export const useMarkAllNotificationsRead = () =>
+  useInvalidatingMutation(() => authApi.markAllNotificationsRead(), ['notifications']);
 
-// ─── API Keys ──────────────────────────────────────────────────────────────
 export function useApiKeys() {
   const isLoggedIn = useIsLoggedIn();
-  return useQuery({
-    queryKey: ['api-keys'],
-    queryFn: () => authApi.getApiKeys(),
-    enabled: isLoggedIn,
-  });
+  return useQuery({ queryKey: ['api-keys'], queryFn: () => authApi.getApiKeys(), enabled: isLoggedIn });
 }
 
-export function useCreateApiKey() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (data: { label: string; permissions?: ApiKeyPermission }) =>
-      authApi.createApiKey(data),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['api-keys'] });
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    },
-  });
-}
+export const useCreateApiKey = () =>
+  useInvalidatingMutation(
+    (data: { label: string; permissions?: ApiKeyPermission }) => authApi.createApiKey(data),
+    ['api-keys'],
+    ['notifications'],
+  );
 
-export function useRevokeApiKey() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => authApi.revokeApiKey(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['api-keys'] });
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    },
-  });
-}
+export const useRevokeApiKey = () =>
+  useInvalidatingMutation((id: string) => authApi.revokeApiKey(id), ['api-keys'], ['notifications']);

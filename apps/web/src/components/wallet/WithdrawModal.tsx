@@ -4,7 +4,8 @@ import { Input } from '../ui';
 import { AssetBalanceModalShell } from './AssetBalanceModalShell';
 import { useAssetBalanceForm } from '../../hooks/useUiHelpers';
 import { useRequestWithdrawal } from '../../hooks/useApi';
-import { formatDecimal, isValidEvmAddress } from '../../lib/utils';
+import { formatDecimal } from '../../lib/utils';
+import { isValidEvmAddress } from '../../lib/evmValidation';
 import { useI18n } from '../../lib/i18nContext';
 import type { WalletBalance } from '../../types';
 

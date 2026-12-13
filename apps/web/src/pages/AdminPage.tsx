@@ -11,7 +11,7 @@ import {
   FileText,
   ExternalLink,
 } from 'lucide-react';
-import { Badge, Button, Alert } from '../components/ui';
+import { Alert, Badge, Button, PageHeader } from '../components/ui';
 import { AdminTreasuryTab } from '../components/admin/AdminTreasuryTab';
 import { AdminWithdrawalsTab } from '../components/admin/AdminWithdrawalsTab';
 import { AdminMarketsTab } from '../components/admin/AdminMarketsTab';
@@ -54,44 +54,38 @@ export function AdminPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-            <Shield className="w-6 h-6 text-[#f5b642]" />
-            <span>{t('admin.title')}</span>
-            <Badge variant="yellow">ADMIN</Badge>
-          </h1>
-          <p className="text-xs text-[#848e9c] mt-1">
-            {t('admin.subtitle')}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <a
-            href={API_DOCS_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#1e232d] hover:bg-[#282f3c] text-[#eaecef] border border-[#2b3240] transition-colors"
-          >
-            <ExternalLink className="w-3.5 h-3.5 text-[#f5b642]" />
-            {t('admin.openApiDocs')}
-          </a>
-          {activeTab === 'treasury' && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
-              }}
-              isLoading={isFetchingTreasury}
+      <PageHeader
+        icon={<Shield className="w-6 h-6 text-[#f5b642]" />}
+        title={t('admin.title')}
+        badge={<Badge variant="yellow">ADMIN</Badge>}
+        subtitle={t('admin.subtitle')}
+        actions={
+          <>
+            <a
+              href={API_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#1e232d] hover:bg-[#282f3c] text-[#eaecef] border border-[#2b3240] transition-colors"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              {t('admin.refreshData')}
-            </Button>
-          )}
-        </div>
-      </div>
+              <ExternalLink className="w-3.5 h-3.5 text-[#f5b642]" />
+              {t('admin.openApiDocs')}
+            </a>
+            {activeTab === 'treasury' && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  void queryClient.invalidateQueries({ queryKey: ['admin', 'treasury'] });
+                }}
+                isLoading={isFetchingTreasury}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {t('admin.refreshData')}
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {actionError && (
         <Alert

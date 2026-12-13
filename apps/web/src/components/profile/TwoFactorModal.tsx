@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { ShieldCheck, Copy, CheckCircle2, KeyRound } from 'lucide-react';
-import { Alert, Button, Input, Modal } from '../ui';
+import { ShieldCheck, KeyRound } from 'lucide-react';
+import { Alert, Button, CopyButton, Input, Modal } from '../ui';
 import { useSetup2fa, useVerify2fa, useDisable2fa } from '../../hooks/useAuth';
-import { useCopyToClipboard } from '../../hooks/useUiHelpers';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { TwoFactorSetupResponse } from '../../types';
@@ -17,7 +16,6 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
   const setup2fa = useSetup2fa();
   const verify2fa = useVerify2fa();
   const disable2fa = useDisable2fa();
-  const { isCopied, copy } = useCopyToClipboard();
 
   const [setupData, setSetupData] = useState<TwoFactorSetupResponse | null>(null);
   const [code, setCode] = useState('');
@@ -102,17 +100,7 @@ export function TwoFactorModal({ enabled, onClose }: TwoFactorModalProps) {
                       <span className="font-mono text-xs text-[#f5b642] break-all">
                         {setupData.secret}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => { void copy(setupData.secret, 'secret'); }}
-                        className="shrink-0 text-xs text-[#848e9c] hover:text-white inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        {isCopied('secret') ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#0ecb81]" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
+                      <CopyButton value={setupData.secret} />
                     </div>
                     <div className="text-[10px] text-[#5e6673] font-mono break-all">
                       URI: {setupData.otpauthUrl}

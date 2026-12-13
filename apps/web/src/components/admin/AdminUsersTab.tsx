@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Lock, Unlock } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { useCursorInfiniteQuery } from '../../hooks/useApi';
-import { Card, Badge, Button, Spinner, LoadMoreFooter } from '../ui';
+import { invalidateQueryKeys, useCursorInfiniteQuery } from '../../hooks/useApi';
+import { Badge, Button, Card, EmptyTableRow, LoadMoreFooter, LoadingState } from '../ui';
 import { parseApiError, formatDateTime } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 
@@ -30,7 +30,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
     mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
       adminApi.lockUser(id, reason),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      invalidateQueryKeys(queryClient, ['admin', 'users']);
       onSuccess(t('admin.usrLockedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
@@ -39,7 +39,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
   const unlockUser = useMutation({
     mutationFn: (id: string) => adminApi.unlockUser(id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      invalidateQueryKeys(queryClient, ['admin', 'users']);
       onSuccess(t('admin.usrUnlockedMsg'));
     },
     onError: (err) => onError(parseApiError(err)),
@@ -50,9 +50,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
   return (
     <Card title={t('admin.usrTitle')} noPadding>
       {loadingUsers ? (
-        <div className="p-8 flex justify-center">
-          <Spinner />
-        </div>
+        <LoadingState />
       ) : (
         <>
           <div className="overflow-x-auto">
@@ -69,11 +67,7 @@ export function AdminUsersTab({ onSuccess, onError }: AdminUsersTabProps) {
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {userItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-[#5e6673]">
-                      {t('admin.usrEmpty')}
-                    </td>
-                  </tr>
+                  <EmptyTableRow colSpan={6} message={t('admin.usrEmpty')} />
                 ) : (
                   userItems.map((user) => (
                     <tr key={user.id} className="hover:bg-[#1a1e26] transition-colors">

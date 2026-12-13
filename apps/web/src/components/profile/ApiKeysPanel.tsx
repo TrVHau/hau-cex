@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Plus, Trash2, Key } from 'lucide-react';
-import { Alert, Badge, Button, CopyableSecretBanner, Input, Spinner } from '../ui';
+import { Alert, Badge, Button, CopyableSecretBanner, Input, LoadingState } from '../ui';
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from '../../hooks/useAuth';
 import { formatDateTime, parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
@@ -59,9 +59,7 @@ export function ApiKeysPanel() {
       {revokeKey.isError && <Alert type="error" message={parseApiError(revokeKey.error)} />}
 
       {isLoading ? (
-        <div className="py-4 flex justify-center">
-          <Spinner className="w-5 h-5" />
-        </div>
+        <LoadingState className="py-4" />
       ) : keys.length === 0 ? (
         <div className="p-3 bg-[#1b2028] rounded-lg border border-[#282f3c] text-xs text-[#5e6673] text-center">
           {t('profile.noApiKeys')}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { adminApi } from '../../api/admin';
 import { useCursorInfiniteQuery } from '../../hooks/useApi';
-import { Card, Badge, Spinner, LoadMoreFooter } from '../ui';
+import { Badge, Card, EmptyTableRow, LoadMoreFooter, LoadingState, PillTabs } from '../ui';
 import { formatDateTime, truncateMiddle } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 
@@ -45,28 +45,19 @@ export function AdminAuditTab() {
       title={t('admin.auditTitle')}
       noPadding
       action={
-        <div className="flex items-center gap-1.5 text-xs">
-          {(['', 'ASSET', 'TRADING_PAIR', 'USER', 'WITHDRAWAL'] as const).map((targetType) => (
-            <button
-              key={targetType || 'ALL'}
-              type="button"
-              onClick={() => setTargetTypeFilter(targetType)}
-              className={`px-2.5 py-1 rounded border font-medium transition-colors cursor-pointer ${
-                targetTypeFilter === targetType
-                  ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
-                  : 'bg-[#0e1116] border-[#232933] text-[#848e9c] hover:text-white'
-              }`}
-            >
-              {targetType || t('admin.auditAllTypes')}
-            </button>
-          ))}
-        </div>
+        <PillTabs
+          compact
+          activeKey={targetTypeFilter}
+          onChange={setTargetTypeFilter}
+          tabs={['', 'ASSET', 'TRADING_PAIR', 'USER', 'WITHDRAWAL'].map((targetType) => ({
+            key: targetType,
+            label: targetType || t('admin.auditAllTypes'),
+          }))}
+        />
       }
     >
       {isLoading ? (
-        <div className="p-8 flex justify-center">
-          <Spinner />
-        </div>
+        <LoadingState />
       ) : (
         <>
           <div className="overflow-x-auto">
@@ -82,11 +73,7 @@ export function AdminAuditTab() {
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {logs.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-[#5e6673]">
-                      {t('admin.auditEmpty')}
-                    </td>
-                  </tr>
+                  <EmptyTableRow colSpan={5} message={t('admin.auditEmpty')} />
                 ) : (
                   logs.map((log) => (
                     <tr key={log.id} className="hover:bg-[#1a1e26] transition-colors align-top">

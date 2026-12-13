@@ -1,8 +1,32 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, type RefObject } from 'react';
 import { useCurrentUser } from './useAuth';
 import { isPositiveDecimal, toDecimalOrNull } from '../lib/utils';
 import { useI18n } from '../lib/i18nContext';
 import type { WalletBalance } from '../types';
+
+export function useDismissOnOutsideAndEscape(
+  ref: RefObject<HTMLElement | null>,
+  isOpen: boolean,
+  onDismiss: () => void,
+): void {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        onDismiss();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onDismiss();
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [ref, isOpen, onDismiss]);
+}
 
 export function useCopyToClipboard(resetDelayMs = 1800) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);

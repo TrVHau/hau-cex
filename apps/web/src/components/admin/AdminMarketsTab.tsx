@@ -1,32 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Play, Pause, Plus, Pencil } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Pause, Pencil, Play, Plus } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { adminApi } from '../../api/admin';
-import { Card, Badge, Button, Spinner, PairIcon, Input, Modal } from '../ui';
+import { invalidateQueryKeys } from '../../hooks/useApi';
+import { Badge, Button, Card, EmptyTableRow, LoadingState, PairIcon } from '../ui';
 import { parseApiError } from '../../lib/utils';
 import { useI18n } from '../../lib/i18nContext';
 import type { AdminMarket } from '../../types';
+import { MarketFormModal, type MarketFormState } from './MarketFormModal';
 
 interface AdminMarketsTabProps {
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
-}
-
-interface MarketFormState {
-  mode: 'create' | 'edit';
-  marketId?: string;
-  symbol?: string;
-  baseAssetSymbol: string;
-  quoteAssetSymbol: string;
-  pricePrecision: string;
-  quantityPrecision: string;
-  tickSize: string;
-  stepSize: string;
-  minQuantity: string;
-  minNotional: string;
-  makerFeeRate: string;
-  takerFeeRate: string;
 }
 
 const DEFAULT_MARKET_FORM: MarketFormState = {
@@ -61,11 +47,8 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
     queryFn: () => adminApi.getMarkets(),
   });
 
-  const refreshMarkets = () => {
-    void queryClient.invalidateQueries({ queryKey: ['admin', 'markets'] });
-    void queryClient.invalidateQueries({ queryKey: ['markets'] });
-    void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
-  };
+  const refreshMarkets = () =>
+    invalidateQueryKeys(queryClient, ['admin', 'markets'], ['markets'], ['admin', 'audit-logs']);
 
   const openMarket = useMutation({
     mutationFn: (id: string) => adminApi.openMarket(id),
@@ -166,9 +149,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
         }
       >
         {loadingMarkets ? (
-          <div className="p-8 flex justify-center">
-            <Spinner />
-          </div>
+          <LoadingState />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
@@ -185,17 +166,17 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
               </thead>
               <tbody className="divide-y divide-[#1c212a]">
                 {(markets ?? []).length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-8 text-center text-[#5e6673]">
-                      {t('admin.mktEmpty')}
-                    </td>
-                  </tr>
+                  <EmptyTableRow colSpan={7} message={t('admin.mktEmpty')} />
                 ) : (
                   (markets ?? []).map((market) => (
                     <tr key={market.id} className="hover:bg-[#1a1e26] transition-colors">
                       <td className="py-3 px-4 font-semibold text-white">
                         <div className="flex items-center gap-2.5">
-                          <PairIcon baseAsset={market.baseAsset} quoteAsset={market.quoteAsset} size="sm" />
+                          <PairIcon
+                            baseAsset={market.baseAsset}
+                            quoteAsset={market.quoteAsset}
+                            size="sm"
+                          />
                           <span>{market.symbol}</span>
                         </div>
                       </td>
@@ -223,11 +204,7 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="flex gap-1.5 justify-end">
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            onClick={() => openEdit(market)}
-                          >
+                          <Button variant="secondary" size="xs" onClick={() => openEdit(market)}>
                             <Pencil className="w-3 h-3" />
                             {t('common.edit')}
                           </Button>
@@ -277,134 +254,13 @@ export function AdminMarketsTab({ onSuccess, onError }: AdminMarketsTabProps) {
       </Card>
 
       {formState && (
-        <Modal
+        <MarketFormModal
+          formState={formState}
+          isSubmitting={saveMarket.isPending}
+          onChange={setFormState}
           onClose={() => setFormState(null)}
-          title={
-            formState.mode === 'create'
-              ? t('admin.mktModalCreateTitle')
-              : t('admin.mktModalEditTitle', { symbol: formState.symbol ?? '' })
-          }
-          maxWidthClassName="max-w-md"
-          panelClassName="bg-[#14171d] border border-[#2b3240] rounded-xl"
-        >
-          <form onSubmit={handleSubmit} className="space-y-3">
-
-            {formState.mode === 'create' && (
-              <>
-                <div className="grid grid-cols-2 gap-3">
-                  <Input
-                    label="BASE ASSET"
-                    value={formState.baseAssetSymbol}
-                    required
-                    placeholder="ETH"
-                    onChange={(e) => setFormState({ ...formState, baseAssetSymbol: e.target.value })}
-                  />
-                  <Input
-                    label="QUOTE ASSET"
-                    value={formState.quoteAssetSymbol}
-                    required
-                    placeholder="USDT"
-                    onChange={(e) => setFormState({ ...formState, quoteAssetSymbol: e.target.value })}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <Input
-                    label="TICK SIZE"
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={formState.tickSize}
-                    required
-                    onChange={(e) => setFormState({ ...formState, tickSize: e.target.value })}
-                  />
-                  <Input
-                    label="STEP SIZE"
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={formState.stepSize}
-                    required
-                    onChange={(e) => setFormState({ ...formState, stepSize: e.target.value })}
-                  />
-                </div>
-              </>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="PRICE PRECISION"
-                type="number"
-                min="0"
-                max="18"
-                value={formState.pricePrecision}
-                required
-                onChange={(e) => setFormState({ ...formState, pricePrecision: e.target.value })}
-              />
-              <Input
-                label="QTY PRECISION"
-                type="number"
-                min="0"
-                max="18"
-                value={formState.quantityPrecision}
-                required
-                onChange={(e) => setFormState({ ...formState, quantityPrecision: e.target.value })}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="MIN QUANTITY"
-                type="number"
-                step="any"
-                min="0"
-                value={formState.minQuantity}
-                required
-                onChange={(e) => setFormState({ ...formState, minQuantity: e.target.value })}
-              />
-              <Input
-                label="MIN NOTIONAL ($)"
-                type="number"
-                step="any"
-                min="0"
-                value={formState.minNotional}
-                required
-                onChange={(e) => setFormState({ ...formState, minNotional: e.target.value })}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label={t('admin.mktMakerFeeLabel')}
-                type="number"
-                step="any"
-                min="0"
-                max="0.1"
-                value={formState.makerFeeRate}
-                required
-                onChange={(e) => setFormState({ ...formState, makerFeeRate: e.target.value })}
-              />
-              <Input
-                label={t('admin.mktTakerFeeLabel')}
-                type="number"
-                step="any"
-                min="0"
-                max="0.1"
-                value={formState.takerFeeRate}
-                required
-                onChange={(e) => setFormState({ ...formState, takerFeeRate: e.target.value })}
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setFormState(null)}>
-                {t('common.cancel')}
-              </Button>
-              <Button type="submit" variant="primary" size="sm" isLoading={saveMarket.isPending}>
-                {formState.mode === 'create' ? t('admin.mktSubmitCreate') : t('admin.saveChanges')}
-              </Button>
-            </div>
-          </form>
-        </Modal>
+          onSubmit={handleSubmit}
+        />
       )}
     </>
   );

@@ -1,19 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import Decimal from 'decimal.js';
-import { ShieldCheck } from 'lucide-react';
 import type { Market, TimeInForce, WalletBalance } from '../../types';
-import { Button, Modal } from '../ui';
 import { OrderSideForm } from './OrderSideForm';
+import { OrderTypeToolbar } from './OrderTypeToolbar';
+import { OrderConfirmModal } from './OrderConfirmModal';
 import { usePlaceOcoOrder, usePlaceOrder } from '../../hooks/useApi';
 import { usePreferences, useUpdatePreferences } from '../../hooks/useAuth';
-import { useI18n } from '../../lib/i18nContext';
 import { parseApiError } from '../../lib/utils';
 import {
   buildOrderSubmissionPayload,
-  computeBuyOcoRefPrice,
+  computeOrderPercentField,
   estimateBuyTotal,
   estimateSellTotal,
-  floorToStep,
   type OrderFormOrderType,
   type OrderSubmissionPayload,
 } from '../../lib/realtimeOrderHelpers';
@@ -30,7 +27,6 @@ function getAvail(balances: WalletBalance[], asset: string): string {
 }
 
 export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
-  const { t } = useI18n();
   const { data: preferences } = usePreferences();
   const updatePreferences = useUpdatePreferences();
   const placeOrder = usePlaceOrder();
@@ -40,27 +36,20 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const [timeInForce, setTimeInForce] = useState<TimeInForce>('GTC');
   const [marketBuyMode, setMarketBuyMode] = useState<'QUOTE' | 'BASE'>('QUOTE');
 
-  // Buy / Sell price synced smoothly without useEffect cascading renders
   const [prevSymbol, setPrevSymbol] = useState(market.symbol);
   const [prevSelectedSeq, setPrevSelectedSeq] = useState(selectedPrice?.seq ?? 0);
 
-  // Buy form state
   const [buyPrice, setBuyPrice] = useState(market.lastPrice ?? '');
   const [buyStopPrice, setBuyStopPrice] = useState(market.lastPrice ?? '');
-  const [buyOcoStopLimitPrice, setBuyOcoStopLimitPrice] = useState(
-    market.lastPrice ?? '',
-  );
+  const [buyOcoStopLimitPrice, setBuyOcoStopLimitPrice] = useState(market.lastPrice ?? '');
   const [buyCallbackRate, setBuyCallbackRate] = useState('1.5');
   const [buyActivationPrice, setBuyActivationPrice] = useState('');
   const [buyQty, setBuyQty] = useState('');
   const [buyQuoteAmount, setBuyQuoteAmount] = useState('');
 
-  // Sell form state
   const [sellPrice, setSellPrice] = useState(market.lastPrice ?? '');
   const [sellStopPrice, setSellStopPrice] = useState(market.lastPrice ?? '');
-  const [sellOcoStopLimitPrice, setSellOcoStopLimitPrice] = useState(
-    market.lastPrice ?? '',
-  );
+  const [sellOcoStopLimitPrice, setSellOcoStopLimitPrice] = useState(market.lastPrice ?? '');
   const [sellCallbackRate, setSellCallbackRate] = useState('1.5');
   const [sellActivationPrice, setSellActivationPrice] = useState('');
   const [sellQty, setSellQty] = useState('');
@@ -68,7 +57,6 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Confirm modal state (UserPreference.confirmOrder)
   const [pendingOrder, setPendingOrder] = useState<OrderSubmissionPayload | null>(null);
   const [dontAskAgain, setDontAskAgain] = useState(false);
 
@@ -103,40 +91,25 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   const qtyStep = market.stepSize ?? market.minOrderQty;
 
   const handleSidePercent = (side: 'BUY' | 'SELL', pct: number) => {
-    try {
-      const ratio = new Decimal(pct).div(100);
-      if (side === 'SELL') {
-        const avail = new Decimal(availBase);
-        if (avail.lte(0)) return;
-        const stepped = floorToStep(avail.mul(ratio), qtyStep);
-        setSellQty(stepped.toFixed(market.basePrecision));
-        return;
-      }
-
-      const avail = new Decimal(availQuote);
-      if (avail.lte(0)) return;
-      if (
-        orderType === 'TRAILING_STOP' ||
-        (orderType === 'MARKET' && marketBuyMode === 'QUOTE')
-      ) {
-        const quoteDec = avail.mul(ratio).toDecimalPlaces(market.quotePrecision, Decimal.ROUND_DOWN);
-        setBuyQuoteAmount(quoteDec.toFixed());
-        return;
-      }
-      const refPrice =
-        orderType === 'OCO'
-          ? computeBuyOcoRefPrice(buyPrice || market.lastPrice || '0', buyOcoStopLimitPrice)
-          : new Decimal(
-              orderType !== 'MARKET'
-                ? buyPrice || market.lastPrice || '0'
-                : market.bestAsk || market.lastPrice || '0',
-            );
-      if (refPrice.lte(0)) return;
-      const stepped = floorToStep(avail.mul(ratio).div(refPrice), qtyStep);
-      setBuyQty(stepped.toFixed(market.basePrecision));
-    } catch {
-      // ignore
-    }
+    const res = computeOrderPercentField({
+      side,
+      pct,
+      orderType,
+      marketBuyMode,
+      availBase,
+      availQuote,
+      basePrecision: market.basePrecision,
+      quotePrecision: market.quotePrecision,
+      qtyStep,
+      buyPrice,
+      buyOcoStopLimitPrice,
+      lastPrice: market.lastPrice,
+      bestAsk: market.bestAsk,
+    });
+    if (!res) return;
+    if (res.field === 'sellQty') setSellQty(res.value);
+    else if (res.field === 'buyQuoteAmount') setBuyQuoteAmount(res.value);
+    else setBuyQty(res.value);
   };
 
   const executeOrder = async (payload: OrderSubmissionPayload) => {
@@ -219,7 +192,6 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
   };
 
   const quotePrec = market.quotePrecision ?? 2;
-
   const buyLimitTotal = estimateBuyTotal({
     orderType,
     marketBuyMode,
@@ -229,7 +201,6 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
     marketRefPrice: market.bestAsk || market.lastPrice,
     quotePrec,
   });
-
   const sellEstimatedTotal = estimateSellTotal({
     orderType,
     sellPrice,
@@ -240,78 +211,20 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
 
   return (
     <div className="bg-[#14171d] border border-[#232933] rounded-xl p-4 flex flex-col gap-3 relative">
-      {/* Order Type Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232933] pb-2.5">
-        <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
-          {(['LIMIT', 'MARKET', 'STOP_LIMIT', 'TRAILING_STOP', 'OCO'] as const).map((type) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => {
-                setOrderType(type);
-                if (type === 'OCO' && (timeInForce === 'IOC' || timeInForce === 'FOK')) {
-                  setTimeInForce('GTC');
-                }
-                setErrorMsg(null);
-                setSuccessMsg(null);
-              }}
-              className={`pb-1 transition-colors cursor-pointer ${
-                orderType === type
-                  ? 'text-[#f5b642] border-b-2 border-[#f5b642]'
-                  : 'text-[#848e9c] hover:text-[#eaecef]'
-              }`}
-            >
-              {type === 'STOP_LIMIT'
-                ? 'STOP-LIMIT'
-                : type === 'TRAILING_STOP'
-                  ? 'TRAILING'
-                  : type}
-            </button>
-          ))}
-        </div>
+      <OrderTypeToolbar
+        orderType={orderType}
+        timeInForce={timeInForce}
+        onSelectOrderType={(type) => {
+          setOrderType(type);
+          if (type === 'OCO' && (timeInForce === 'IOC' || timeInForce === 'FOK')) {
+            setTimeInForce('GTC');
+          }
+          setErrorMsg(null);
+          setSuccessMsg(null);
+        }}
+        onSelectTif={setTimeInForce}
+      />
 
-        {orderType === 'LIMIT' || orderType === 'STOP_LIMIT' ? (
-          <div className="flex items-center gap-1 text-[11px]">
-            {(['GTC', 'IOC', 'FOK', 'POST_ONLY'] as const).map((tif) => (
-              <button
-                key={tif}
-                type="button"
-                onClick={() => setTimeInForce(tif)}
-                className={`px-2 py-0.5 rounded border font-medium transition-colors cursor-pointer ${
-                  timeInForce === tif
-                    ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
-                    : 'bg-[#0e1116] border-[#232933] text-[#848e9c] hover:text-white'
-                }`}
-              >
-                {tif}
-              </button>
-            ))}
-          </div>
-        ) : orderType === 'OCO' ? (
-          <div className="flex items-center gap-1 text-[11px]">
-            {(['GTC', 'POST_ONLY'] as const).map((tif) => (
-              <button
-                key={tif}
-                type="button"
-                onClick={() => setTimeInForce(tif)}
-                className={`px-2 py-0.5 rounded border font-medium transition-colors cursor-pointer ${
-                  timeInForce === tif
-                    ? 'bg-[#f5b642]/15 border-[#f5b642] text-[#f5b642]'
-                    : 'bg-[#0e1116] border-[#232933] text-[#848e9c] hover:text-white'
-                }`}
-              >
-                {tif}
-              </button>
-            ))}
-          </div>
-        ) : orderType === 'TRAILING_STOP' ? (
-          <span className="text-[11px] text-[#f5b642]">{t('order.trailingHint')}</span>
-        ) : (
-          <span className="text-[11px] text-[#0ecb81]">{t('order.immediateIoc')}</span>
-        )}
-      </div>
-
-      {/* Feedback Banner */}
       {errorMsg && (
         <div className="p-2.5 rounded-lg bg-[#f6465d]/10 border border-[#f6465d]/30 text-[#f6465d] text-xs font-medium">
           {errorMsg}
@@ -323,7 +236,6 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         </div>
       )}
 
-      {/* Side-by-Side BUY / SELL forms */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <OrderSideForm
           side="BUY"
@@ -377,139 +289,17 @@ export function OrderFormPanel({ market, balances, selectedPrice }: Props) {
         />
       </div>
 
-      {/* Confirmation Modal (UserPreference.confirmOrder) */}
       {pendingOrder && (
-        <Modal
+        <OrderConfirmModal
+          pendingOrder={pendingOrder}
+          baseAsset={market.baseAsset}
+          quoteAsset={market.quoteAsset}
+          dontAskAgain={dontAskAgain}
+          onChangeDontAskAgain={setDontAskAgain}
+          isSubmitting={placeOrder.isPending || placeOcoOrder.isPending}
           onClose={() => setPendingOrder(null)}
-          maxWidthClassName="max-w-sm"
-          panelClassName="bg-[#14171d] border border-[#2b3240] rounded-xl"
-          bodyClassName="p-5 space-y-4"
-        >
-          <div className="flex items-center gap-2 text-sm font-bold text-white">
-            <ShieldCheck className="w-4 h-4 text-[#f5b642]" />
-            <span>{t('order.confirmTitle')}</span>
-          </div>
-          <p className="text-xs text-[#848e9c]">{t('order.confirmDesc')}</p>
-
-            <div className="bg-[#0e1116] border border-[#232933] rounded-lg p-3 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-[#848e9c]">Pair</span>
-                <span className="font-bold text-white">{pendingOrder.symbol}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#848e9c]">Side / Type</span>
-                <span className={pendingOrder.side === 'BUY' ? 'font-bold text-[#0ecb81]' : 'font-bold text-[#f6465d]'}>
-                  {pendingOrder.side} • {pendingOrder.kind === 'OCO' ? 'OCO' : pendingOrder.type}
-                  {pendingOrder.kind === 'OCO' || pendingOrder.type !== 'MARKET'
-                    ? ` (${pendingOrder.timeInForce ?? 'GTC'})`
-                    : ''}
-                </span>
-              </div>
-              {pendingOrder.kind === 'OCO' ? (
-                <>
-                  <div className="flex justify-between">
-                    <span className="text-[#848e9c]">Limit Price</span>
-                    <span className="font-numeric text-white">
-                      {pendingOrder.limitPrice} {market.quoteAsset}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#848e9c]">Stop Trigger</span>
-                    <span className="font-numeric text-[#f5b642]">
-                      {pendingOrder.stopPrice} {market.quoteAsset}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#848e9c]">Stop-Limit</span>
-                    <span className="font-numeric text-white">
-                      {pendingOrder.stopLimitPrice} {market.quoteAsset}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#848e9c]">Quantity</span>
-                    <span className="font-numeric text-white">
-                      {pendingOrder.quantity} {market.baseAsset}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {pendingOrder.callbackRate && (
-                    <div className="flex justify-between">
-                      <span className="text-[#848e9c]">Callback Rate</span>
-                      <span className="font-numeric text-[#f5b642]">{pendingOrder.callbackRate}%</span>
-                    </div>
-                  )}
-                  {pendingOrder.activationPrice && (
-                    <div className="flex justify-between">
-                      <span className="text-[#848e9c]">Activation Price</span>
-                      <span className="font-numeric text-white">
-                        {pendingOrder.activationPrice} {market.quoteAsset}
-                      </span>
-                    </div>
-                  )}
-                  {pendingOrder.stopPrice && (
-                    <div className="flex justify-between">
-                      <span className="text-[#848e9c]">Stop Price</span>
-                      <span className="font-numeric text-[#f5b642]">
-                        {pendingOrder.stopPrice} {market.quoteAsset}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex justify-between">
-                    <span className="text-[#848e9c]">Price</span>
-                    <span className="font-numeric text-white">
-                      {pendingOrder.type === 'MARKET' || pendingOrder.type === 'TRAILING_STOP'
-                        ? pendingOrder.price
-                          ? `${pendingOrder.price} ${market.quoteAsset}`
-                          : 'MARKET'
-                        : `${pendingOrder.price} ${market.quoteAsset}`}
-                    </span>
-                  </div>
-                  {pendingOrder.quantity && (
-                    <div className="flex justify-between">
-                      <span className="text-[#848e9c]">Quantity</span>
-                      <span className="font-numeric text-white">
-                        {pendingOrder.quantity} {market.baseAsset}
-                      </span>
-                    </div>
-                  )}
-                  {pendingOrder.quoteAmount && (
-                    <div className="flex justify-between">
-                      <span className="text-[#848e9c]">Budget</span>
-                      <span className="font-numeric text-white">
-                        {pendingOrder.quoteAmount} {market.quoteAsset}
-                      </span>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            <label className="flex items-center gap-2 text-xs text-[#848e9c] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={dontAskAgain}
-                onChange={(e) => setDontAskAgain(e.target.checked)}
-                className="accent-[#f5b642]"
-              />
-              <span>{t('order.dontAskAgain')}</span>
-            </label>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <Button variant="outline" size="sm" onClick={() => setPendingOrder(null)}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant={pendingOrder.side === 'BUY' ? 'buy' : 'sell'}
-                size="sm"
-                isLoading={placeOrder.isPending || placeOcoOrder.isPending}
-                onClick={() => { void handleConfirmPending(); }}
-              >
-                {t('common.confirm')} {pendingOrder.side}
-              </Button>
-            </div>
-        </Modal>
+          onConfirm={() => { void handleConfirmPending(); }}
+        />
       )}
     </div>
   );
