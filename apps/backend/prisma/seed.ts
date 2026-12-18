@@ -160,10 +160,13 @@ async function main() {
     const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
     await redis.del(
       'stream:engine:commands',
+      'stream:engine:commands:dlq',
       'stream:engine:events',
       'stream:market:events',
       'stream:dead-letter',
       'cache:orderbook:BTC_USDT',
+      `cache:orderbook:${pair.id}`,
+      `cache:orderbook:seq:${pair.id}`,
       'engine:snapshot:v1',
     );
     await redis.quit();

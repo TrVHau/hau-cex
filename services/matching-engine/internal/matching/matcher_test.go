@@ -157,3 +157,55 @@ func TestMarketBuyStillTriggersStpWhileBudgetCanAffordStep(t *testing.T) {
 		t.Fatalf("expected trade against ask-seller after STP, got %+v", res.Trades)
 	}
 }
+
+func TestMarketBuyQuoteBudgetModeReturnsPartialCancelledWhenLiquidityExhausted(t *testing.T) {
+	book := orderbook.NewOrderBook()
+	seedAskOrder(book, "ask-1", "seller-1", "100", "0.50")
+
+	res := Match(book, &orderbook.Order{
+		OrderID:           "mkt-buy-partial-liq",
+		UserID:            "buyer-1",
+		TradingPairID:     "pair-1",
+		Side:              orderbook.Buy,
+		Type:              orderbook.TypeMarket,
+		TimeInForce:       orderbook.TifIOC,
+		OriginalQuantity:  fixed.MustParse("2.0"),
+		RemainingQuantity: fixed.MustParse("2.0"),
+		MaxQuoteBudget:    fixed.MustParse("100.00"),
+		QuoteBudgetMode:   true,
+		StepSize:          fixed.MustParse("0.01"),
+	})
+
+	if len(res.Trades) != 1 || res.Trades[0].ExecutedQuantity.Cmp(fixed.MustParse("0.50")) != 0 {
+		t.Fatalf("expected 0.50 fill, got %+v", res.Trades)
+	}
+	if res.IncomingCancelCode != "MARKET_PARTIAL_CANCELLED" {
+		t.Fatalf("expected MARKET_PARTIAL_CANCELLED when book ran dry before budget spent, got %q", res.IncomingCancelCode)
+	}
+}
+
+func TestMarketBuyQuoteBudgetModeReturnsBudgetSpentWhenExactBookExhausted(t *testing.T) {
+	book := orderbook.NewOrderBook()
+	seedAskOrder(book, "ask-1", "seller-1", "100", "1.00")
+
+	res := Match(book, &orderbook.Order{
+		OrderID:           "mkt-buy-exact-budget",
+		UserID:            "buyer-1",
+		TradingPairID:     "pair-1",
+		Side:              orderbook.Buy,
+		Type:              orderbook.TypeMarket,
+		TimeInForce:       orderbook.TifIOC,
+		OriginalQuantity:  fixed.MustParse("2.0"),
+		RemainingQuantity: fixed.MustParse("2.0"),
+		MaxQuoteBudget:    fixed.MustParse("100.00"),
+		QuoteBudgetMode:   true,
+		StepSize:          fixed.MustParse("0.01"),
+	})
+
+	if len(res.Trades) != 1 || res.Trades[0].ExecutedQuantity.Cmp(fixed.MustParse("1.00")) != 0 {
+		t.Fatalf("expected 1.00 fill, got %+v", res.Trades)
+	}
+	if res.IncomingCancelCode != "MARKET_BUDGET_SPENT" {
+		t.Fatalf("expected MARKET_BUDGET_SPENT when budget 100%% spent, got %q", res.IncomingCancelCode)
+	}
+}

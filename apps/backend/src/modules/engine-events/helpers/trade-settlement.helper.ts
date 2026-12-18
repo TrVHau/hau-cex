@@ -94,7 +94,9 @@ export async function syncLinkedOcoStopOrderRemaining(
       id: order.linkedOrderId,
       status: { in: [OrderStatus.TRIGGER_PENDING, OrderStatus.CANCEL_PENDING] },
     },
-    data: { remainingQuantity: newRemaining },
+    // Untriggered OCO stop leg has filledQuantity=0, so quantity must match remainingQuantity
+    // to satisfy chk_orders_quantity_invariant (filled_quantity + remaining_quantity = quantity).
+    data: { quantity: newRemaining, remainingQuantity: newRemaining },
   });
 }
 

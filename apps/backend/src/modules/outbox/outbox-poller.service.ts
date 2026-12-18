@@ -51,14 +51,27 @@ export class OutboxPollerService
     // so other pollers or rapid re-cycles will not re-select them while in-flight.
     const rows = await this.prisma.$transaction(async (tx) => {
       const selected = await tx.$queryRaw<OutboxRow[]>`
-        SELECT id, message_id, stream_name, partition_key,
-               command_sequence, message_type, payload, retry_count
-        FROM outbox_events
-        WHERE status = 'PENDING'::outbox_status
-          AND (next_retry_at IS NULL OR next_retry_at <= NOW())
-        ORDER BY command_sequence ASC NULLS LAST, created_at ASC
+        SELECT o.id, o.message_id, o.stream_name, o.partition_key,
+               o.command_sequence, o.message_type, o.payload, o.retry_count
+        FROM outbox_events o
+        WHERE o.status = 'PENDING'::outbox_status
+          AND (o.next_retry_at IS NULL OR o.next_retry_at <= NOW())
+          AND (
+            o.partition_key IS NULL
+            OR o.command_sequence IS NULL
+            OR NOT EXISTS (
+              SELECT 1
+              FROM outbox_events earlier
+              WHERE earlier.status = 'PENDING'::outbox_status
+                AND earlier.partition_key = o.partition_key
+                AND earlier.command_sequence < o.command_sequence
+                AND earlier.next_retry_at IS NOT NULL
+                AND earlier.next_retry_at > NOW()
+            )
+          )
+        ORDER BY o.command_sequence ASC NULLS LAST, o.created_at ASC
         LIMIT 50
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE OF o SKIP LOCKED
       `;
 
       if (selected.length > 0) {
@@ -82,10 +95,12 @@ export class OutboxPollerService
     for (const row of rows) {
       const pKey = row.partition_key ?? '';
       if (pKey && failedPartitions.has(pKey)) {
-        // Defer later commands on the same partition so commandSequence never jumps ahead of an un-published row.
+        // Release the 30s lease immediately so once the earlier failed row is published,
+        // subsequent commands on this partition resume without waiting out the lease.
+        // The SQL NOT EXISTS guard keeps them blocked while the earlier row is still backed off.
         await this.prisma.$executeRaw`
           UPDATE outbox_events
-          SET next_retry_at = NOW() + INTERVAL '2 seconds'
+          SET next_retry_at = NULL
           WHERE id = ${row.id}::uuid
         `;
         continue;

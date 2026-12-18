@@ -142,6 +142,7 @@ describe('OrderLifecycleHandlerService', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           status: OrderStatus.CANCEL_PENDING,
+          quantity: new Prisma.Decimal('0.3'),
           remainingQuantity: new Prisma.Decimal('0.3'),
         }) as unknown,
       }),

@@ -165,6 +165,7 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 
 	hasBudgetCap := isMarket && isIncomingBuy && !incoming.MaxQuoteBudget.IsZero()
 	remainingQuoteBudget := incoming.MaxQuoteBudget
+	budgetExhausted := false
 	oppBook := oppositeBook(book, incoming.Side)
 
 	for !incoming.RemainingQuantity.IsZero() {
@@ -190,6 +191,7 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 		if hasBudgetCap {
 			candidateQty = capQtyByBudget(incoming.RemainingQuantity, remainingQuoteBudget, resting.Price, incoming.StepSize)
 			if candidateQty.IsZero() {
+				budgetExhausted = true
 				break
 			}
 		}
@@ -222,6 +224,7 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 		if hasBudgetCap {
 			quoteCost := executedQuantity.Mul(executionPrice)
 			if quoteCost.Cmp(remainingQuoteBudget) > 0 {
+				budgetExhausted = true
 				break
 			}
 			remainingQuoteBudget = remainingQuoteBudget.Sub(quoteCost)
@@ -251,6 +254,10 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 			IncomingRemainingQuantity: incoming.RemainingQuantity,
 		})
 		matchIndex++
+		if hasBudgetCap && remainingQuoteBudget.IsZero() {
+			budgetExhausted = true
+			break
+		}
 	}
 
 	incomingFull := incoming.RemainingQuantity.IsZero()
@@ -261,7 +268,7 @@ func Match(book *orderbook.OrderBook, incoming *orderbook.Order) MatchResult {
 		if isMarket {
 			if len(trades) == 0 {
 				incomingCancelCode = "MARKET_NO_LIQUIDITY"
-			} else if incoming.QuoteBudgetMode {
+			} else if incoming.QuoteBudgetMode && budgetExhausted {
 				incomingCancelCode = "MARKET_BUDGET_SPENT"
 			} else {
 				incomingCancelCode = "MARKET_PARTIAL_CANCELLED"

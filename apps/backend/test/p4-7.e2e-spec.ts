@@ -9,7 +9,11 @@
  */
 
 import { createHmac } from 'node:crypto';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { HttpStatus } from '@nestjs/common';
 import request from 'supertest';
@@ -230,6 +234,109 @@ describe('P4-7 — OCO, Trailing Stop & Webhooks E2E', () => {
       const aliceBtcAfter = await getWallet(ctx.app, ctx.aliceToken, 'BTC');
       expect(parseFloat(aliceBtcAfter.lockedBalance)).toBeCloseTo(0, 6);
     });
+
+    it('partially filling OCO limit leg syncs stop leg quantity (preserving DB CHECK) and fills remaining on trigger', async () => {
+      await resetTradingState(ctx);
+
+      // Anchor LastTradePrice @ 50000 (between stop=46000 and limit=56000) so SELL OCO stop leg is TriggerLTE
+      const anchorAsk = await placeOrder(ctx.app, ctx.bobToken, {
+        symbol: BTC_USDT,
+        side: 'SELL',
+        price: '50000',
+        quantity: '0.001',
+      });
+      await waitOrderStatus(ctx.app, ctx.bobToken, anchorAsk.orderId, 'OPEN');
+      const anchorBuy = await placeOrder(ctx.app, ctx.aliceToken, {
+        symbol: BTC_USDT,
+        side: 'BUY',
+        price: '50000',
+        quantity: '0.001',
+      });
+      await waitOrderStatus(
+        ctx.app,
+        ctx.aliceToken,
+        anchorBuy.orderId,
+        'FILLED',
+      );
+
+      const deepBid = await placeOrder(ctx.app, ctx.bobToken, {
+        symbol: BTC_USDT,
+        side: 'BUY',
+        price: '44000',
+        quantity: '0.05',
+      });
+      await waitOrderStatus(ctx.app, ctx.bobToken, deepBid.orderId, 'OPEN');
+
+      // Alice places SELL OCO for 0.05 BTC: limit @ 56000, stop @ 46000, stopLimit @ 44000
+      const oco = await placeOcoOrder(ctx, ctx.aliceToken, {
+        symbol: BTC_USDT,
+        side: 'SELL',
+        quantity: '0.05',
+        limitPrice: '56000',
+        stopPrice: '46000',
+        stopLimitPrice: '44000',
+      });
+      await Promise.all([
+        waitOrderStatus(ctx.app, ctx.aliceToken, oco.limitOrderId, 'OPEN'),
+        waitOrderStatus(
+          ctx.app,
+          ctx.aliceToken,
+          oco.stopOrderId,
+          'TRIGGER_PENDING',
+        ),
+      ]);
+
+      // Bob partially fills 0.02 BTC @ 56000 -> leaves 0.03 BTC on limit & stop legs
+      const partialBuy = await placeOrder(ctx.app, ctx.bobToken, {
+        symbol: BTC_USDT,
+        side: 'BUY',
+        price: '56000',
+        quantity: '0.02',
+      });
+      await Promise.all([
+        waitOrderStatus(ctx.app, ctx.bobToken, partialBuy.orderId, 'FILLED'),
+        waitOrderStatus(
+          ctx.app,
+          ctx.aliceToken,
+          oco.limitOrderId,
+          'PARTIALLY_FILLED',
+        ),
+      ]);
+
+      const syncedStop = await getOrder(
+        ctx.app,
+        ctx.aliceToken,
+        oco.stopOrderId,
+      );
+      expect(parseFloat(syncedStop.remainingQuantity)).toBeCloseTo(0.03, 6);
+      expect(parseFloat(syncedStop.quantity)).toBeCloseTo(0.03, 6);
+
+      // Market dumps @ 45000 -> triggers stop leg for remaining 0.03 BTC
+      const trigAsk = await placeOrder(ctx.app, ctx.bobToken, {
+        symbol: BTC_USDT,
+        side: 'SELL',
+        price: '45000',
+        quantity: '0.005',
+      });
+      await waitOrderStatus(ctx.app, ctx.bobToken, trigAsk.orderId, 'OPEN');
+      await placeOrder(ctx.app, ctx.aliceToken, {
+        symbol: BTC_USDT,
+        side: 'BUY',
+        price: '45000',
+        quantity: '0.005',
+      });
+
+      await Promise.all([
+        waitOrderStatus(ctx.app, ctx.aliceToken, oco.limitOrderId, 'CANCELLED'),
+        waitOrderStatus(ctx.app, ctx.aliceToken, oco.stopOrderId, 'FILLED'),
+      ]);
+      const finalStop = await getOrder(
+        ctx.app,
+        ctx.aliceToken,
+        oco.stopOrderId,
+      );
+      expect(parseFloat(finalStop.filledQuantity)).toBeCloseTo(0.03, 6);
+    });
   });
 
   // ─── 2. Trailing Stop ─────────────────────────────────────────────────────
@@ -325,18 +432,20 @@ describe('P4-7 — OCO, Trailing Stop & Webhooks E2E', () => {
     let createdWebhookId: string | null = null;
 
     beforeAll(async () => {
-      webhookServer = createServer((req: IncomingMessage, res: ServerResponse) => {
-        const chunks: Buffer[] = [];
-        req.on('data', (c: Buffer) => chunks.push(c));
-        req.on('end', () => {
-          receivedRequests.push({
-            headers: req.headers,
-            rawBody: Buffer.concat(chunks).toString('utf8'),
+      webhookServer = createServer(
+        (req: IncomingMessage, res: ServerResponse) => {
+          const chunks: Buffer[] = [];
+          req.on('data', (c: Buffer) => chunks.push(c));
+          req.on('end', () => {
+            receivedRequests.push({
+              headers: req.headers,
+              rawBody: Buffer.concat(chunks).toString('utf8'),
+            });
+            res.statusCode = 200;
+            res.end('ok');
           });
-          res.statusCode = 200;
-          res.end('ok');
-        });
-      });
+        },
+      );
 
       await new Promise<void>((resolve) => {
         webhookServer.listen(0, '127.0.0.1', () => resolve());
@@ -351,7 +460,9 @@ describe('P4-7 — OCO, Trailing Stop & Webhooks E2E', () => {
           where: { id: createdWebhookId },
         });
       }
-      await new Promise<void>((resolve) => webhookServer.close(() => resolve()));
+      await new Promise<void>((resolve) =>
+        webhookServer.close(() => resolve()),
+      );
     });
 
     it('creates webhook (one-time secret), masks secret on list, sends signed test ping, and logs delivery', async () => {
@@ -380,7 +491,10 @@ describe('P4-7 — OCO, Trailing Stop & Webhooks E2E', () => {
         .get(`${BASE}/webhooks`)
         .set('Authorization', `Bearer ${ctx.aliceToken}`)
         .expect(HttpStatus.OK);
-      const list = unwrap<Array<{ id: string; secret?: string; secretMasked: string }>>(listRes);
+      const list =
+        unwrap<Array<{ id: string; secret?: string; secretMasked: string }>>(
+          listRes,
+        );
       const item = list.find((w) => w.id === created.id);
       expect(item).toBeDefined();
       expect(item?.secret).toBeUndefined();
@@ -390,7 +504,9 @@ describe('P4-7 — OCO, Trailing Stop & Webhooks E2E', () => {
         .post(`${BASE}/webhooks/${created.id}/test`)
         .set('Authorization', `Bearer ${ctx.aliceToken}`)
         .expect(HttpStatus.OK);
-      const delivery = unwrap<{ statusCode: number; lastError: string | null }>(pingRes);
+      const delivery = unwrap<{ statusCode: number; lastError: string | null }>(
+        pingRes,
+      );
       expect(delivery.statusCode).toBe(200);
       expect(delivery.lastError).toBeNull();
 

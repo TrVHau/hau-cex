@@ -1,5 +1,6 @@
 import {
   AssetStatus,
+  type Order,
   Prisma,
   TradingPairStatus,
 } from '../../../generated/prisma';
@@ -104,6 +105,36 @@ export async function checkOrderIdempotency(
     throw new IdempotencyConflictException();
   }
   return existing;
+}
+
+/** Handles concurrent Idempotency-Key P2002 races cleanly outside an aborted DB transaction. */
+export async function runWithOrderIdempotencyFallback<T>(
+  prisma: PrismaService,
+  userId: string,
+  idempotencyKey: string,
+  payloadHash: string,
+  fn: () => Promise<T>,
+  mapExisting: (existing: Order) => T,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      const existing = await checkOrderIdempotency(
+        prisma,
+        userId,
+        idempotencyKey,
+        payloadHash,
+      );
+      if (existing) {
+        return mapExisting(existing);
+      }
+    }
+    throw error;
+  }
 }
 
 /** Loads a trading pair and enforces READY status plus active/tradable base and quote assets. */

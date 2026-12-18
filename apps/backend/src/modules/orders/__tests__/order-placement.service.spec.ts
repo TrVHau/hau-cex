@@ -8,7 +8,7 @@ import {
   TimeInForce,
   TradingPairStatus,
 } from '../../../generated/prisma';
-import { ValidationException } from '../../../common';
+import { ValidationException, hashOrderPayload } from '../../../common';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
 import { OrderPlacementService } from '../services/order-placement.service';
@@ -333,5 +333,51 @@ describe('OrderPlacementService (LIMIT, MARKET, STOP_LIMIT, TRAILING_STOP)', () 
         activationPrice: '60000',
       }),
     ).rejects.toThrow(ValidationException);
+  });
+
+  it('handles concurrent P2002 Idempotency-Key collision without throwing 500', async () => {
+    const payloadHash = hashOrderPayload(
+      'BTC_USDT',
+      OrderSide.BUY,
+      OrderType.LIMIT,
+      new Prisma.Decimal('60000'),
+      new Prisma.Decimal('0.01'),
+      null,
+      TimeInForce.GTC,
+      null,
+      null,
+      null,
+    );
+    const p2002Error = new Prisma.PrismaClientKnownRequestError(
+      'Unique constraint failed',
+      { code: 'P2002', clientVersion: 'test' },
+    );
+    const prisma = {
+      tradingPair: { findUnique: jest.fn().mockResolvedValue(BASE_PAIR) },
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'existing-race-order',
+          status: OrderStatus.OPEN,
+          idempotencyPayloadHash: payloadHash,
+        }),
+      },
+      $transaction: jest.fn().mockRejectedValue(p2002Error),
+    } as unknown as PrismaService;
+
+    const svc = new OrderPlacementService(
+      prisma,
+      {} as unknown as WalletBalanceService,
+    );
+    const res = await svc.placeOrder('user-1', 'race-idem', {
+      symbol: 'BTC_USDT',
+      side: OrderSide.BUY,
+      type: OrderType.LIMIT,
+      price: '60000',
+      quantity: '0.01',
+    });
+    expect(res).toEqual({
+      orderId: 'existing-race-order',
+      status: OrderStatus.OPEN,
+    });
   });
 });

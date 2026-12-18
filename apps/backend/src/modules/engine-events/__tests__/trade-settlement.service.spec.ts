@@ -1,6 +1,7 @@
 import { OrderStatus, Prisma } from '../../../generated/prisma';
 import { PrismaTx, ReferenceType } from '../../../common';
 import { WalletBalanceService } from '../../wallets/services/wallet-balance.service';
+import { syncLinkedOcoStopOrderRemaining } from '../helpers/trade-settlement.helper';
 import { TradeSettlementService } from '../services/trade-settlement.service';
 
 describe('TradeSettlementService (P0-3)', () => {
@@ -285,5 +286,29 @@ describe('TradeSettlementService (P0-3)', () => {
 
     expect(tradeCreate).not.toHaveBeenCalled();
     expect(debitLocked).not.toHaveBeenCalled();
+  });
+
+  it('syncLinkedOcoStopOrderRemaining updates both quantity and remainingQuantity to preserve DB CHECK invariant', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { order: { updateMany } } as unknown as PrismaTx;
+
+    await syncLinkedOcoStopOrderRemaining(
+      tx,
+      { ocoGroupId: 'oco-1', linkedOrderId: 'stop-leg-1' },
+      new Prisma.Decimal('0.6'),
+    );
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'stop-leg-1',
+        status: {
+          in: [OrderStatus.TRIGGER_PENDING, OrderStatus.CANCEL_PENDING],
+        },
+      },
+      data: {
+        quantity: new Prisma.Decimal('0.6'),
+        remainingQuantity: new Prisma.Decimal('0.6'),
+      },
+    });
   });
 });

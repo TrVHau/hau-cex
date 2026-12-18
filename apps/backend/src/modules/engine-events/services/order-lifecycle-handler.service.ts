@@ -82,6 +82,7 @@ export class OrderLifecycleHandlerService {
         ),
         ...(payload.ocoGroupId && payload.synchronizedQuantity
           ? {
+              quantity: new Prisma.Decimal(payload.synchronizedQuantity),
               remainingQuantity: new Prisma.Decimal(
                 payload.synchronizedQuantity,
               ),
